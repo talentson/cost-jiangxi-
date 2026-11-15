@@ -30,3 +30,7 @@ _lo_batch/
 _recon/
 _scanfixture/
 
+
+# sdd scratch
+.superpowers/sdd/
+
