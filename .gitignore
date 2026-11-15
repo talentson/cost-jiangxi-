@@ -23,3 +23,10 @@ _lo_profile*/
 # third-party binaries
 tools/libs/
 
+
+# temp probes
+_probe.txt
+_lo_batch/
+_recon/
+_scanfixture/
+

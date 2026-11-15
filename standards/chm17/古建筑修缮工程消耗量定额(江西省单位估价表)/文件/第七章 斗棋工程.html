@@ -1,0 +1,389 @@
+<html xmlns:m="http://schemas.microsoft.com/office/2004/12/omml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=gb2312">
+<title>第七章 斗棋工程</title>
+<meta name="generator" content="Microsoft FrontPage 6.0">
+<meta name="keywords" content="公共变量,变量">
+<link href="../nice.css" rel="stylesheet" type="text/css">
+<style>
+<!--
+div.Section1
+{page:Section1;}
+.font6
+	{color:windowtext;
+	font-size:12.0pt;
+	font-weight:400;
+	font-style:normal;
+	text-decoration:none;
+	font-family:宋体;
+	}
+.font5
+	{color:windowtext;
+	font-size:12.0pt;
+	font-weight:400;
+	font-style:normal;
+	text-decoration:none;
+	font-family:宋体;
+	}
+.style3 {
+	font-size: medium;
+}
+.style5 {
+	text-align: center;
+}
+.font0
+	{color:black;
+	font-size:11.0pt;
+	font-weight:400;
+	font-style:normal;
+	text-decoration:none;
+	font-family:宋体;
+	}
+.style6 {
+	border-collapse: collapse;
+	font-size: 11.0pt;
+	font-family: Calibri, sans-serif;
+	border-style: none;
+	border-color: inherit;
+	border-width: medium;
+	margin-left: 7.5pt;
+}
+.style7 {
+	font-size: 10.0pt;
+	font-family: SimSun, serif;
+	margin-left: 0cm;
+	margin-right: 0cm;
+	margin-top: 0cm;
+	margin-bottom: .0001pt;
+}
+.style8 {
+	color: black;
+	font-size: 12.0pt;
+	font-weight: 400;
+	font-style: normal;
+	text-decoration: none;
+	font-family: 宋体;
+	text-align: center;
+	vertical-align: middle;
+	white-space: normal;
+	border: .5pt solid windowtext;
+	padding-left: 1px;
+	padding-right: 1px;
+	padding-top: 1px;
+}
+.style9 {
+	color: black;
+	font-size: 12.0pt;
+	font-weight: 400;
+	font-style: normal;
+	text-decoration: none;
+	font-family: Calibri, sans-serif;
+	text-align: center;
+	vertical-align: middle;
+	white-space: normal;
+	border: .5pt solid windowtext;
+	padding-left: 1px;
+	padding-right: 1px;
+	padding-top: 1px;
+}
+-->
+</style>
+</head>
+<body>
+<table width="100%" border="0" cellspacing="0" cellpadding="0">
+<tr>
+<td><img border="0" src="../图片/help.png" width="1333" height="70"></td>
+</tr>
+</table>
+<table border="0" align="center" cellpadding="0" cellspacing="0" bgcolor="#FFFFFF" style="width: 100%">
+<tr>
+<td align="left" class="title">
+<div class="Section1">
+<div style="MARGIN-TOP: 16pt">
+<p class="style5"><b style="mso-bidi-font-weight:normal">
+<span style="font-size:18.0pt;font-family:宋体;mso-ascii-theme-font:minor-fareast;
+mso-fareast-theme-font:minor-fareast;mso-hansi-theme-font:minor-fareast;
+mso-bidi-font-family:宋体;mso-ansi-language:ZH-CN;mso-fareast-language:ZH-CN;
+mso-bidi-language:ZH-CN">第七章 斗栱工程</span></b></p>
+</div>
+</div>
+</td>
+</tr>
+</table>
+<hr color="#0000FF">
+<span style="font-family:宋体; color:#000000">
+<table width="95%" border="0" align="center" cellpadding="0" cellspacing="0">
+<tr>
+<td height="145">
+	<div class="Section1">
+		<p class="MsoNormal" align="center">
+		<b style="mso-bidi-font-weight:normal">
+		<span style="mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast;
+letter-spacing:1.5pt">说明<span lang="EN-US"><o:p></o:p></span></span></b></p>
+		<div class="Section1">
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			一、本章包括斗栱拆除，斗栱零修、维修、拆修，斗栱及附件制作，斗栱安装，斗栱保护网，共5节310个子目。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			二、斗栱检修定额适用于建筑物的构架基本完好，无需拆动的情况下，对斗栱所进行的检查、简单整修加固。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			三、斗栱拨正归安定额适用于构架及斗栱损坏较轻，只需拆动至檩木，不拆斗栱的情况下，对斗栱进行复位整修及简单加固。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast;
+letter-spacing:.45pt">四、斗栱检修、斗栱拨正归安定额均以平身科、柱头科为准，牌楼斗栱角科检修及拨</span><span style="font-size:12.0pt;mso-ascii-font-family:宋体;mso-ascii-theme-font:minor-fareast;
+mso-fareast-font-family:宋体;mso-fareast-theme-font:minor-fareast;mso-hansi-font-family:
+宋体;mso-hansi-theme-font:minor-fareast">正归安按牌楼斗栱平身科检修、拨正归安相应定额乘以系数3,其他类斗栱角科按其相应平身科、柱头科定额乘以系数2。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			五、斗栱检修或斗栱拨正归安时若需添配升斗或斗耳、单才栱<span style="color:#3783DA">、</span>昂嘴头、盖(<span style="letter-spacing:.05pt">斜)斗板、</span>枋等另执行斗
+			栱部件、附件添配定额<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			六、添配挑檐枋、井口枋</span><span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast; font-family:宋体; color:#000000">、</span><span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">正心枋、拽枋定额已综合考虑了各种不同截面、不同<span style="letter-spacing:.3pt">形制</span>枋的工料差别，执行中定额均不得调整。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			七、斗栱拆修定额适用于将整攒斗栱拆下进行修理的情况，定额已综合了添配缺损部件(不包括枋及斗板)的工料，执行中定额均不得调整，也不得再执行部件添配定额；但若需添换正心枋、拽枋、挑檐枋、井口枋及盖(斜)斗板等附件时应另执行附件添配定额。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			八、昂翘、平座斗栱的里拽及内里品字斗栱<span style="letter-spacing:.45pt">两拽均以使用单才栱为准，若改用麻叶云</span>栱、三幅云
+			栱定额不做调整。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			九、斗栱安装定额(不包括牌楼斗栱)以头层檐为准，二层檐斗栱安装按定额乘以系数1.1,三层檐及以上斗栱安装按定额乘以系数1.2。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			十、角科斗栱带枋的部件，以科中为界，外<span style="letter-spacing:.45pt">端的工料包括在角科斗栱之内，里端的枋</span>另按附件计算<span style="color:#3783DA">。</span><o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			十一、斗栱拆除、拨正归安、拆修、制作、安装定额除牌楼斗栱以5cm斗口为准外。<o:p></o:p></span></p>
+			<p class="MsoNormal">
+			<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+			其他斗栱均以8cm斗口为准，实际工程中斗口尺寸与定额规定不符时，按下表调整工料：</span></p>
+		</div>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">工料调整表<o:p></o:p></span></p>
+		<table border="0" cellpadding="0" cellspacing="0" width="1048" style="border-collapse:
+ collapse;width:783pt">
+			<colgroup>
+				<col width="117" style="mso-width-source:userset;mso-width-alt:3744;width:88pt">
+				<col width="127" style="mso-width-source:userset;mso-width-alt:4064;width:95pt">
+				<col width="67" style="mso-width-source:userset;mso-width-alt:2144;width:50pt">
+				<col width="67" style="mso-width-source:userset;mso-width-alt:2144;width:50pt">
+				<col width="67" style="mso-width-source:userset;mso-width-alt:2144;width:50pt">
+				<col width="67" span="9" style="mso-width-source:userset;mso-width-alt:2144;
+ width:50pt">
+			</colgroup>
+			<tr height="26">
+				<td colspan="2" rowspan="2" height="52" width="244" style="height: 40.2pt; width: 183pt" class="style8">
+				<span lang="EN-US">项目</span></td>
+				<td colspan="12" width="804" style="width: 600pt" class="style8">
+				<span lang="EN-US">斗口</span></td>
+			</tr>
+			<tr height="26">
+				<td height="26" width="67" style="height: 20.1pt; width: 50pt" class="style8">
+				<span lang="EN-US">4cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">5cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">6cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">7cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">8cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">9cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">10cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">11cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">12cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">13cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">14cm</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">15cm</span></td>
+			</tr>
+			<tr height="26">
+				<td rowspan="2" height="52" width="117" style="height: 40.2pt; width: 88pt" class="style8">
+				昂翘斗栱、平座斗栱、内里品字斗栱、溜金斗栱、麻叶斗栱、隔架斗栱、丁头栱</td>
+				<td width="127" style="width: 95pt" class="style9">&nbsp;<font class="font6">人工消耗量</font></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.64</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.7</span>0</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.78</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.88</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.00 </span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.14</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.3</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.48</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.68</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.9</span>0</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">2.14</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">2.4</span>0</td>
+			</tr>
+			<tr height="26">
+				<td height="26" width="127" style="height: 20.1pt; width: 95pt" class="style9">
+				&nbsp;<font class="font6">材料消耗量</font></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.136</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.257</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.434</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.678</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.00 </span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.409</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.918</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">2.536</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">3.225</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">4.145</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">5.156</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">6.315</span></td>
+			</tr>
+			<tr height="26">
+				<td rowspan="2" height="52" width="117" style="height: 40.2pt; width: 88pt" class="style8">
+				<span lang="EN-US">牌楼斗栱</span></td>
+				<td width="127" style="width: 95pt" class="style8">
+				<span lang="EN-US">人工消耗量</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.9</span>0</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.00 </span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.12</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.26</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.43</span></td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">—</span></td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+			</tr>
+			<tr height="26">
+				<td height="26" width="127" style="height: 20.1pt; width: 95pt" class="style8">
+				<span lang="EN-US">材料消耗量</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">0.53</span>0</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.00</span>0<span lang="EN-US"> </span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">1.688</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">2.637</span></td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">3.89</span></td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">—</span></td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style8">
+				<span lang="EN-US">—</span></td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+				<td width="67" style="width: 50pt" class="style9">　</td>
+			</tr>
+		</table>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		十二、昂嘴剔补、斗栱拆修以及昂翘斗栱、内里品字斗栱、溜金斗栱制作等，其昂嘴头若需雕如意云头执行牌楼斗栱昂嘴雕作如意云头定额，斗口尺寸不同应<span style="letter-spacing:.85pt">换算消耗量。</span><o:p></o:p></span></p>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		十三、斗栱刷防腐剂执行本定额第六章“木构架及木基层工程”相应定额。<o:p></o:p></span></p>
+		<p class="MsoNormal" align="center">
+		<b style="mso-bidi-font-weight:normal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:
+宋体;mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		工程量计算规则<o:p></o:p></span></b></p>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		一、斗栱拆除、检修、拨正归安、拆修、制作、安装按数量计算，角科斗栱与平身科斗栱连作者应分别计算。斗栱附件制作按数量计算(每相邻的两攒斗栱科中至科中为一档)。<o:p></o:p></span></p>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		二、斗栱部件添配及斗板按件计算；配换挑檐枋、井口枋、正心枋、拽枋按实做长度计算，不扣梁所占长度，角科位置量至科中。<o:p></o:p></span></p>
+		<p class="MsoNormal">
+		<span style="font-size:12.0pt;mso-ascii-font-family:宋体;
+mso-ascii-theme-font:minor-fareast;mso-fareast-font-family:宋体;mso-fareast-theme-font:
+minor-fareast;mso-hansi-font-family:宋体;mso-hansi-theme-font:minor-fareast">
+		三、昂嘴雕作如意云头、丁头栱制作(包括<span style="letter-spacing:.6pt">小斗)按数量计算。</span><o:p></o:p></span></p>
+		<span style="font-size:12.0pt;font-family:宋体;mso-ascii-theme-font:minor-fareast;
+mso-fareast-theme-font:minor-fareast;mso-hansi-theme-font:minor-fareast;
+mso-bidi-font-family:宋体;mso-ansi-language:ZH-CN;mso-fareast-language:ZH-CN;
+mso-bidi-language:ZH-CN">四、斗栱保护网的拆除、拆安及安装均按网展开面积计算。</span></div>
+</table>
+		<hr color="#0000FF">
+	<p class="default style3" align="center"><a href="http://www.glodon.com">
+	www.glodon.com</a><br>
+	广联达科技股份有限公司 版权所有</p>
+</span>
+	</body>
+</html>

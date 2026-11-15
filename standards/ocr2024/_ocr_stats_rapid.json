@@ -1,0 +1,82 @@
+[
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\仿古建筑工程工程量计算标准-GBT50855-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\仿古建筑工程工程量计算标准-GBT50855-2024.ocr.txt",
+    "ok": true,
+    "chars": 66832,
+    "lines": 7765,
+    "avg_score": 0.9864,
+    "low_conf": 0,
+    "seconds": 507.4
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\通用安装工程工程量计算标准-GBT50856-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\通用安装工程工程量计算标准-GBT50856-2024.ocr.txt",
+    "ok": true,
+    "chars": 130886,
+    "lines": 14268,
+    "avg_score": 0.9936,
+    "low_conf": 0,
+    "seconds": 1225.2
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\市政工程工程量计算标准-GBT50857-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\市政工程工程量计算标准-GBT50857-2024.ocr.txt",
+    "ok": true,
+    "chars": 61727,
+    "lines": 7254,
+    "avg_score": 0.9857,
+    "low_conf": 0,
+    "seconds": 364.0
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\园林绿化工程工程量计算标准-GBT50858-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\园林绿化工程工程量计算标准-GBT50858-2024.ocr.txt",
+    "ok": true,
+    "chars": 23255,
+    "lines": 2471,
+    "avg_score": 0.9912,
+    "low_conf": 0,
+    "seconds": 144.6
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\矿山工程工程量计算标准-GBT50859-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\矿山工程工程量计算标准-GBT50859-2024.ocr.txt",
+    "ok": true,
+    "chars": 27398,
+    "lines": 2977,
+    "avg_score": 0.9907,
+    "low_conf": 0,
+    "seconds": 166.4
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\构筑物工程工程量计算标准-GBT50860-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\构筑物工程工程量计算标准-GBT50860-2024.ocr.txt",
+    "ok": true,
+    "chars": 39152,
+    "lines": 4242,
+    "avg_score": 0.9865,
+    "low_conf": 0,
+    "seconds": 217.3
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\城市轨道交通工程工程量计算标准-GBT50861-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\城市轨道交通工程工程量计算标准-GBT50861-2024.ocr.txt",
+    "ok": true,
+    "chars": 76117,
+    "lines": 8629,
+    "avg_score": 0.9927,
+    "low_conf": 0,
+    "seconds": 483.4
+  },
+  {
+    "src": "D:\\dsh\\计价软件\\standards\\official\\2024\\爆破工程工程量计算标准-GBT50862-2024.pdf",
+    "out": "D:\\dsh\\计价软件\\standards\\ocr2024\\爆破工程工程量计算标准-GBT50862-2024.ocr.txt",
+    "ok": true,
+    "chars": 24554,
+    "lines": 2335,
+    "avg_score": 0.9877,
+    "low_conf": 0,
+    "seconds": 176.4
+  }
+]
