@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>江西计价引擎 · 最小界面（只读）</title>
+<style>
+:root{--ink:#1c2430;--ink2:#5a6675;--line:#d9e0ea;--card:#fff;--bg:#f4f6fa;--accent:#2a6df4;--warn:#b06500;--bad:#c0392b;--ok:#1e7d43;}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 "Microsoft YaHei","Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:16px;margin:0 12px 0 0}
+#proj-sel{max-width:320px}
+#proj-q{font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);width:190px}
+#proj-q:focus{outline:2px solid #c9dbfb;outline-offset:0}
+label#proj-noise-lab{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--ink2);padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:#eef2f8;cursor:pointer;user-select:none}
+label#proj-noise-lab.on{background:#fdf3e3;border-color:#f0d3a8;color:var(--warn)}
+#proj-q-hit{font-size:12px;color:var(--ink2)}
+.badge{font-size:12px;padding:2px 8px;border-radius:10px;border:1px solid var(--line);background:#eef2f8;color:var(--ink2)}
+.badge.ok{border-color:#b7e1c6;background:#e9f7ef;color:var(--ok)}
+.badge.warn{border-color:#f0d3a8;background:#fdf3e3;color:var(--warn)}
+.badge.bad{border-color:#f2c2bd;background:#fdeeed;color:var(--bad)}
+nav{display:flex;gap:4px;padding:8px 16px 0;background:var(--card);border-bottom:1px solid var(--line)}
+nav button{border:1px solid var(--line);border-bottom:none;background:#eef2f8;color:var(--ink2);padding:6px 14px;border-radius:6px 6px 0 0;cursor:pointer;font-size:13px}
+nav button.on{background:var(--bg);color:var(--ink);font-weight:600}
+main{padding:12px 16px}
+.pane{display:none}.pane.on{display:block}
+.grid{display:grid;grid-template-columns:260px minmax(0,1fr) 320px;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
+.card h2{font-size:13px;margin:0 0 8px;color:var(--ink2);font-weight:600}
+.list{max-height:60vh;overflow:auto}
+.item{padding:6px 8px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.item:hover{background:#f0f5ff}
+.item.on{background:#e8f0ff;border-color:#c9dbfb}
+.item .c{font-family:Consolas,monospace;font-size:12px;color:var(--accent)}
+.item .n{font-size:13px}
+.item .m{font-size:12px;color:var(--ink2)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+th{background:#f7f9fc;color:var(--ink2);font-weight:600;font-size:12px}
+td.num,th.num{text-align:right;font-family:Consolas,monospace}
+.small{font-size:12px;color:var(--ink2)}
+.mono{font-family:Consolas,monospace}
+.total{font-size:20px;font-weight:700;color:var(--accent)}
+.warnbox{background:#fdf3e3;border:1px solid #f0d3a8;color:var(--warn);padding:6px 8px;border-radius:6px;font-size:12px;margin:6px 0}
+.okbox{background:#e9f7ef;border:1px solid #b7e1c6;color:var(--ok);padding:6px 8px;border-radius:6px;font-size:12px;margin:6px 0}
+input[type=text],input[type=number],select{border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px;font-family:inherit}
+button.act{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}
+button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:6px;padding:4px 10px;cursor:pointer;font-size:13px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;background:#eef2f8;color:var(--ink2);border:1px solid var(--line)}
+.tag.q{background:#fdeeed;color:var(--bad);border-color:#f2c2bd}
+.tag.y{background:#e9f7ef;color:var(--ok);border-color:#b7e1c6}
+.rule{border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:6px;cursor:pointer}
+.rule:hover{border-color:#c9dbfb;background:#f7faff}
+.rule.on{border-color:var(--accent);background:#eef5ff}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:2px 8px;font-size:12px}
+.kv b{color:var(--ink2);font-weight:600}
+/* ---- 首屏引导 / 错误提示 / 加载 / 空状态 ---- */
+.ovl{position:fixed;inset:0;background:rgba(20,28,40,.45);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+.ovl.on{display:flex}
+.modal{background:var(--card);border-radius:12px;max-width:760px;width:100%;padding:18px 20px;box-shadow:0 18px 50px rgba(0,0,0,.28);max-height:88vh;overflow:auto}
+.modal h2{margin:0 0 4px;font-size:18px}
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
+.step{border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer;background:#fbfcfe}
+.step:hover{border-color:var(--accent);background:#f2f7ff}
+.step b{display:block;font-size:14px;margin-bottom:2px;color:var(--ink)}
+.errhost{position:fixed;right:16px;top:58px;width:390px;max-width:calc(100vw - 32px);z-index:70;display:flex;flex-direction:column;gap:8px}
+.errbox{background:#fdf0ee;border:1px solid #eeb9b2;border-left:4px solid var(--bad);color:#7d2117;border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.10)}
+.errbox b{display:block;margin-bottom:2px;color:var(--bad)}
+.errbox .hint{color:#8a4a20;margin-top:4px}
+.oktoast{background:#eaf8f0;border:1px solid #b7e1c6;border-left:4px solid var(--ok);color:#14603a;border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 6px 18px rgba(0,0,0,.10)}
+.empty{color:var(--ink2);font-size:12px;padding:10px 8px;border:1px dashed var(--line);border-radius:8px;background:#fafbfd}
+.busy{pointer-events:none;opacity:.65}
+.spinner{display:inline-block;width:10px;height:10px;border:2px solid #c9dbfb;border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;vertical-align:-1px;margin-right:4px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.loadbar{height:2px;background:linear-gradient(90deg,#c9dbfb,#2a6df4,#c9dbfb);background-size:200% 100%;animation:lb 1.1s linear infinite;border-radius:2px;margin:6px 0}
+@keyframes lb{to{background-position:-200% 0}}
+</style>
+</head>
+<body>
+<header>
+  <h1>江西计价引擎 · 最小界面</h1>
+  <select id="proj-sel" title="切换项目（按 真实/本地新建/演示 分组；测试残留默认隐藏）"></select>
+  <input id="proj-q" type="search" placeholder="找工程…（名称/道路/目录）" title="按名称、道路或目录过滤工程">
+  <label class="gh" id="proj-noise-lab" title="勾选后把自测跑出来的工程（demo_run_* 等）也列出来">
+    <input id="proj-noise" type="checkbox"> 测试残留</label>
+  <span id="proj-q-hit"></span>
+  <span class="badge" id="b-proj">工程…</span>
+  <span class="badge ok" id="b-2013">2013 口径：可用</span>
+  <span class="badge warn" id="b-2024">2024：单位 2013 继承+待核实 · 规则待核实 · 不出审定件</span>
+  <span class="badge" id="b-conv">换算…</span>
+  <span class="badge" id="b-mat">材料价…</span>
+  <span class="badge" id="b-ro">gld.sqlite 只读</span>
+  <button class="gh" id="btn-welcome" title="重新打开首屏引导">引导</button>
+  <button class="gh" id="btn-diag" title="导出诊断包（只含环境与状态，不含定额库/工程库原件）">诊断包</button>
+</header>
+<nav>
+  <button class="on" data-tab="proj">工程（清单/子目/汇总）</button>
+  <button data-tab="quota">定额换算（点选）</button>
+  <button data-tab="mat">材料价</button>
+  <button data-tab="rep">报表产物</button>
+  <button data-tab="health">健康</button>
+  <button data-tab="unit24">2024 单位（待核实）</button>
+  <button data-tab="defects">真实工程口径事项（13 本·下浮待核实）</button>
+  <button data-tab="iprice">信息价库（只读）</button>
+</nav>
+<main>
+  <!-- 工程 -->
+  <section class="pane on" id="pane-proj">
+    <div class="row">
+      <label class="small">口径</label>
+      <select id="regime">
+        <option value="2013">2013 清单 / 2017 费用定额（可用）</option>
+        <option value="2024">2024 清单 / GB/T 50500-2024（待核实）</option>
+        <option value="2024s">2024 简易计税（待核实）</option>
+      </select>
+      <button class="act" id="btn-recalc">重算（只读，不落库）</button>
+      <button class="act" id="btn-import" title="上传清单 CSV / 广联达导出 xlsx，导入到新建工程（或当前空工程）">导入清单…</button>
+      <span class="small" id="proj-note"></span>
+    </div>
+    <div id="proj-warn"></div>
+    <div class="grid">
+      <div class="card"><h2>清单（点选）</h2><div class="list" id="items"></div></div>
+      <div class="card"><h2>子目 / 换算 / 人材机</h2><div id="detail" class="small">← 点左侧清单</div></div>
+      <div class="card"><h2>费用汇总（右）</h2><div id="summary" class="small">计算中…</div>
+        <div id="versions" class="small"></div></div>
+      <div class="card" style="grid-column:2 / span 2"><h2>P6.3 编辑（写库，留痕 operation_log）</h2>
+        <div class="row">
+          <input type="text" id="e-code" placeholder="清单编码" style="width:170px">
+          <input type="text" id="e-comps" placeholder="组价 定额:含量|定额:含量" style="width:280px">
+          <button class="act" id="btn-e-comp">保存组价</button>
+          <span class="small">单价等级 REAL(2004)/SRC_COPIED(2017 源表)/PENDING</span>
+        </div>
+        <div class="row">
+          <input type="text" id="e-quota" placeholder="定额编号（换算用）" style="width:170px">
+          <select id="e-series"><option>江西2017序列定额</option><option>江西2004序列定额</option>
+            <option>江西2001序列定额</option><option>江西人防2013序列定额</option></select>
+          <input type="text" id="e-book" placeholder="册名关键字" style="width:150px">
+          <button class="gh" id="btn-e-load">查可用换算</button>
+          <select id="e-rule" style="min-width:260px"><option value="">（未选规则）</option></select>
+          <button class="act" id="btn-e-conv">应用换算</button>
+        </div>
+        <div class="row">
+          <input type="text" id="e-op" placeholder="操作人" value="web" style="width:110px">
+          <button class="gh" id="btn-e-revoke-conv">撤销最近换算</button>
+          <button class="gh" id="btn-e-revoke-comp">撤销该清单组价</button>
+          <button class="gh" id="btn-e-log">刷新编辑日志</button>
+          <span class="small" id="e-msg"></span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <b class="small">撤销历史（当前未撤销的组价/换算）</b>
+          <button class="gh" id="btn-e-state">刷新</button>
+          <span class="small">换算可逐条撤销；组价整条撤销（留 before 快照）</span>
+        </div>
+        <div id="e-state" class="list" style="max-height:20vh"></div>
+        <div class="row" style="margin-top:8px">
+          <b class="small">重放选择（历史动作，先预览再执行）</b>
+          <button class="gh" id="btn-e-hist">刷新</button>
+        </div>
+        <div id="e-hist" class="list" style="max-height:20vh"></div>
+        <div id="e-preview" class="small" style="margin-top:6px"></div>
+        <div class="row" style="margin-top:8px"><b class="small">操作日志</b></div>
+        <div id="e-log" class="list" style="max-height:22vh;margin-top:2px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 定额换算 -->
+  <section class="pane" id="pane-quota">
+    <div class="row">
+      <input type="text" id="q-code" placeholder="定额编号，如 9-14 / C6-2698 / 1-21" style="width:260px">
+      <select id="q-series">
+        <option>江西2017序列定额</option><option>江西2004序列定额</option>
+        <option>江西2001序列定额</option><option>江西人防2013序列定额</option>
+      </select>
+      <input type="text" id="q-book" placeholder="册名关键字（可空）：房屋修缮/安装/市政" style="width:220px">
+      <button class="act" id="btn-quota">查可用换算</button>
+      <input type="text" id="q-name" placeholder="或按名称搜定额，如 防水" style="width:180px">
+      <button class="gh" id="btn-search">搜名称</button>
+    </div>
+    <div class="grid" style="grid-template-columns:280px minmax(0,1fr) 340px">
+      <div class="card"><h2>定额搜索结果</h2><div class="list" id="q-results" style="max-height:64vh"></div></div>
+      <div class="card"><h2>可用标准换算（v2 直连）</h2><div id="q-detail" class="small">← 输入定额编号或搜名称</div></div>
+      <div class="card"><h2>换算预览（不落库）</h2><div id="q-preview" class="small">点一条换算规则</div></div>
+    </div>
+    <div class="small" id="q-unlinked" style="margin-top:8px"></div>
+  </section>
+
+  <!-- 材料价 -->
+  <section class="pane" id="pane-mat">
+    <div class="row">
+      <input type="text" id="m-q" placeholder="材料名称/族，如 商品砼 / 干粉砂浆" style="width:280px">
+      <button class="act" id="btn-mat">查</button>
+      <span class="small" id="m-stat"></span>
+    </div>
+    <div class="card" style="margin-bottom:10px"><h2>材料价覆盖率拆档（any_coverage ≠ 可用率）</h2>
+      <div id="m-cov" class="small">加载中…</div></div>
+    <div class="card"><div class="list" style="max-height:70vh" id="m-rows"></div></div>
+  </section>
+
+  <!-- 2024 单位 -->
+  <section class="pane" id="pane-unit24">
+    <div class="row">
+      <input type="text" id="u-q" placeholder="2024 清单编码或名称，如 010101001 / 挖单独土方" style="width:340px">
+      <button class="act" id="btn-unit">查单位</button>
+      <span class="small">口径：2013 同码继承 + OCR strict 覆盖 + 待核实；单位一律标待核实、不参与计算；规则不继承</span>
+    </div>
+    <div class="card"><div id="u-body" class="small">…</div></div>
+  </section>
+
+  <!-- 真实工程缺陷（13 本） -->
+  <section class="pane" id="pane-defects">
+    <div class="card">
+      <h2>13 本审核书 v3 总造价登记（下浮后金额；下浮系数依据待核实）</h2>
+      <div class="small" id="def-note" style="margin-bottom:8px">加载中…</div>
+      <div style="overflow:auto"><table id="def-table"><thead><tr>
+        <th>路</th><th>表-04 v3 总造价（下浮后）</th><th>下浮前（税基×1.09）</th><th>下浮率</th><th>下浮额</th><th>税基（表-13）</th><th>判定</th><th>状态</th>
+      </tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+  <!-- 信息价库状态（只读） -->
+  <section class="pane" id="pane-iprice">
+    <div class="row">
+      <button class="act" id="btn-ip-refresh">刷新</button>
+      <span class="small" id="ip-meta">加载中…</span>
+      <span class="badge" id="ip-db">库内复核…</span>
+    </div>
+    <div class="card">
+      <h2>① 总览：这份库能不能用、哪里不能用</h2>
+      <div id="ip-overview" class="small">加载中…</div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>② 超线期次（硬错误率 0.5%–1.0% 共 <span id="ip-over-n">…</span> 期，点一期看该期隔离率与硬错误数）</h2>
+      <div id="ip-over" class="small">加载中…</div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>③ 逐期隔离与推断（点表头排序；默认按期间）</h2>
+      <div style="overflow:auto"><div id="ip-periods" class="small">加载中…</div></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h2>④ 2021-06 定稿块（固定展示，不随筛选变）</h2>
+      <div id="ip-fixed" class="small">加载中…</div>
+    </div>
+    <!-- 静态只读披露：以下两卡为固定文案，不参与任何计算、不改任何计数 -->
+    <div class="card" style="margin-top:12px" id="ip-defects-card">
+      <h2>⑤ 已知数据缺陷（待修）<span class="tag q" style="margin-left:6px">只读披露·不计入上方任何数字</span></h2>
+      <div class="small">
+        <div>· <b>L3/L4 分县市表</b>：144 页 / 20,818 行标 <span class="mono">city='全省'</span>
+          （p122 萍乡新增地材 34 行、p123 四县市压成一列），城市归属不可用，待修。</div>
+        <div>· <b>P5/P6 已停证据阶段</b>；<b>2021 八期维持 PENDING</b>（准入未过，不出数）。</div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:12px" id="ip-pending-fix-card">
+      <h2>⑥ 表-05 严格档（已生效）<span class="tag y" style="margin-left:6px">用户已拍板·生效</span></h2>
+      <div class="small">
+        <div>· <b>2021-06 无有效全省参考价</b>：原 4 条经溯源分别为<b>南昌 2、九江 1、萍乡 1</b>，已全部撤出。</div>
+        <div>· 命中率<b>只挂这一套</b>：<b>9/74 = 12.162%</b>（仅 CITY 市本级）｜全省参考 <b>PROVINCE 0.00</b>（原 4 条已撤出，不出数）
+          ｜未匹配 <b>61</b> 条（另有 4 条单位跨量纲单列）｜五档合计 <b>65 = 61 + 4 = 74 − 9</b>｜市本级 9 条与 893,181.55 不变。</div>
+        <div>· 作废口径（撤圆钉前那套，含旧全省价差）<b>一律不引用</b>：本页与对外件只出现上面这一套，出现第二套即为缺陷。</div>
+      </div>
+    </div>
+    <div class="warnbox" id="ip-caliber" style="margin-top:12px">口径：不可用行按无价处理，不参与任何价差与 A10 计算；usable=1 才进池</div>
+  </section>
+  <!-- 健康 -->
+  <section class="pane" id="pane-health">
+    <div class="row"><button class="act" id="btn-health">刷新健康检查</button>
+      <span class="small">只读探测：换算直连、材料价、项目、报表产物、LibreOffice</span></div>
+    <div class="card"><div id="h-body" class="small">…</div></div>
+  </section>
+
+  <!-- 报表 -->
+  <section class="pane" id="pane-rep">
+    <div class="row"><button class="act" id="btn-rep">刷新产物列表</button>
+      <span class="small">报表由 CLI `report` / `gen_settle_reports.py` 生成；页面只读，出件走后台任务并留痕。</span></div>
+    <div class="card" style="margin-bottom:12px">
+      <h2>页面内出件（后台任务 · 进度可见 · 出完自动刷新产物）</h2>
+      <div class="row">
+        <button class="act" id="btn-gen-audit" title="真实源表工程：审减对比表 + 竣工结算审核报告">生成真实审核报告</button>
+        <button class="act" id="btn-gen-report" title="按当前工程口径走 CLI report；计税未确认会被硬门禁拦住">按口径出件（CLI report）</button>
+        <span class="small" id="gen-hint">真实工程用左边；演示/新建工程用右边。2024 口径不出审定件。</span>
+      </div>
+      <div id="gen-box" style="display:none;margin-top:8px">
+        <div class="loadbar" id="gen-bar"></div>
+        <div class="row"><span class="small" id="gen-step">排队…</span>
+          <span class="small mono" id="gen-meta"></span></div>
+        <pre class="mono" id="gen-log" style="max-height:150px;overflow:auto;font-size:11px;background:#f7f9fc;border:1px solid var(--line);border-radius:6px;padding:6px;margin:6px 0 0"></pre>
+      </div>
+    </div>
+    <div class="card"><div class="list" style="max-height:60vh" id="r-rows"></div></div>
+    <div class="card" style="margin-top:12px"><h2>双口径出件（2013 可出件 / 2024 待核实·不出审定件）</h2>
+      <div id="c-body" class="small">加载中…</div></div>
+  </section>
+</main>
+
+<div class="errhost" id="errhost"></div>
+
+<!-- 导入清单 -->
+<div class="ovl" id="impdlg">
+  <div class="modal">
+    <h2>导入清单</h2>
+    <div class="small">支持 <span class="mono">.csv</span>（编码/名称/单位/工程量）与广联达导出 <span class="mono">.xlsx</span>。
+      导入会写工程库，所以只落在「新建工程」或「空工程」；真实源表工程不覆盖。</div>
+    <div class="row" style="margin-top:10px"><input type="file" id="imp-file" accept=".csv,.xlsx"></div>
+    <div class="row">
+      <label class="small"><input type="radio" name="imp-target" value="new" checked> 新建工程（推荐）</label>
+      <label class="small"><input type="radio" name="imp-target" value="current"> 导入当前空工程</label>
+    </div>
+    <div class="row">
+      <input type="text" id="imp-name" placeholder="工程名称（留空用文件名）" style="width:270px">
+      <select id="imp-boq"><option value="2013">2013 清单（可用）</option><option value="2024">2024 清单（待核实·不出审定件）</option></select>
+      <select id="imp-tax"><option>一般</option><option>简易</option></select>
+    </div>
+    <div class="row">
+      <button class="act" id="imp-go">开始导入</button>
+      <button class="gh" id="imp-close">关闭</button>
+      <span class="small" id="imp-state"></span>
+    </div>
+    <div id="imp-result" class="small"></div>
+  </div>
+</div>
+
+<!-- 首屏引导 -->
+<div class="ovl" id="welcome">
+  <div class="modal">
+    <h2>开始：先选一个工程</h2>
+    <div class="small" id="w-sub">正在读取环境…</div>
+    <div class="steps">
+      <div class="step" id="w-example"><b>① 打开示例工程</b><span class="small" id="w-ex-desc">真实工程 · 白改黑-合盛路</span></div>
+      <div class="step" id="w-new"><b>② 新建项目</b><span class="small">空白工程（2013 或 2024 口径），不代填组价</span></div>
+      <div class="step" id="w-pick"><b>③ 打开已有工程</b><span class="small" id="w-pick-desc">从顶部下拉框选</span></div>
+      <div class="step" id="w-doc"><b>④ 看使用说明</b><span class="small mono" id="w-doc-path">release\使用说明.md</span></div>
+    </div>
+    <div id="w-newform" style="display:none">
+      <div class="row">
+        <input type="text" id="w-name" placeholder="工程名称，如 某某道路白改黑" style="width:290px">
+        <select id="w-boq"><option value="2013">2013 清单（可用）</option><option value="2024">2024 清单（待核实）</option></select>
+        <select id="w-tax"><option>一般</option><option>简易</option></select>
+        <button class="act" id="w-create">创建</button>
+        <span class="small" id="w-msg"></span>
+      </div>
+      <div class="small">只新建独立目录 + 空 project.db，不碰既有工程与 gld.sqlite；界面动作记 out\web_edit_audit.log。</div>
+    </div>
+    <div class="small" style="margin-top:10px">口径徽标（常驻页头）：</div>
+    <div class="row" id="w-caliber"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <span class="small" style="flex:1" id="w-tip"></span>
+      <button class="gh" id="w-close">直接进界面</button>
+    </div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const fmt = n => (n===null||n===undefined||n==="") ? "" : Number(n).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const fmtInt = n => (n===null||n===undefined||n==="") ? "" : Number(n).toLocaleString("zh-CN");
+let META=null, ITEMS=[], CUR=null, DIR=localStorage.getItem("jxjia_dir")||"";
+
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.remove("on"));
+  b.classList.add("on");
+  document.querySelectorAll(".pane").forEach(p=>p.classList.remove("on"));
+  $("#pane-"+b.dataset.tab).classList.add("on");
+  if(b.dataset.tab==="rep") { loadReports(); loadCaliber(); resumeGen(); }
+  if(b.dataset.tab==="health") loadHealth();
+  if(b.dataset.tab==="unit24") loadUnit24();
+     if(b.dataset.tab==="defects") loadDefects();
+  if(b.dataset.tab==="iprice") loadInfoPrice();
+  if(b.dataset.tab==="mat") { if(!$("#m-stat").textContent) loadMaterials($("#m-q").value||"商品砼"); loadCovSplit(); }
+});
+
+/* ---------- 可读错误：不把 Python 栈/HTML 丢给用户 ---------- */
+const HINTS = {400:"检查输入格式（编码/名称/数量）",403:"该路径或文件类型不在允许范围（只允许 out 下 pdf/ods/odt/xlsx/png）",
+  404:"目标不存在：确认工程目录里有 project.db",422:"参数没通过校验，看一眼提示的字段名",
+  500:"导出右上「诊断包」发给维护者，附诊断编号更快",0:"确认 start_web.bat 窗口还开着，然后刷新页面"};
+const STACKP = /Traceback \(most recent call last\)|File "[^"]+", line \d+|sqlite3\.\w+Error|pydantic[\w.]*Error|at \w+ \(.*:\d+:\d+\)/g;
+const ERRLOG = [];
+const esc = s => String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function cleanMsg(s){
+  let t = String(s==null?"":s).replace(/\s+/g," ").trim();
+  if(STACKP.test(t)) t = "内部错误（详情见诊断包，不在此显示堆栈）";
+  STACKP.lastIndex = 0;
+  return t.slice(0,300);
+}
+function uiErr(o){
+  const e = new Error("ui");
+  e.ui = {code:o.code||"E_UNKNOWN", message:cleanMsg(o.message),
+          hint:o.hint||HINTS[500], diag_id:o.diag_id||""};
+  return e;
+}
+function showErr(err){
+  const u = (err && err.ui) || {code:(err&&err.code)||"E_UNKNOWN",
+                                message:cleanMsg((err&&err.message)||String(err)), hint:HINTS[500], diag_id:""};
+  ERRLOG.push({at:new Date().toLocaleTimeString("zh-CN"), code:u.code, message:u.message});
+  if(ERRLOG.length>12) ERRLOG.shift();
+  const host = $("#errhost");
+  while(host.children.length >= 3) host.removeChild(host.firstChild);
+  const box = document.createElement("div");
+  box.className = "errbox";
+  box.innerHTML = `<b>操作没成功 <span class="tag q">${esc(u.code)}</span></b>
+    <div>${esc(u.message)}</div>
+    <div class="hint">建议：${esc(u.hint)}</div>
+    ${u.diag_id?`<div class="mono small">诊断编号 ${esc(u.diag_id)}</div>`:""}
+    <div class="row" style="margin-top:6px">
+      <button class="gh" data-a="copy">复制诊断信息</button>
+      <button class="gh" data-a="diag">导出诊断包</button>
+      <button class="gh" data-a="x">关闭</button>
+    </div>`;
+  box.querySelector('[data-a="x"]').onclick = ()=>box.remove();
+  box.querySelector('[data-a="copy"]').onclick = ()=>{
+    const txt = `code=${u.code}\nmessage=${u.message}\npage=${location.href}\ndir=${DIR}\nDIAGHINT=${u.hint}`;
+    copyText(txt); showOk("诊断信息已复制（不含堆栈）");
+  };
+  box.querySelector('[data-a="diag"]').onclick = ()=>exportDiag(true);
+  host.appendChild(box);
+}
+function showOk(msg){
+  const host = $("#errhost");
+  const box = document.createElement("div");
+  box.className = "oktoast";
+  box.innerHTML = `${esc(msg)}`;
+  host.appendChild(box);
+  setTimeout(()=>box.remove(), 6000);
+}
+function copyText(t){
+  if(navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).catch(()=>fallbackCopy(t));
+  fallbackCopy(t);
+}
+function fallbackCopy(t){
+  const ta = document.createElement("textarea"); ta.value = t; ta.style.position="fixed"; ta.style.opacity="0";
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand("copy"); }catch(e){}
+  ta.remove();
+}
+
+/* ---------- 统一请求：错误一律转成可读 uiErr ---------- */
+async function j(u, opt){
+  if(!u.startsWith("/api/file")) u += (u.includes("?")?"&":"?") + "dir=" + encodeURIComponent(DIR||"");
+  let r;
+  try{ r = await fetch(u, opt||{}); }
+  catch(e){ throw uiErr({code:"E_NET", message:"连不上本地服务：" + u.split("?")[0], hint:HINTS[0]}); }
+  if(!r.ok){
+    let txt=""; try{ txt = await r.text(); }catch(_){}
+    let js=null; try{ js = JSON.parse(txt); }catch(_){}
+    const er = (js && js.error) || {};
+    let msg = er.message;
+    if(!msg && js && js.detail){
+      msg = Array.isArray(js.detail)
+        ? js.detail.map(d=>`${(d.loc||[]).filter(x=>x!=="body").join(".")} ${d.msg||""}`).join("；")
+        : String(js.detail);
+    }
+    if(!msg) msg = txt ? cleanMsg(txt) : ("请求失败（HTTP " + r.status + "）");
+    throw uiErr({code:er.code || ("E_HTTP_"+r.status), message:msg,
+                 hint:er.hint || HINTS[r.status] || HINTS[500], diag_id:er.diag_id});
+  }
+  try{ return await r.json(); }
+  catch(e){ throw uiErr({code:"E_JSON", message:"服务返回的内容不是 JSON（进程可能已退出）", hint:HINTS[0]}); }
+}
+async function jpost(path, body){
+  return j(path.split("?")[0], {method:"POST", headers:{"Content-Type":"application/json"},
+                                body:JSON.stringify(Object.assign({dir:DIR}, body||{}))});
+}
+function safeLoad(fn){ return async (...a)=>{ try{ return await fn(...a); }catch(e){ showErr(e); } }; }
+async function withBusy(btn, fn){
+  if(!btn) return safeLoad(fn)();
+  const html = btn.innerHTML;
+  btn.classList.add("busy");
+  btn.innerHTML = '<span class="spinner"></span>' + html;
+  try{ return await fn(); }
+  catch(e){ showErr(e); }
+  finally{ btn.classList.remove("busy"); btn.innerHTML = html; }
+}
+window.addEventListener("unhandledrejection", e=>{ e.preventDefault(); showErr(e.reason); });
+window.addEventListener("error", e=>{ showErr(e.error || {message:e.message}); });
+const KIND_LABEL = {real:"真实", local:"本地新建", demo:"演示", test:"测试残留"};
+const KIND_ORDER = ["real", "local", "demo", "test"];
+let PROJ_ROWS = [];
+function projHay(x){
+  const base = String(x.dir||"").split(/[\\/]/).filter(Boolean).pop() || "";
+  return ((x.name||"") + " " + (x.road||"") + " " + base).toLowerCase();
+}
+/* 工程下拉：按 真实/本地新建/演示/测试残留 分组；搜索框过滤；测试残留默认隐藏（当前工程永远可见） */
+function renderProjects(){
+  const sel = $("#proj-sel");
+  const q = ($("#proj-q").value || "").trim().toLowerCase();
+  const showNoise = $("#proj-noise").checked;
+  $("#proj-noise-lab").classList.toggle("on", showNoise);
+  const vis = PROJ_ROWS.filter(x=>{
+    if(x.kind === "test" && !showNoise && x.dir !== DIR) return false;
+    return !q || projHay(x).includes(q);
+  });
+  let html = "";
+  for(const k of KIND_ORDER){
+    const rows = vis.filter(x=>x.kind === k);
+    if(!rows.length) continue;
+    html += `<optgroup label="${KIND_LABEL[k]}（${rows.length}）">`;
+    html += rows.map(x=>`<option value="${x.dir}">[${KIND_LABEL[k]}] ${x.name}（${x.items} 清单 / ${x.subitems} 子目）</option>`).join("");
+    html += `</optgroup>`;
+  }
+  if(!html) html = `<option value="">（没有匹配的工程）</option>`;
+  if(DIR && !vis.some(x=>x.dir === DIR)){
+    const cur = PROJ_ROWS.find(x=>x.dir === DIR);
+    if(cur) html = `<optgroup label="当前工程（被过滤）"><option value="${cur.dir}">[${KIND_LABEL[cur.kind]||cur.kind}] ${cur.name}（已隐藏）</option></optgroup>` + html;
+  }
+  sel.innerHTML = html;
+  if(DIR && [...sel.options].some(o=>o.value === DIR)) sel.value = DIR;
+  const testN = PROJ_ROWS.filter(x=>x.kind === "test").length;
+  $("#proj-q-hit").textContent = q ? `${vis.length}/${PROJ_ROWS.length} 个工程`
+    : (testN && !showNoise ? `已隐藏 ${testN} 个测试残留工程` : "");
+}
+async function loadProjects(){
+  const r = await j("/api/projects");
+  PROJ_ROWS = r.rows || [];
+  const known = PROJ_ROWS.some(x=>x.dir === DIR);
+  if(DIR && !known){
+    showErr(uiErr({code:"E_NO_PROJECT",
+      message:"这个工程打不开（目录里没有 project.db）或已不在列表：" + DIR,
+      hint:"从顶部下拉框另选一个工程，或用「引导 → 新建项目」建一个。"}));
+  }
+  if(!DIR || !known) DIR = PROJ_ROWS.length ? PROJ_ROWS[0].dir : r.default;
+  renderProjects();
+  if(!PROJ_ROWS.length){
+    $("#b-proj").textContent = "没有工程：用「引导 → 新建项目」或 CLI init 建一个";
+  }
+  localStorage.setItem("jxjia_dir", DIR || "");
+  $("#proj-sel").onchange = async ()=>{
+    DIR = $("#proj-sel").value; localStorage.setItem("jxjia_dir", DIR);
+    await loadMeta(); await loadProject();
+  };
+  $("#proj-q").oninput = renderProjects;
+  $("#proj-noise").onchange = renderProjects;
+}
+
+/* ---------- meta ---------- */
+async function loadMeta(){
+  META = await j("/api/meta");
+  const p = META.project;
+  $("#b-proj").textContent = `${KIND_LABEL[p.kind]||p.kind} · ${p.name}${p.road?" · "+p.road:""} · 清单${p.items}/子目${p.subitems}/换算${p.conversions}`;
+  const c = META.conv;
+  $("#b-conv").textContent = `换算直连 ${c.rules_linked}/${c.rules_total}（${c.rate_pct}%）· 抽验20对通过·17条未关联`;
+  const m = META.materials;
+  $("#b-mat").textContent = `材料价可用 ${m.usable}/${m.rows}（${m.usable_pct}%）· 非空 ${m.nonnull}（${m.nonnull_pct}%）· 全族全有价 ${m.families_all_nonnull} 族`;
+  $("#q-unlinked").textContent = `未关联规则 ${META.unlinked_count} 条（章节说明级，走候选+人工确认）`;
+}
+
+/* ---------- 工程 ---------- */
+async function loadProject(){
+  const reg = $("#regime").value;
+  $("#proj-note").textContent = "计算中…";
+  $("#summary").innerHTML = `<div class="loadbar"></div><div class="small">正在重算（只读，不落库）…</div>`;
+  const r = await j("/api/project?regime="+encodeURIComponent(reg));
+  ITEMS = r.items;
+  $("#proj-note").textContent = `${r.regime} · A=${fmt(r.A)} · A1=${fmt(r.A1)} · 总造价=${fmt(r.total)}`;
+  $("#proj-warn").innerHTML = r.warning ? `<div class="warnbox">⚠ ${r.warning}</div>` : `<div class="okbox">口径 ${r.caliber_status}：可出件（2013 清单 / 江西2017 费用定额）</div>`;
+  renderItems(); renderSummary(r);
+  if(META && META.project && META.project.kind==="real") loadVersions(); else $("#versions").innerHTML="";
+  const first = ITEMS.find(x=>x.subs.length) || ITEMS[0];
+  if(first) selectItem(first.code);
+}
+function renderItems(){
+  if(!ITEMS.length){
+    $("#items").innerHTML = `<div class="empty">这个工程还没有清单。<br>用 CLI 导入：<span class="mono">import-csv</span> / <span class="mono">import-boq-xlsx</span>；<br>或从「引导」里打开示例工程看结构。页面不代填清单与组价。</div>`;
+    return;
+  }
+  $("#items").innerHTML = ITEMS.map(it=>`
+    <div class="item" data-code="${it.code}">
+      <div class="c">${it.code}</div>
+      <div class="n">${it.name}</div>
+      <div class="m">${it.unit} · ${it.qty} · ${it.subs.length? `${it.subs.length} 子目`:"<span style='color:#c0392b'>未组价</span>"}${it.import_status && it.import_status!=="OK" ? ` · <span class="tag q">${it.import_status}</span>`:""}${it.ref_price?` · 参考单价 ${fmt(it.ref_price)}`:""}</div>
+    </div>`).join("");
+  document.querySelectorAll("#items .item").forEach(el=>el.onclick=()=>selectItem(el.dataset.code));
+}
+function selectItem(code){
+  document.querySelectorAll("#items .item").forEach(el=>el.classList.toggle("on", el.dataset.code===code));
+  const it = ITEMS.find(x=>x.code===code); if(!it) return;
+  CUR = it;
+  if(!it.subs.length){ $("#detail").innerHTML = `<div class="warnbox">该清单未组价：不得猜组价（显示为未组价）</div>`; return; }
+  let h = `<div class="kv" style="margin-bottom:8px">
+    <b>清单编码</b><span class="mono">${it.code}</span>
+    <b>名称</b><span>${it.name}</span>
+    <b>单位/工程量</b><span>${it.unit} / ${it.qty}</span>
+    <b>综合单价</b><span class="mono">${fmt(it.unit_price)}</span>
+    <b>合价</b><span class="mono">${fmt(it.amount)}</span>
+    <b>清单综合单价=Σ子目费用/清单量</b><span class="small">留痕：清单→子目→换算→人材机</span>
+    ${it.feature?`<b>项目特征</b><span>${it.feature}</span>`:""}
+    ${it.ref_price?`<b>导出参考单价</b><span class="mono">${fmt(it.ref_price)}　参考合价 ${fmt(it.ref_amount)}</span>`:""}
+    ${it.import_status?`<b>导入状态</b><span>${it.import_status}</span>`:""}
+  </div>`;
+  it.subs.forEach((s,i)=>{
+    h += `<div class="card" style="margin-bottom:8px;padding:8px">
+      <div class="row" style="margin-bottom:4px">
+        <span class="tag">子目 ${i+1}</span>
+        <span class="mono"><b>${s.quota}</b></span>
+        <span class="small">含量 ${s.content}</span>
+        <span class="small">子目综合单价 ${fmt(s.unit_price)}</span>
+        <span class="small">金额 ${fmt(s.amount)}</span>
+      </div>`;
+    if(s.traces.length){
+      h += `<table><thead><tr><th>换算ID</th><th>类型</th><th>对象</th><th>前</th><th>后</th><th>校验</th></tr></thead><tbody>` +
+        s.traces.map(t=>`<tr><td class="mono">${t["换算ID"]}</td><td>${t["类型"]||""}</td><td>${t["对象"]||t["动作"]||""}</td><td class="num">${t["前"]||""}</td><td class="num">${t["后"]||""}</td><td class="small">${t["校验"]||""}</td></tr>`).join("") +
+        `</tbody></table>`;
+    } else { h += `<div class="small">该子目无换算实例（NO_STD_CONV 时显式提示，不静默）</div>`; }
+    h += `<div class="small" style="margin-top:6px">人材机（消耗量 × 单价）</div>
+      <table><thead><tr><th>类别</th><th>名称</th><th class="num">数量</th><th class="num">单价</th><th class="num">合价</th></tr></thead><tbody>` +
+      s.consumption.map(c=>`<tr><td>${c.kind}</td><td>${c.name}</td><td class="num">${c.qty}</td><td class="num">${fmt(c.price)}</td><td class="num">${fmt(Number(c.qty)*Number(c.price))}</td></tr>`).join("") +
+      `</tbody></table></div>`;
+  });
+  $("#detail").innerHTML = h;
+  $("#e-code").value = it.code;
+  loadEditLog(); loadEditState(); loadEditHistory();
+}
+function renderSummary(r){
+  let s = r.caliber_status==="待核实" ? `<div class="warnbox">2024 口径待核实 · 不得出审定件</div>`
+                                        : `<div class="okbox">口径可用</div>`;
+  if(r.direct && !r.direct.error){
+    const d = r.direct;
+    const kp = d["复算口径"] || {};
+    s += `<div class="small" style="margin-top:6px">入口 B 直价计费（审核主通道）</div>
+      <div class="row" style="justify-content:space-between"><span class="small">一 分部分项</span><span class="mono">${fmt(d.A)}</span></div>
+      <div class="row" style="justify-content:space-between"><span class="small">三 措施</span><span class="mono">${fmt(d.M)}</span></div>
+      <div class="row" style="justify-content:space-between"><span class="small">五 规费</span><span class="mono">${fmt(d.I)}</span></div>
+      <div class="row" style="justify-content:space-between"><span class="small">六 税金（基数×费率）</span><span class="mono">${fmt(d.K)}</span></div>
+      ${d["下浮率"]?`<div class="row" style="justify-content:space-between"><span class="small">下浮前 / 下浮后（×${d["下浮率"]}）</span><span class="mono">${fmt(d["下浮前总造价"])} → ${fmt(d.total)}</span></div>`:`<div class="total">${fmt(d.total)}</div>`}
+      <div class="small">复算口径：computed ${kp.computed_rows||0}/${kp.total_rows||0} 行，金额占比 ${kp.computed_pct||0}%；缺证清单 ${(d["缺证清单"]||[]).length} 项</div>
+      ${d["总造价状态"]&&d["总造价状态"]!=="可用"?`<div class="warnbox">总造价状态：${d["总造价状态"]}${d["下浮"]&&d["下浮"]["系数"]?` · 下浮 ${d["下浮"]["系数"]}（下浮前 ${fmt(d["下浮前总造价"])} − 下浮额 ${fmt(d["下浮"]["下浮额"])}）`:""}</div>`:""}
+${d["源表总造价"]?`<div class="warnbox">表-04 总造价 ${fmt(d["源表总造价"])}：下浮后差 ${fmt((Number(d["源表总造价"])-Number(d.total)).toFixed(2))}，下浮前差 ${fmt(d["下浮前源表差"])}（下浮前口径，不并入引擎差异）</div>`:""}`;
+  }
+  if(r.direct && r.direct.error){
+    s += `<div class="warnbox">直价计费失败：${r.direct.error}</div>`;
+  }
+  $("#summary").innerHTML = s +
+    r.rows.map(row=>`<div class="row" style="justify-content:space-between;margin:2px 0">
+      <span class="small">${row[0]} ${row[1]}</span><span class="mono">${fmt(row[2])}</span></div>`).join("") +
+    `<hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+     <div class="small">总造价</div><div class="total">${r.total===null?"—（未组价，不可取费）":fmt(r.total)}</div>
+     <div class="small" style="margin-top:6px">A=${fmt(r.A)}　A1=${fmt(r.A1)}　A1调整=${fmt(r.A1_adj)}　A2=${fmt(r.A2)}</div>
+     ${r.missing.length?`<div class="warnbox">未组价清单（跳过，不猜）：${r.missing.join("、")}</div>`:``}`;
+}
+$("#btn-recalc").onclick = loadProject;
+$("#regime").onchange = loadProject;
+
+async function loadVersions(){
+  const v = await j("/api/versions");
+  const rows = (v.versions||[]).map(x=>`<div class="row" style="justify-content:space-between;margin:2px 0">
+      <span class="small">${x.ver} ${x.label}</span><span class="mono">${fmt(x.total)}</span></div>`).join("");
+  let h = `<hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
+    <div class="small">版本（真实工程）</div>${rows}`;
+  if(v.audit){
+    h += `<div class="small" style="margin-top:6px">审减：${v.audit.rows} 行，合计 <span class="mono">${fmt(v.audit.sum)}</span>
+      ${v.audit.not_in_analysis?`（未进增减分析 ${v.audit.not_in_analysis} 行）`:""}</div>`;
+    h += `<table style="margin-top:4px"><thead><tr><th>原因码</th><th class="num">条</th><th class="num">金额</th></tr></thead><tbody>` +
+      v.audit.reasons.map(r=>`<tr><td class="small">${r.reason_code}</td><td class="num">${r.n}</td><td class="num">${fmt(r.s)}</td></tr>`).join("") +
+      `</tbody></table>`;
+  }
+  if(v.checks && v.checks.length){
+    const bad = v.checks.filter(c=>c.verdict==="FAIL").length;
+    const src = v.checks.filter(c=>c.verdict==="SOURCE").length;
+    h += `<div class="${bad?"warnbox":"okbox"}" style="margin-top:6px">校验 ${v.checks.length} 项：FAIL ${bad}，源表发现 ${src}</div>`;
+  }
+  $("#versions").innerHTML = h;
+}
+
+/* ---------- P6.3 编辑 ---------- */
+async function editPost(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                              body: JSON.stringify(Object.assign({dir:DIR}, body))});
+  const j = await r.json();
+  $("#e-msg").textContent = (j.rc===0?"OK ":"FAIL ") + (j.output||"").split("\n").filter(Boolean).slice(-1)[0];
+  await loadProject(); await loadEditLog();
+  return j;
+}
+$("#btn-e-comp").onclick = ()=>{
+  const code = $("#e-code").value.trim() || ($("#detail").dataset.code||"");
+  const comps = $("#e-comps").value.trim();
+  if(!code || !comps){ $("#e-msg").textContent="需要清单编码与组价"; return; }
+  editPost("/api/edit/composition", {code, comps, operator:$("#e-op").value||"web"});
+};
+$("#btn-e-load").onclick = async ()=>{
+  const quota = $("#e-quota").value.trim(); if(!quota) return;
+  const r = await j(`/api/quota?code=${encodeURIComponent(quota)}&series=${encodeURIComponent($("#e-series").value)}&book=${encodeURIComponent($("#e-book").value)}`);
+  const sel = $("#e-rule");
+  sel.innerHTML = `<option value="">（未选规则）</option>` + (r.rules||[]).map(x=>`<option value="${x.rule_uid}">${x.desc}（${x.coef}）</option>`).join("");
+  $("#e-msg").textContent = r.count? `可用换算 ${r.count} 条` : (r.note||"NO_STD_CONV");
+};
+$("#btn-e-conv").onclick = ()=>{
+  const code = $("#e-code").value.trim() || ($("#detail").dataset.code||"");
+  const quota = $("#e-quota").value.trim(); const rule = $("#e-rule").value;
+  if(!code || !quota){ $("#e-msg").textContent="需要清单编码与定额编号"; return; }
+  editPost("/api/edit/conv", {code, quota, rule_uid:rule, series:$("#e-series").value,
+                              book:$("#e-book").value, operator:$("#e-op").value||"web"});
+};
+$("#btn-e-revoke-conv").onclick = ()=> editPost("/api/edit/revoke", {kind:"conv", operator:$("#e-op").value||"web"});
+$("#btn-e-revoke-comp").onclick = ()=>{
+  const code = $("#e-code").value.trim() || ($("#detail").dataset.code||"");
+  if(!code){ $("#e-msg").textContent="需要清单编码"; return; }
+  editPost("/api/edit/revoke", {kind:"composition", code, operator:$("#e-op").value||"web"});
+};
+async function loadEditState(){
+  const code = $("#e-code").value.trim() || ($("#detail").dataset.code||"");
+  const r = await j("/api/edit/state?code="+encodeURIComponent(code));
+  let h = "";
+  if((r.comps||[]).length){
+    h += `<div class="small">组价（${r.comps.length} 条）</div>` + r.comps.map(c=>
+      `<div class="item" style="cursor:default"><div class="c">${c.quota_code} × ${c.content}</div>
+        <div class="m">等级 ${c.price_grade||"—"} 单价 ${c.unit_price??"—"}</div></div>`).join("");
+    h += `<button class="gh" onclick="revokeComp()">撤销该清单组价</button>`;
+  } else { h += `<div class="small">该清单无组价</div>`; }
+  if((r.convs||[]).length){
+    h += `<div class="small" style="margin-top:6px">换算实例（${r.convs.length} 条）</div>` +
+      r.convs.map(c=>`<div class="item" style="cursor:default">
+        <div class="c">#${c.id} ${c.quota_code||""}</div>
+        <div class="n">${(c.rule_desc||c.rule_uid||"").slice(0,60)}</div>
+        <div class="m">系数 ${c.coef??"—"} · 状态 ${c.status} · <button class="gh" onclick="revokeConv(${c.id})">撤销</button></div>
+      </div>`).join("");
+  } else { h += `<div class="small" style="margin-top:6px">无未撤销的换算</div>`; }
+  $("#e-state").innerHTML = h;
+}
+window.revokeConv = async function(id){
+  const resp = await fetch("/api/edit/revoke", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({dir:DIR, kind:"conv", id:id, operator:$("#e-op").value||"web"})});
+  const j = await resp.json();
+  $("#e-msg").textContent = (j.rc===0?"OK ":"FAIL ") + (j.output||"").trim();
+  await loadProject(); await loadEditState(); await loadEditHistory();
+};
+window.revokeComp = async function(){
+  const code = $("#e-code").value.trim() || ($("#detail").dataset.code||"");
+  const resp = await fetch("/api/edit/revoke", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({dir:DIR, kind:"composition", code:code, operator:$("#e-op").value||"web"})});
+  const j = await resp.json();
+  $("#e-msg").textContent = (j.rc===0?"OK ":"FAIL ") + (j.output||"").trim();
+  await loadProject(); await loadEditState(); await loadEditHistory();
+};
+
+async function loadEditHistory(){
+  const r = await j("/api/edit/history?limit=20");
+  $("#e-hist").innerHTML = (r.rows||[]).map(x=>`<div class="item" style="cursor:default">
+      <div class="c">#${x.id} ${x.action} · ${x.ts||""}</div>
+      <div class="n">${x.target} <span class="tag">${x.result||""}</span> <span class="small">${x.operator||""}</span></div>
+      <div class="row" style="margin-top:2px">
+        <button class="gh" onclick="previewOp(${x.id})">预览</button>
+        <button class="gh" onclick="replayOp(${x.id})">执行重放</button>
+      </div></div>`).join("") || `<div class="small">（无可重放动作）</div>`;
+}
+
+window.previewOp = async function(id){
+  const p = await j("/api/edit/preview?id="+id);
+  const before = p.before && p.before.comps && p.before.comps.length
+      ? p.before.comps.map(c=>`${c.quota_code}×${c.content}(${c.price_grade||""})`).join("、")
+      : ((p.before.convs||[]).map(c=>`#${c.id} ${c.rule_desc||""}`).join("；") || "（空）");
+  let after = "（空）";
+  if(p.after.comps) after = p.after.comps.map(c=>`${c.quota_code}×${c.content}`).join("、") || "（清空）";
+  else if(p.after.conv) after = `追加 ${p.after.conv.quota_code} 换算 ${(p.after.conv.rule_uid||"").slice(-20)}（系数 ${p.after.conv.coef}）`;
+  $("#e-preview").innerHTML = `<div class="warnbox">重放预览 #${id}：${p.action} → ${p.target}<br>${p.note}</div>
+    <div class="kv"><b>before</b><span>${before}</span><b>after</b><span>${after}</span>
+    <b>操作人</b><span>${p.operator||""}</span><b>可重放</b><span>${p.replayable?"是":"否"}</span></div>`;
+};
+
+async function loadEditLog(){
+  const r = await j("/api/editlog?limit=12");
+  $("#e-log").innerHTML = (r.rows||[]).map(x=>`<div class="item" style="cursor:default">
+      <div class="c">#${x.id} ${x.action}</div>
+      <div class="n">${x.target} <span class="tag">${x.result||""}</span> <span class="small">${x.operator||""}</span></div>
+      <div class="m" style="font-family:Consolas,monospace">${(x.payload||"").slice(0,110)}</div>
+      <div><button class="gh" onclick="replayOp(${x.id})">重放</button></div></div>`).join("") || `<div class="small">（暂无编辑）</div>`;
+}
+async function replayOp(id){ const r = await j("/api/editlog?limit=1"); }
+window.replayOp = async function(id){
+  const resp = await fetch("/api/edit/replay", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({dir:DIR, id:id, operator:$("#e-op").value||"web"})});
+  const j = await resp.json();
+  $("#e-msg").textContent = (j.rc===0?"OK ":"FAIL ") + (j.output||"").trim();
+  await loadProject(); await loadEditLog();
+};
+$("#btn-e-log").onclick = loadEditLog;
+$("#btn-e-state").onclick = loadEditState;
+$("#btn-e-hist").onclick = loadEditHistory;
+
+/* ---------- 2024 单位（待核实） ---------- */
+async function loadUnit24(){
+  const q = $("#u-q").value.trim();
+  const r = await j("/api/unit2024?q="+encodeURIComponent(q));
+  if(!r.available){ $("#u-body").innerHTML = `<div class="warnbox">${r.note}</div>`; return; }
+  const st = Object.entries(r.stats||{}).map(([k,v])=>`${k} ${v}`).join(" · ");
+  const sm = r.summary||{};
+  $("#u-body").innerHTML = `<div class="warnbox">单位口径：2013 同码继承 / OCR strict 候选，一律「待核实」，不参与任何审定金额计算；规则全部「待核实」。</div>
+    <div class="small">可用合计 <b>${sm.usable||0}</b>（${sm.usable_pct||0}%）= 2013 继承 ${sm.inherit||0} + 仅OCR ${sm.ocr_only||0}；待核实 ${sm.pending||0}</div>
+    <div class="small">状态分布：${st}</div>
+    <table style="margin-top:6px"><thead><tr><th>2024 编码</th><th>名称</th><th>单位（显示）</th><th>2013 继承</th><th>OCR strict</th><th>状态</th></tr></thead><tbody>` +
+    (r.rows||[]).map(x=>`<tr><td class="mono">${x.code}</td><td>${x.name}</td>
+      <td><span class="tag q">${x.display}</span></td><td class="small">${x.unit_2013||"—"}</td>
+      <td class="small">${x.unit_ocr||"—"}</td><td class="small">${x.status}</td></tr>`).join("") +
+    `</tbody></table>`;
+}
+$("#btn-unit").onclick = loadUnit24;
+$("#u-q").onkeydown = e => { if(e.key==="Enter") loadUnit24(); };
+
+/* ---------- 定额换算 ---------- */
+async function quotaByCode(){
+  const code = $("#q-code").value.trim(); if(!code) return;
+  const u = `/api/quota?code=${encodeURIComponent(code)}&series=${encodeURIComponent($("#q-series").value)}&book=${encodeURIComponent($("#q-book").value)}`;
+  const r = await j(u); renderQuota(r);
+}
+function renderQuota(r){
+  $("#q-results").innerHTML = (r.norm_items||[]).map(n=>`<div class="item"><div class="c">${n.code}</div><div class="n">${n.name}</div><div class="m">${n.series} · ${(n.book||"").slice(0,22)}</div></div>`).join("") || `<div class="small">定额库无同编号条目</div>`;
+  let h = `<div class="kv" style="margin-bottom:8px">
+    <b>定额编号</b><span class="mono">${r.code}</span>
+    <b>子目名称</b><span>${r.name||"—"}</span>
+    <b>子目内部ID</b><span class="mono">${r.sub_id===null?"—":r.sub_id}</span>
+    <b>序列/册</b><span class="small">${r.series} / ${r.book||"—"}</span></div>`;
+  if(!r.count){
+    h += `<div class="warnbox">NO_STD_CONV：${r.note||"该子目无直连标准换算"}（可手工换算，留痕 calc_trace）</div>`;
+  } else {
+    h += `<div class="okbox">命中 ${r.count} 条可用标准换算（v2 直连，无需逐条人工确认；套价时点选生效）</div>`;
+    h += r.rules.map((x,i)=>`<div class="rule" data-i="${i}">
+      <div><b>${x.desc}</b></div>
+      <div class="small">作用对象=${x.target} · 系数=${x.coef} · 回原文=<span class="mono">${x.rule_uid}</span></div>
+      <div class="small">动作：${(x.actions||[]).map(a=>`${a.object}${a.op==="COEF"?"×":a.op==="ZERO"?"=":"→"}${a.value}`).join("；")}</div>
+    </div>`).join("");
+    setTimeout(()=>{
+      document.querySelectorAll("#q-detail .rule").forEach(el=>el.onclick=()=>{
+        document.querySelectorAll("#q-detail .rule").forEach(x=>x.classList.remove("on"));
+        el.classList.add("on");
+        previewRule(r.rules[Number(el.dataset.i)]);
+      });
+    },0);
+  }
+  $("#q-detail").innerHTML = h;
+}
+function previewRule(rule){
+  $("#q-preview").innerHTML = `<div class="kv">
+      <b>规则</b><span>${rule.desc}</span>
+      <b>作用对象</b><span>${rule.target}</span>
+      <b>系数</b><span class="mono">${rule.coef}</span>
+      <b>回原文</b><span class="mono small">${rule.rule_uid}</span></div>
+    <div class="row" style="margin-top:8px">
+      <label class="small">目标对象基数</label>
+      <input type="number" id="pv-base" value="100" step="0.01" style="width:110px">
+      <button class="act" id="pv-go">预览</button>
+    </div>
+    <div id="pv-out" class="small"></div>
+    <div class="small" style="margin-top:8px">预览不落库；正式换算须生成 conversion_instance 并留 basis_file（依据）。</div>`;
+  $("#pv-go").onclick = async ()=>{
+    const base = Number($("#pv-base").value||0);
+    const r = await j(`/api/conv_preview?base=${base}&coef=${encodeURIComponent(rule.coef||1)}&target=${encodeURIComponent(rule.target||"人工")}`);
+    $("#pv-out").innerHTML = `<div class="okbox">${r.formula}</div>`;
+  };
+}
+$("#btn-quota").onclick = quotaByCode;
+$("#q-code").onkeydown = e => { if(e.key==="Enter") quotaByCode(); };
+$("#btn-search").onclick = async ()=>{
+  const q = $("#q-name").value.trim(); if(!q) return;
+  const r = await j("/api/quota/search?q="+encodeURIComponent(q));
+  $("#q-results").innerHTML = r.rows.map(n=>`<div class="item" data-code="${n.code}" data-series="${n.series}" data-book="${n.book}">
+      <div class="c">${n.code}</div><div class="n">${n.name}</div><div class="m">${n.series} · ${(n.book||"").slice(0,20)}</div></div>`).join("") || `<div class="small">无匹配</div>`;
+  document.querySelectorAll("#q-results .item").forEach(el=>el.onclick=()=>{
+    $("#q-code").value = el.dataset.code; $("#q-series").value = el.dataset.series; $("#q-book").value = el.dataset.book;
+    quotaByCode();
+  });
+};
+
+/* ---------- 材料价覆盖率拆档 ---------- */
+async function loadCovSplit(){
+  const c = await j("/api/material_coverage");
+  if(!c.available){ $("#m-cov").innerHTML = `<div class="empty">${esc(c.note)}</div>`; return; }
+  const p = c.pct || {};
+  $("#m-cov").innerHTML = `
+    <div class="row">
+      <span class="badge warn">any_coverage ${p.any_coverage}%（<b>不是</b>可用率）</span>
+      <span class="badge ok">可用 ${p.usable_coverage}% = 本市值 ${p.city_direct}% + 省值参考 ${p.province_reference}%</span>
+      <span class="badge">需另取价 ${p.need_quote}%</span>
+      <span class="small">期 ${esc(c.issue||"—")} · 材料行 ${c.total_material_rows} · 自洽校验 ${c.checks} 项 / 失败 ${c.failed}</span>
+    </div>
+    <div class="warnbox">${esc(c.red_line||"any_coverage 不得表述为覆盖率")}；省值（level=2）不进 fee_result 与总造价。${esc(c.rule||"")}</div>`;
+}
+
+/* ---------- 材料价 ---------- */
+async function loadMaterials(q){
+  const r = await j("/api/materials?q="+encodeURIComponent(q));
+  const s = r.stats;
+  $("#m-stat").innerHTML = `池 ${s.rows} 行 · 可用(>0) ${s.usable}（${s.usable_pct}%）· 非空 ${s.nonnull}（${s.nonnull_pct}%）· 全族全有价 ${s.families_all_nonnull}/${s.families} 族 · 2017 序列非空 ${s.series2017_nonnull_pct}%（跨版本参考价，不得进审定）` + `<div class="warnbox">有 ${s.zero_labeled} 行 ${"price=0"} 却标「有价」→ 引擎按待询价处理（否则表-05 价差会等于 -定额价）</div>`;
+  if(!r.rows.length){
+    $("#m-rows").innerHTML = `<div class="empty">没有匹配的材料。试更短的关键字（商品砼 / 砂浆 / 电缆 / 钢筋）。<br>无价材料在列表里显示「待询价」，不进合计。</div>`;
+    return;
+  }
+  $("#m-rows").innerHTML = `<table><thead><tr><th>族</th><th>成员</th><th>等级/规格</th><th class="num">单价</th><th>来源</th><th>状态</th><th>序列</th></tr></thead><tbody>` +
+    r.rows.map(x=>`<tr><td>${x.family}</td><td>${x.member_name}<div class="small mono">${x.member_code}</div></td><td class="small">${x.grade||""} ${x.spec||""}</td>
+      <td class="num">${x.priced?fmt(x.price):"—"}</td><td class="small">${x.price_source||""}</td>
+      <td>${x.priced?'<span class="tag y">有价</span>':'<span class="tag q">无价，需询价</span>'}</td><td class="small">${x.series||""}</td></tr>`).join("") +
+    `</tbody></table>`;
+}
+$("#btn-mat").onclick = ()=>loadMaterials($("#m-q").value.trim()||"商品砼");
+$("#m-q").onkeydown = e => { if(e.key==="Enter") $("#btn-mat").click(); };
+
+/* ---------- 报表 ---------- */
+async function loadReports(){
+  const r = await j("/api/reports");
+  if(!r.count){
+    $("#r-rows").innerHTML = `<div class="empty">还没有报表产物。用上面「生成真实审核报告」（真实源表工程）或「按口径出件」（CLI report）点一次即可，出完自动刷新。<br>命令行等价：<span class="mono">python tools\\reports\\gen_real_audit.py --dir &lt;工程目录&gt;</span> / <span class="mono">python tools\\cli.py report --dir &lt;工程目录&gt;</span></div>`;
+    return;
+  }
+  $("#r-rows").innerHTML = `<div class="okbox">已有产物 ${r.count} 个（ODS/PDF/ODT）</div>
+    <table><thead><tr><th>目录</th><th>文件</th><th class="num">大小</th></tr></thead><tbody>` +
+    r.rows.map(x=>`<tr><td>${x.dir}</td><td class="mono"><a href="/api/file?path=${encodeURIComponent(x.path)}" target="_blank">${x.name}</a></td><td class="num">${(x.bytes/1024).toFixed(1)} KB</td></tr>`).join("") +
+    `</tbody></table>`;
+}
+$("#btn-rep").onclick = loadReports;
+
+/* ---------- 真实工程口径事项（13 本） ---------- */
+async function loadDefects(){
+  const d = await j("/api/real_defects");
+  $("#def-note").innerHTML = `本数 <b>${d["本数"]}</b> · 下浮后金额 <b>${d["下浮后金额本数"]}</b> · v3 合计（下浮后） <span class="mono">${fmt(d["v3总造价合计"])}</span> · 下浮前合计 <span class="mono">${fmt(d["下浮前合计"])}</span> · 下浮额 <span class="mono">${fmt(d["下浮额合计"])}</span><br>${d.note}`;
+  $("#def-table tbody").innerHTML = (d.rows||[]).map(r=>`<tr>
+    <td>${r["路"]}</td><td class="mono">${fmt(r["v3总造价"])}</td><td class="mono">${fmt(r["下浮前"])}</td>
+    <td class="mono">${r["下浮率"]||""}</td><td class="mono">${fmt(r["下浮额"])}</td>
+    <td class="mono">${fmt(r["税基"])}</td><td class="small">${r["判定"]||""}</td>
+    <td><span class="tag q">${r["状态"]}</span></td></tr>`).join("");
+}
+/* ---------- 信息价库状态（只读，2026-11-12 二轮：三档 + 超线期次） ---------- */
+let IP_DATA = null, IP_SORT = {key:"period", dir:1}, IP_FOCUS = null;
+/* 列按 Chief 指定顺序；单位错写/序号连带/城市未知/无原因 若本版 CSV 无列则显示「—」，
+   数据侧恢复后（接口按别名自适应）自动出现，前端不用改 */
+const IP_COLS = [
+  ["period","期间",0], ["rows","行数",1], ["unusable","不可用",1], ["unusable_pct","隔离率%",1],
+  ["hard_error_rows","硬错误",1], ["hard_pct","硬错误率%",1],
+  ["hard_pct_ex_note","硬错误率%(不含注记)",1],
+  ["unit_missing_rows","单位缺失",1], ["unit_wrong_rows","单位错写",1],
+  ["seq_shift_rows","序号连带",1], ["city_unknown_rows","城市未知",1],
+  ["inferred_unit_rows","单位已推断",1], ["status","准入档",0], ["status_raw","CSV 原值",0]
+];
+const IP_TIER_LABEL = {
+  "VERIFIED_WITH_QUARANTINE": ["VERIFIED", "y"],
+  "VERIFIED_WITH_QUARANTINE_LIMITED": ["LIMITED", "q"],
+  "PENDING": ["PENDING", "q"]
+};
+function ipTierTag(tier, note, raw){
+  const m = IP_TIER_LABEL[tier] || [tier || "—", ""];
+  const tip = tier + (note ? " · " + note : "");
+  return `<span class="tag ${m[1]}" title="${esc(tip)}">${esc(m[0])}</span>`;
+}
+function ipCell(v, isNum){
+  if(v === null || v === undefined) return `<span class="small" title="本版逐期 CSV 未分此列">—</span>`;
+  return isNum ? `<span class="num">${v}</span>` : esc(String(v));
+}
+function ipRenderOver(){
+  const over = (IP_DATA.over_line || []);
+  $("#ip-over-n").textContent = over.length;
+  const detailOf = p => {
+    const x = over.find(r=>r.period === p);
+    if(!x) return "点上面任一期，看该期隔离率与硬错误数";
+    return `<b>${esc(x.period)}</b>：清单 ${fmtInt(x.rows)} 行 · 不可用 <b>${fmtInt(x.unusable)}</b>（${Number(x.unusable_pct).toFixed(3)}%）
+      · 硬错误 <b>${fmtInt(x.hard_error_rows)}</b> 行（准入分母 <b>${Number(x.hard_pct_ex_note).toFixed(3)}%</b>，不含注记；从严 ${Number(x.hard_pct_tight).toFixed(3)}%）
+      · 准入档 <b>LIMITED</b>：本期硬错误率 ${Number(x.hard_pct_ex_note).toFixed(3)}% 超 0.5% 线，产物仅作参考`;
+  };
+  $("#ip-over").innerHTML =
+    `<div class="row" style="gap:6px;flex-wrap:wrap">` +
+    over.map(x=>`<button class="gh ip-chip${IP_FOCUS===x.period?" on":""}" data-ip-period="${esc(x.period)}"
+        title="准入分母（不含注记）${Number(x.hard_pct_ex_note).toFixed(3)}%；从严（组合标记计入）${Number(x.hard_pct_tight).toFixed(3)}%">${esc(x.period)} · ${Number(x.hard_pct_ex_note).toFixed(3)}%</button>`).join("") +
+    `</div><div id="ip-over-detail" class="small" style="margin-top:8px">${IP_FOCUS?detailOf(IP_FOCUS):detailOf("")}</div>`;
+  $("#ip-over").querySelectorAll("button[data-ip-period]").forEach(b=>{
+    b.onclick = async ()=>{
+      IP_FOCUS = b.dataset.ipPeriod;
+      ipRenderOver();
+      ipRenderPeriods();
+      const tr = document.querySelector(`#ip-periods tr[data-ip-row="${IP_FOCUS}"]`);
+      if(tr){ tr.scrollIntoView({block:"center"}); }
+    };
+  });
+}
+function ipRenderPeriods(){
+  const k0 = IP_SORT.key, d0 = IP_SORT.dir;
+  const rows = (IP_DATA.periods||[]).slice().sort((a,b)=>{
+    const av = a[k0], bv = b[k0];
+    if(av === null || av === undefined) return 1;
+    if(bv === null || bv === undefined) return -1;
+    if(typeof av === "string" || typeof bv === "string") return d0 * String(av).localeCompare(String(bv));
+    return d0 * (av - bv);
+  });
+  const box = $("#ip-periods");
+  box.innerHTML = `<table><thead><tr>` +
+    IP_COLS.map(([k,label])=>`<th data-ip-key="${k}" style="cursor:pointer;white-space:nowrap">${label}${
+      IP_SORT.key===k?(IP_SORT.dir>0?" ▲":" ▼"):""}</th>`).join("") +
+    `</tr></thead><tbody>` +
+    rows.map(r=>`<tr data-ip-row="${esc(r.period)}"${IP_FOCUS===r.period?' style="background:#fff7e6"':""}>` +
+      IP_COLS.map(([k,_l,isNum])=>{
+        if(k === "unusable_pct") return `<td class="num"><b>${r[k]===null?"—":Number(r[k]).toFixed(3)}</b></td>`;
+        if(k === "hard_pct" || k === "hard_pct_ex_note")
+          return `<td class="num">${r[k]===null?"—":Number(r[k]).toFixed(3)}</td>`;
+        if(k === "status") return `<td>${ipTierTag(r.tier, r.tier_note, r.status_raw)}</td>`;
+        if(k === "status_raw") return `<td class="small mono">${esc(r.status_raw||"—")}</td>`;
+        return `<td>${ipCell(r[k], isNum)}</td>`;
+      }).join("") + `</tr>`).join("") +
+    `</tbody></table>`;
+  box.querySelectorAll("th[data-ip-key]").forEach(th=>{
+    th.onclick = ()=>{
+      const k = th.dataset.ipKey;
+      IP_SORT = {key:k, dir: IP_SORT.key===k ? -IP_SORT.dir : (k==="period" ? 1 : -1)};
+      ipRenderPeriods();
+    };
+  });
+}
+async function loadInfoPrice(){
+  const s = await j("/api/info_price/status");
+  IP_DATA = s;
+  const o = s.overview || {}, y = o.by_year || [], bd = o.breakdown || [];
+  const dn = s.db_check || {}, tc = o.tier_count || {};
+  $("#ip-meta").textContent = `${s.generated_at} · ${o.periods} 期 · 用时 ${s.elapsed_ms} ms（预算 ${s.budget_ms} ms）· 源 ${(s.sources||{}).csv||""}`;
+  $("#ip-db").className = "badge " + (dn.match === true ? "ok" : (dn.match === false ? "bad" : ""));
+  $("#ip-db").textContent = dn.match === true
+    ? `库内复核一致：${dn.periods} 期 / ${fmtInt(dn.rows)} 行 / ${fmtInt(dn.unusable)} 不可用${dn.cached?"（缓存）":""}`
+    : (dn.match === false
+        ? `库内复核不一致：库 ${fmtInt(dn.rows)} 行 / ${fmtInt(dn.unusable)} 不可用 vs CSV ${fmtInt(o.rows)} 行 / ${fmtInt(o.unusable)} 不可用`
+        : (dn.pending ? "库内复核未完成：后台刷新中（不阻塞，数秒后刷新即出）"
+                      : (dn.failed ? "库内复核未完成：后台复核失败（旧结果不作为现状）"
+                                   : `库内复核未完成：${esc(dn.error || "未知原因")}`)));
+  if (dn.match === true && dn.stale) $("#ip-db").textContent += "（旧值，后台刷新中）";
+  const tierLine = (s.tiers && s.tiers.order || []).map(t=>{
+    const m = IP_TIER_LABEL[t] || [t,""];
+    return `${ipTierTag(t,"")} <b>${fmtInt(tc[t]||0)}</b> 期`;
+  }).join(" · ");
+  $("#ip-overview").innerHTML = `
+    <div class="row" style="gap:22px;margin-bottom:8px">
+      <div><div class="small">期数</div><div style="font-size:20px"><b>${fmtInt(o.periods)}</b></div></div>
+      <div><div class="small">总行数</div><div style="font-size:20px"><b>${fmtInt(o.rows)}</b></div></div>
+      <div><div class="small">可用（usable=1）</div><div style="font-size:20px;color:var(--ok)"><b>${fmtInt(o.usable)}</b></div></div>
+      <div><div class="small">不可用</div><div style="font-size:20px;color:var(--warn)"><b>${fmtInt(o.unusable)}</b></div></div>
+      <div><div class="small">隔离率</div><div style="font-size:20px;color:var(--warn)"><b>${Number(o.unusable_pct).toFixed(3)}%</b></div></div>
+    </div>
+    <div class="small" style="margin-bottom:6px">准入档（事实表 §2.3，分母＝硬错误率不含 H5 注记误取）：${tierLine}
+      <span class="small">（线 ≤${(s.tiers||{}).line_pct}% · LIMITED ${(s.tiers||{}).line_pct}–${(s.tiers||{}).limited_max_pct}% · 超 1.0% 或 CSV 标 PENDING 仍为 PENDING）</span></div>
+    <table><thead><tr><th>年</th><th>期数</th><th>行数</th><th>不可用</th><th>年隔离率（行加权）</th><th>期间隔离率范围</th></tr></thead><tbody>
+    ${y.map(r=>`<tr><td class="mono">${r.year}</td><td class="num">${r.periods}</td><td class="num">${fmtInt(r.rows)}</td>
+      <td class="num">${fmtInt(r.unusable)}</td><td class="num"><b>${Number(r.pct).toFixed(3)}%</b></td>
+      <td class="num small">${r.pct_min===null?"—":Number(r.pct_min).toFixed(2)+"% – "+Number(r.pct_max).toFixed(2)+"%"}</td></tr>`).join("")}
+    </tbody></table>
+    <div style="margin-top:8px" class="small">不可用分项（互斥，来源 <span class="mono">${esc(o.breakdown_src||"")}</span>）：
+      ${bd.map(x=>`${esc(x.name)} <b>${fmtInt(x.rows)}</b>${x.src==="csv"?"":'<span class="small" title="CSV 缺此列，用口径事实表常量">（事实表）</span>'}`).join(" · ")}
+      · 恒等式：<b>${esc(o.identity_note||"")}</b>
+      ｜ 隔离率 <b>${Number(o.unusable_pct).toFixed(3)}%</b>（截断口径；精确 ${Number(o.unusable_pct_exact||0).toFixed(4)}%）
+      ｜ 另：单位推断待验 <b>${fmtInt(o.inferred_rows)}</b> 行（可用但未核，不进隔离）</div>`;
+  ipRenderOver();
+  ipRenderPeriods();
+  const f = s.fixed_2021_06 || {};
+  $("#ip-fixed").innerHTML = f.available ? `
+    <table><thead><tr><th>期级准入档</th><th>期级硬错误率</th><th>期级隔离</th>
+      <th>池（市本级命中行）</th><th>池内可用</th><th>池内不可用</th>
+      <th>命中（市本级 + 全省）</th><th>匹配率</th></tr></thead>
+      <tbody><tr>
+        <td>${ipTierTag(f.status, "", f.status)}</td>
+        <td class="num"><b>${f.hard_error_rows||"—"} / ${fmtInt(f.period_rows)} = ${f.hard_pct===null||f.hard_pct===undefined?"—":Number(f.hard_pct).toFixed(3)+"%"}</b></td>
+        <td class="num">${fmtInt(f.period_unusable)}（${Number(f.period_unusable_pct).toFixed(3)}%）</td>
+        <td class="num"><b>${fmtInt(f.pool)}</b></td>
+        <td class="num"><b>${fmtInt(f.in_pool)}</b></td>
+        <td class="num" style="color:var(--warn)"><b>${fmtInt(f.pool_unusable)}</b>${f.pool_pct!=null?`（池内 ${Number(f.pool_pct).toFixed(3)}%）`:""}</td>
+        <td class="num"><b>${fmtInt(f.total_rows)}</b>（市本级 ${fmtInt(f.city_hit)} + 全省 ${fmtInt(f.province_hit)}${
+          Number(f.province_hit) === 0 ? '·该期无有效全省价' : ''}）</td>
+        <td class="num"><b>${f.match_rate===null||f.match_rate===undefined?"—":f.match_rate+"%"}</b></td>
+      </tr></tbody></table>
+    ${f.pool_warn?`<div class="warnbox" style="margin-top:8px">⚠ 池级列值待核：${esc(f.pool_warn)}</div>`:""}
+    <div class="warnbox" style="margin-top:8px">A10：<b>${esc(f.a10)}</b><br><span class="small">${esc(f.a10_detail||"")}</span></div>
+    <div class="small" style="margin-top:6px">需计价 ${fmtInt(f.need_rows)} 行 · 命中 <b>${fmtInt(f.total_rows)}</b> · 未覆盖 <b>${fmtInt(f.unmatched_rows)}</b>${
+      f.five_tier_total != null ? `（五档合计 ${fmtInt(f.five_tier_total)}）` : ""}
+      · 分口径价差 市本级 <span class="mono">${esc((f.price_gap||{})["CITY_市本级"]||"—")}</span> / 全省 <span class="mono">${
+        Number((f.price_gap||{})["PROVINCE_全省"]) === 0 ? "0.00（该期无有效全省价）" : esc((f.price_gap||{})["PROVINCE_全省"]||"—")}</span>（不相加）
+      ${(f.five_tier_buckets||[]).length ? `<br>· 五档构成：${f.five_tier_buckets.map(b=>`${esc(b.name)} ${fmtInt(b.rows)}`).join(" ｜ ")}
+        ＝ <b>${fmtInt(f.five_tier_total)}</b>${f.five_tier_calc!=null?`；可算 ${fmtInt(f.five_tier_calc)}`:
+        ""}（来源 <span class="mono">${esc(f.five_tier_source||"")}</span>）` : ""}
+      ${f.five_tier_version?`<br>· 五档版本：<span class="small">${esc(f.five_tier_version)}</span>`:""}
+      ${(f.five_tier_basis&&Object.keys(f.five_tier_basis).length)?`<br>· 五档依据：${Object.entries(f.five_tier_basis).map(([k,v])=>`${esc(k)} <span class="mono">${esc(v)}</span>`).join(" · ")}`:""}
+      · 来源 ${(f.sources||[]).map(x=>`<span class="mono">${esc(x)}</span>`).join(" + ")}</div>
+    ${(f.five_tier_warnings||[]).length?`<div class="warnbox" style="margin-top:6px">五档读取告警：${f.five_tier_warnings.map(esc).join("；")}</div>`:""}
+    ${(f.five_tier_vs_unmatched && f.five_tier_vs_unmatched.consistent===false)?`<div class="warnbox" style="margin-top:6px">
+      ⚠ 两件不同批：未覆盖 <b>${fmtInt(f.five_tier_vs_unmatched.unmatched_rows)}</b>（严格档件）
+      与 五档合计 <b>${fmtInt(f.five_tier_vs_unmatched.five_tier_total)}</b>（五档落地件）不一致，
+      <b>不可互算</b>；${esc(f.five_tier_vs_unmatched.note||"")}</div>`:""}
+    ${f.strict_note ? `<div class="warnbox" style="margin-top:6px">${esc(f.strict_note)}</div>` : ""}`
+    : `<div class="warnbox">定稿块不可用：${esc(f.note||"缺数据")}</div>`;
+  $("#ip-caliber").textContent = "口径：" + (s.caliber_note || "");
+}
+$("#btn-ip-refresh").onclick = ()=> withBusy($("#btn-ip-refresh"), loadInfoPrice);
+
+/* ---------- 健康 ---------- */
+async function loadHealth(){
+  const h = await j("/api/health");
+  $("#h-body").innerHTML = `<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody>
+    <tr><td>Web 版本</td><td class="mono">${h.web_version}</td></tr>
+    <tr><td>gld.sqlite</td><td>${h.gld_exists?"存在 · 只读（mode=ro）":"<span class='tag q'>缺失</span>"} · 规则源 ${h.rules_source}</td></tr>
+    <tr><td>换算直连</td><td>${h.conv.linked}/${h.conv.total}（${h.conv.rate_pct}%）· 未关联 ${h.conv.unlinked}</td></tr>
+    <tr><td>材料价</td><td>池 ${h.materials.rows} · 非空 ${h.materials.nonnull} · 可用 ${h.materials.usable}（${h.materials.usable_pct}%）· 零价却标有价 ${h.materials.zero_labeled}</td></tr>
+    <tr><td>项目</td><td>${h.projects} 个</td></tr>
+    <tr><td>报表产物</td><td>${h.reports} 个</td></tr>
+    <tr><td>LibreOffice</td><td>${h.soffice.exists?"<span class='tag y'>存在</span>":"<span class='tag q'>未找到</span>"} <span class="mono small">${h.soffice.path}</span></td></tr>
+    <tr><td>口径</td><td>2013 ${h.caliber["2013"]} · 2024 <span class="tag q">${h.caliber["2024"]}</span></td></tr>
+  </tbody></table>`;
+}
+$("#btn-health").onclick = loadHealth;
+
+/* ---------- 双口径出件（out\reports\caliber） ---------- */
+async function loadCaliber(){
+  const c = await j("/api/caliber");
+  if(!c.available){
+    $("#c-body").innerHTML = `<div class="empty">${esc(c.note)}<br>产物目录：<span class="mono">${esc(c.root)}</span></div>`;
+    return;
+  }
+  let h = `<div class="row"><span class="tag y">同源 hash ${esc(c.hash||"—")}</span>
+    <span class="small">生成 ${esc(c.generated_at||"")} · 共 ${c.count} 个文件 · 索引 <span class="mono">${esc(c.index)}</span>
+    · 改一个数 hash 就对不上（verify_caliber.py 三处对齐）</span></div>
+    <div class="grid" style="grid-template-columns:1fr 1fr;gap:12px">`;
+  for(const cal of c.calibers){
+    const warn = cal.caliber === "2024";
+    h += `<div class="card"><h2>${esc(cal.label)}</h2>
+      <div class="row"><span class="badge ${warn?"warn":"ok"}">${esc(cal.issue_level)}</span>
+        <span class="small">金额 ${esc(cal.amount_mode||"—")} · ${cal.guifei===false?"无独立规费（并入人工费调整）":"规费单列"}</span></div>
+      ${warn?`<div class="warnbox">2024：金额列一律「待核实」，本件不出审定件；不得把 2013 的审定/审减数搬过来。</div>`:""}
+      ${(cal.measures||[]).length?`<div class="small">总价措施：${cal.measures.map(esc).join(" / ")}（${cal.measures.length} 项）</div>`:""}
+      <div class="small" style="margin-top:4px">表 ${esc((cal.tables||[]).join("、"))}</div>
+      <div class="list" style="max-height:32vh;margin-top:6px">` +
+      (cal.files||[]).map(f=>`<div class="item" style="cursor:default">
+        <div class="n"><a href="/api/file?path=${encodeURIComponent(f.path)}" target="_blank">${esc(f.name)}</a></div>
+        <div class="m">${(f.bytes/1024).toFixed(1)} KB · ${esc(f.ext)}</div></div>`).join("") +
+      `</div></div>`;
+  }
+  $("#c-body").innerHTML = h + `</div>`;
+}
+$("#btn-rep").onclick = ()=> withBusy($("#btn-rep"), async ()=>{ await loadReports(); await loadCaliber(); });
+
+/* ---------- 页面内出件：后台任务 + 进度 + 日志 + 产物自动刷新 ---------- */
+let GEN_JOB = null;
+function genShow(job){
+  $("#gen-box").style.display = "";
+  $("#gen-step").textContent = job.step || "…";
+  $("#gen-meta").textContent = `进度 ${job.progress||0}% · 用时 ${job.elapsed||0}s · ${
+    job.state==="running"?"进行中":(job.state==="ok"?"完成":"失败")}`;
+  $("#gen-bar").style.width = (job.progress||0) + "%";
+  const log = (job.log||[]).slice(-14).join("\n");
+  $("#gen-log").textContent = log || "（还没有输出）";
+  $("#gen-log").scrollTop = $("#gen-log").scrollHeight;
+}
+async function watchGen(job, btn){
+  const first = job;
+  while(job && job.state === "running"){
+    await new Promise(res=>setTimeout(res, 1200));
+    const rr = await j("/api/report/job?id=" + encodeURIComponent(job.id));
+    job = rr.job; genShow(job);
+  }
+  if(job && job.state === "ok"){
+    showOk(`出件完成：${job.artifacts.length} 个产物（用时 ${job.elapsed}s），列表已刷新`);
+    await loadReports();
+  }else if(job){
+    showErr(uiErr(job.error || {code:"E_REPORT_EXIT", message:"出件失败（rc=" + job.rc + "）",
+                                 hint:"看下面日志最后几行，或点右上「诊断包」"}));
+  }
+  if(btn) btn.disabled = false;
+  GEN_JOB = null;
+  return job || first;
+}
+async function startGen(kind, btn){
+  btn.disabled = true;
+  $("#gen-box").style.display = "";
+  try{
+    const r = await jpost("/api/report/generate", {kind});
+    GEN_JOB = r.job.id;
+    genShow(r.job);
+    await watchGen(r.job, btn);
+  }catch(e){
+    showErr(e);
+    btn.disabled = false;
+  }
+}
+/* 重新打开页面/切到报表页时，若后台还有任务在跑，接着显示进度（否则用户以为没反应） */
+async function resumeGen(){
+  if(GEN_JOB) return;
+  try{
+    // 这里不走 j()：j() 会自动挂 dir= 查询参数，而任务列表要看「全部工程」
+    const r = await (await fetch("/api/report/jobs")).json();
+    const rows = r.rows || [];
+    const run = rows.find(x=>x.state === "running" && x.dir === DIR)
+             || rows.find(x=>x.state === "running");
+    if(run){
+      GEN_JOB = run.id; genShow(run);
+      if(run.dir !== DIR) $("#gen-step").textContent = `${run.step}（工程：${run.dir}）`;
+      await watchGen(run, null);
+      return;
+    }
+    // 没有在跑的任务：把「上一次出件」的结果留在面板上，否则用户不知道点过没有、Why 没产物
+    const last = rows.find(x=>x.dir === DIR) || rows[0];
+    if(last){
+      genShow(last);
+      if(last.ended) $("#gen-meta").textContent += ` · 上次 ${last.ended}`;
+    }
+  }catch(e){ /* 没有任务就当没事 */ }
+}
+$("#btn-gen-audit").onclick = ()=> startGen("audit", $("#btn-gen-audit"));
+$("#btn-gen-report").onclick = ()=> startGen("report", $("#btn-gen-report"));
+
+/* ---------- 首屏引导 ---------- */
+let ONB = null;
+async function loadWelcome(){
+  $("#w-sub").textContent = "正在读取环境…";
+  try{
+    ONB = await j("/api/onboarding");
+    const ex = ONB.example || {};
+    $("#w-sub").innerHTML = `工作区 <span class="mono">${esc(ONB.workspace)}</span> · 已有工程 ${ONB.projects.total} 个（真实 ${ONB.projects.real} / 演示 ${ONB.projects.demo}）· Web ${esc(ONB.web_version)}`;
+    $("#w-ex-desc").textContent = ex.available
+      ? `真实工程 · ${ex.name}${ex.road?" / "+ex.road:""} · 清单 ${ex.items} / 子目 ${ex.subitems}`
+      : (ex.note || "示例工程未随包：可新建项目，或用 CLI 导入");
+    $("#w-example").style.opacity = ex.available ? 1 : .55;
+    $("#w-example").style.cursor = ex.available ? "pointer" : "not-allowed";
+    $("#w-pick-desc").textContent = `从顶部下拉框选（共 ${ONB.projects.total} 个）`;
+    const docPath = ((ONB.docs||{})["使用说明"]) || "";
+    $("#w-doc-path").textContent = docPath || "release\\使用说明.md（未随包）";
+    $("#w-caliber").innerHTML = (ONB.caliber_notes||[]).map(t=>{
+      const warn = /待核实|待询价|未复算/.test(t);
+      return `<span class="badge ${warn?"warn":"ok"}">${esc(t)}</span>`;
+    }).join("") + `<button class="gh" id="w-cal">看双口径出件 →</button>`;
+    const wcal = $("#w-cal");
+    if(wcal) wcal.onclick = ()=>{
+      closeWelcome();
+      const b = document.querySelector('nav button[data-tab="rep"]');
+      if(b) b.click();
+    };
+    $("#w-tip").textContent = (ONB.tips||[])[0] || "";
+  }catch(e){
+    const u = (e && e.ui) || {message:String(e)};
+    $("#w-sub").textContent = "环境读取失败：" + u.message + "（可点「诊断包」导出后反馈）";
+  }
+}
+function openWelcome(){
+  $("#welcome").classList.add("on");
+  $("#w-newform").style.display = "none";
+  loadWelcome();
+}
+function closeWelcome(){
+  $("#welcome").classList.remove("on");
+  localStorage.setItem("jxjia_seen", "1");
+}
+async function selectDir(d){
+  if(!d) return;
+  DIR = d; localStorage.setItem("jxjia_dir", DIR);
+  await loadProjects();
+  await loadMeta();
+  await loadProject();
+  if($("#m-stat").textContent) loadMaterials($("#m-q").value || "商品砼");
+}
+$("#btn-welcome").onclick = openWelcome;
+$("#btn-import").onclick = ()=>{
+  $("#imp-result").innerHTML = "";
+  $("#imp-state").textContent = "";
+  $("#impdlg").classList.add("on");
+};
+$("#imp-close").onclick = ()=> $("#impdlg").classList.remove("on");
+$("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
+  const f = $("#imp-file").files[0];
+  if(!f) throw uiErr({code:"E_NO_FILE", message:"先选一个 .csv 或 .xlsx 文件", hint:"点「选择文件」再点开始导入"});
+  if(f.size > 20*1024*1024) throw uiErr({code:"E_TOO_BIG",
+    message:`文件 ${(f.size/1048576).toFixed(1)} MB，超过 20 MB 上限`, hint:"先在 Excel 里拆成几份再导"});
+  const b64 = await new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = ()=> res(String(r.result).split(",")[1] || "");
+    r.onerror = ()=> rej(uiErr({code:"E_READ", message:"读这个文件失败", hint:"换个文件或另存为 CSV"}));
+    r.readAsDataURL(f);
+  });
+  const target = (document.querySelector('input[name="imp-target"]:checked')||{}).value || "new";
+  $("#imp-state").textContent = "导入中…（解析 + 写库，几秒）";
+  const r = await j("/api/import/file", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({name:f.name, data_b64:b64, target, dir:DIR,
+                          project_name:$("#imp-name").value, boq:$("#imp-boq").value,
+                          tax:$("#imp-tax").value})});
+  const p = r.project || {};
+  const s = r.summary || {};
+  $("#imp-state").textContent = r.ok ? "导入完成" : "导入未通过（rc=" + r.rc + "）";
+  $("#imp-result").innerHTML = `
+    <div class="${r.ok?"okbox":"warnbox"}">${r.note} · 工程 <b>${esc(p.name||"")}</b>
+      （清单 ${p.items||0} / 子目 ${p.subitems||0}）· 文件 ${esc(r.file)} ${(r.bytes/1024).toFixed(1)} KB
+      ${s.imported!=null?`· 导入 ${s.imported} 条`:""}${s.rejected?` · 拒收 ${s.rejected} 条`:""}</div>
+    <table><thead><tr><th>硬校验</th><th>结论</th><th>明细</th></tr></thead><tbody>
+      ${(r.checks||[]).map(c=>`<tr><td>${esc(c.name)}</td>
+        <td><span class="tag ${c.verdict==="PASS"?"ok":"q"}">${c.verdict}</span></td>
+        <td class="mono">${esc(c.detail||"")}</td></tr>`).join("")}
+    </tbody></table>
+    <div class="row" style="margin-top:8px">
+      <button class="act" id="imp-open">打开这个工程</button>
+      <span class="small mono">${esc(r.command||"")}</span>
+    </div>
+    <pre class="mono" style="max-height:150px;overflow:auto;font-size:11px;background:#f7f9fc;border:1px solid var(--line);border-radius:6px;padding:6px;margin:6px 0 0">${esc((r.output||"").slice(-1500))}</pre>`;
+  $("#imp-open").onclick = ()=> withBusy($("#imp-open"), async ()=>{
+    await selectDir(r.dir);
+    $("#impdlg").classList.remove("on");
+    showOk("已打开导入的工程：" + (p.name||""));
+  });
+});
+
+$("#w-close").onclick = closeWelcome;
+$("#w-pick").onclick = ()=>{ closeWelcome(); $("#proj-sel").focus(); };
+$("#w-doc").onclick = ()=>{
+  const p = $("#w-doc-path").textContent;
+  copyText(p);
+  showOk("已复制文档路径：" + p + "（用记事本/编辑器打开）");
+};
+$("#w-example").onclick = ()=> withBusy($("#w-example"), async ()=>{
+  const ex = (ONB && ONB.example) || {};
+  if(!ex.available) throw uiErr({code:"E_NO_EXAMPLE", message:"示例工程未随包", hint:"点「② 新建项目」，或把示例工程放进 out\\projects\\real\\白改黑-合盛路"});
+  await selectDir(ex.dir);
+  closeWelcome();
+  showOk("已打开示例工程：" + (ex.name||"合盛路"));
+});
+$("#w-new").onclick = ()=>{
+  const f = $("#w-newform");
+  f.style.display = f.style.display === "none" ? "block" : "none";
+  if(f.style.display === "block") $("#w-name").focus();
+};
+$("#w-create").onclick = ()=> withBusy($("#w-create"), async ()=>{
+  const name = $("#w-name").value.trim();
+  if(!name) throw uiErr({code:"E_NAME", message:"工程名称不能为空", hint:"例如：某某道路白改黑-送审"});
+  $("#w-msg").textContent = "创建中…";
+  const r = await jpost("/api/new_project", {name, boq:$("#w-boq").value, tax:$("#w-tax").value});
+  $("#w-msg").textContent = "";
+  $("#w-name").value = "";
+  await selectDir(r.dir);
+  closeWelcome();
+  showOk(`已新建工程：${r.name}（${r.boq} 口径 / ${r.tax}）· 清单请用 CLI 导入，未组价不可取费`);
+});
+$("#w-name") && ($("#w-name").onkeydown = e => { if(e.key==="Enter") $("#w-create").click(); });
+
+/* ---------- 诊断包导出 ---------- */
+async function exportDiag(fromErr){
+  const st = {
+    at: new Date().toISOString(), url: location.href, dir: DIR,
+    regime: ($("#regime")||{}).value || "",
+    page: (document.querySelector("nav button.on")||{}).dataset ? document.querySelector("nav button.on").dataset.tab : "",
+    user_agent: navigator.userAgent, screen: `${screen.width}x${screen.height}`,
+    recent_errors: ERRLOG.slice(-8), from_error_box: !!fromErr,
+  };
+  const r = await fetch("/api/diag/export", {method:"POST",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify(st)});
+  const js = await r.json().catch(()=>null);
+  if(!js || !js.ok){
+    throw uiErr({code:(js&&js.error&&js.error.code)||"E_DIAG",
+                 message:(js&&js.error&&js.error.message)||"诊断包导出失败", hint:HINTS[500]});
+  }
+  try{ await copyText(js.path); }catch(e){}
+  showOk(`诊断包已生成（${(js.bytes/1024).toFixed(1)} KB / ${js.entries.length} 项），路径已复制：${js.path}`);
+  return js;
+}
+$("#btn-diag").onclick = ()=> withBusy($("#btn-diag"), ()=>exportDiag(false));
+
+/* ---------- 启动 ---------- */
+const QS = new URLSearchParams(location.search);
+if(QS.get("dir")) { DIR = QS.get("dir"); localStorage.setItem("jxjia_dir", DIR); }
+(async ()=>{
+  try{
+    await loadProjects();
+    await loadMeta();
+    await loadProject();
+    await loadMaterials("商品砼");
+    await loadCovSplit();
+  }catch(e){ showErr(e); }
+  const t = QS.get("tab");
+  if(t){ const b = document.querySelector(`nav button[data-tab="${t}"]`); if(b) b.click(); }
+  if(QS.get("welcome")!=="0" && (!localStorage.getItem("jxjia_seen") || QS.get("welcome")==="1")) openWelcome();
+  if(QS.get("import")==="1") $("#btn-import").click();
+})();
+</script>
+</body>
+</html>

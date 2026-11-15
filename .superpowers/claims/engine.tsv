@@ -1,0 +1,7 @@
+# 断言台账（claims）——每行一条可复算断言
+# id	命令/口径	期望	最近实测	日期
+engine.baseprice_closure	python tools/engine/ingest_sjms_quota.py	基价闭合率>=97%%(有效编号)	97.01%%	2026-11-15
+engine.pricing_identity	python tools/engine/pricing_v2.py	K == A+B+C+E+F+G+H+J	差 0.00	2026-11-15
+data.std13_unique	SELECT COUNT(DISTINCT 项目编码) FROM std13_bill	2408	2408	2026-11-15
+data.std17_blocks	std17_quota/std17_mech	973/460	973/460	2026-11-15
+release.selftest	python release/release_selftest.py	PASS 62 fail 0	PASS 62	2026-11-15
