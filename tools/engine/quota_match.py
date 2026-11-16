@@ -87,7 +87,11 @@ def _name_sim(bill_name: str, quota_name: str) -> float:
         return 1.0
     jaccard = _bigram_jaccard(bill_name, quota_name)
     ratio = difflib.SequenceMatcher(None, bn, qn).ratio()
-    score = 0.55 * jaccard + 0.45 * ratio
+    # 召回优先：定额名称常是清单名称的超集（"现浇压顶模板" vs "现浇圈梁压顶 直形 九夹板模板(木撑)"），
+    # 整串相似度会把它压下去，改用清单侧 bigram 召回率主导。
+    bb, bq = _bigrams(bill_name), _bigrams(quota_name)
+    recall = len(bb & bq) / len(bb) if bb else 0.0
+    score = 0.45 * recall + 0.25 * jaccard + 0.30 * ratio
     if bn in qn or qn in bn:
         score = max(score, 0.88 if min(len(bn), len(qn)) >= 4 else 0.75)
     return score
@@ -137,12 +141,12 @@ def _load_quotas() -> list[dict]:
     if con is not None:
         try:
             rows = con.execute(
-                "SELECT 库, 编号, 名称, 工作内容 FROM quota "
+                "SELECT 库, 编号, 名称, 工作内容, 单位 FROM quota "
                 "WHERE 编号 IS NOT NULL AND TRIM(编号) != ''"
             ).fetchall()
         finally:
             con.close()
-        for lib, no, name, work in rows:
+        for lib, no, name, work, unit in rows:
             no = str(no).strip()
             name = name or ""
             work = work or ""
@@ -151,7 +155,7 @@ def _load_quotas() -> list[dict]:
                 merged[no] = {
                     "no": no,
                     "names": [name] if name else [],
-                    "work": work,
+                    "work": work, "unit": (unit or ""),
                     "libs": [lib] if lib else [],
                 }
             else:
@@ -245,7 +249,14 @@ def _score(bill: BillItem, quota: dict, chapter: str | None, keywords: list[str]
         best_name = max(best_name, max((_name_sim(extra_text, n) for n in names), default=0.0) * 0.7)
     kw = _keyword_score(keywords, names, quota.get("work") or "")
     ch = _quota_chapter_match(quota["no"], chapter)
-    return best_name + kw + ch
+    # 项目特征与定额名称的相似度（特征里常写材质/规格，是区分同章子目的关键）
+    feat = 0.0
+    if bill.feature:
+        feat = max((_name_sim(bill.feature, n) for n in names), default=0.0)
+    # 单位一致加分 / 不一致轻微减分（清单单位与定额单位口径通常相同或为其倍数）
+    bu, qu = _norm(bill.unit), _norm(quota.get("unit", ""))
+    unit_adj = 0.10 if (bu and qu and bu == qu) else (-0.05 if (bu and qu) else 0.0)
+    return best_name + kw + ch + 0.30 * feat + unit_adj
 
 
 def suggest(bill: BillItem, k: int = 5) -> list[tuple[str, float]]:
