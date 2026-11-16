@@ -449,6 +449,38 @@ def rows_t14(cal, d, h):
     return rows, exp
 
 
+# 每张表的「金额单元格缺源处数」——出件时现算，写进 caliber_data.json 的 verify[口径][表]，
+# 供测试侧 L1-00g（out-level gate）读；字段缺失时必须判 UNVER，不许默认 True（默认值会自己造绿灯）。
+MISS = {}
+# 表元数据里「用来说事」的字段——哈希只对它求，抬头缺槽数之类不进来（那些在别的层）
+TABLE_META_KEYS = ("缺源金额处数", "待核实金额处数", "amounts_complete", "n_rows")
+MISS_SCOPE = ("只数金额单元格（含合计行）里的两种不可用金额：缺源·不出数、待核实；"
+              "不含抬头/表尾/表下注/表样声明——那些属注释层，缺源不降级别（见 06 文档 §18）")
+
+
+PEND = {}
+
+
+def _count_marks(sh, r_end, ncols):
+    """按单元格实扫两种「不可用金额」：缺源·不出数 / 待核实。
+
+    为什么要数两种：2024 口径下金额一律「待核实」，只看缺源会得出
+    `amounts_complete=True` —— 那等于给"金额全不能用"的表发清白。
+    """
+    miss = pend = 0
+    for rr in range(0, max(r_end, 0)):
+        for cc in range(0, ncols):
+            try:
+                v = sh.getCellByPosition(cc, rr).String
+            except Exception:
+                continue
+            if v == "缺源·不出数":
+                miss += 1
+            elif v == PENDING:
+                pend += 1
+    return miss, pend
+
+
 BUILDERS = {
     "表-01": rows_t01, "表-05": rows_t05, "表-08": rows_t08, "表-09": rows_t09,
     "表-11": rows_t11, "表-10": rows_t10, "结算汇总": rows_summary,
@@ -693,12 +725,18 @@ def _write_t09_blocks(sess, cal, key, d, h, foot):
     except Exception:
         pass
     doc.close(True)
+    MISS[(cal, key)], PEND[(cal, key)] = _count_marks(sh, r + 1, ncols)
     return ods, pdf, exp
 
 
 def table_notes(cal, key, d):
     """表下注：把口径关系写清楚。**数字一律从本次数据现算**，不写死——
     写死的注会随数据变更变成假说明（今天的 2,836.03 / 329.89 就是算出来的，不是抄的）。"""
+    # 表-14 两个口径都要这条：Δtotal 取 fee_result 侧（未下浮），与表-04 对账须先 ×0.945
+    if key == "表-14":
+        import gen_edit_diff as _G
+        _n = "注：" + _G.TOTAL_SIDE_NOTE
+        return [("〔2024 待核实〕" + _n) if cal == "2024" else _n]
     if cal != "2013":
         return []
     if key != "审减对比" and key != "结算汇总" and key != "表-10":
@@ -747,6 +785,8 @@ def write_table(sess, cal, key, d, h, foot):
     _miss_n = sum(1 for row in rows for v in row if isinstance(v, str)
                   and v == "缺源·不出数")
     ncols = max(len(heads), max((len(r) for r in rows), default=0)) or 1
+    MISS[(cal, key)] = _miss_n
+    PEND[(cal, key)] = sum(1 for row in rows for v in row if v == PENDING)
     if key == "表-01":
         ncols = 4          # 标题/口径行要跨 4 列，否则 PDF 里被截断
     doc = sess.desktop.loadComponentFromURL("private:factory/scalc", "_blank", 0,
@@ -1182,6 +1222,13 @@ def main(argv):
                     "issue_level": CP.CALIBERS[cal]["issue_level"],
                     "declaration": CP.CALIBERS[cal]["declarations"][0],
                     "n_rows": len(rows),
+                    # L1-00g 的入参：字段缺失必须记 UNVER（不是 True）。范围写在同一条里。
+                    "缺源金额处数": MISS.get((cal, key)),
+                    "待核实金额处数": PEND.get((cal, key)),
+                    "amounts_complete": (
+                        (MISS[(cal, key)] == 0 and PEND.get((cal, key), 0) == 0)
+                        if (cal, key) in MISS else None),
+                    "缺源计数范围": MISS_SCOPE,
                 }
                 print("  %-4s %-6s 行 %3d 金额断言 %3d → %s"
                       % (cal, key, len(rows), len(expect), os.path.basename(pdf)))
@@ -1226,6 +1273,12 @@ def main(argv):
     for cal in cals:
         files_all[cal] = files[cal]
         verify_all[cal] = verify[cal]
+    # 表元数据自己的记录：source_hash 只对 payload 求，**表元数据不在它的覆盖范围内**。
+    # 不给它一个自己的指纹，将来改了元数据发现 source_hash 没变，会误判「这次什么都没改」。
+    _tmeta = {cal: {k: {kk: (verify_all[cal][k].get(kk) if kk in verify_all[cal][k] else None)
+                        for kk in TABLE_META_KEYS}
+                   for k in verify_all[cal]}
+              for cal in verify_all}
     obj = {
         "generated_at": "2026-11-10",
         "note": "双口径报表/文书出件记录；payload 参与 sha256，verify_caliber.py 据此做同源自检",
@@ -1233,6 +1286,15 @@ def main(argv):
         "payload": payload,
         "files": files_all,
         "verify": verify_all,
+        "tables_meta": {
+            "count": sum(len(v) for v in _tmeta.values()),
+            "hash": sha8(_tmeta),
+            "keys": list(TABLE_META_KEYS),
+            "scope": ("只覆盖 verify[口径][表] 的 %d 个计数字段；不含抬头/表尾缺槽数"
+                      % len(TABLE_META_KEYS)),
+            "note": ("表元数据不在 source_hash 覆盖范围内：source_hash 只对 payload 求。"
+                     "改元数据要看本哈希变没变，不看 source_hash"),
+        },
         "calibers": {k: {"label": v["label"], "issue_level": v["issue_level"],
                          "amount_mode": v["amount_mode"],
                          "measures": [m["name"] for m in v["measures"]],
@@ -1242,6 +1304,8 @@ def main(argv):
     with open(DATA_JSON, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=1)
     print("数据/索引：%s（%d B）" % (DATA_JSON, os.path.getsize(DATA_JSON)))
+    print("表元数据 %d 条 hash=%s（不在 source_hash 覆盖内）"
+          % (obj["tables_meta"]["count"], obj["tables_meta"]["hash"]))
     print("CALIBER_REPORT_RESULT=PASS hash=%s calibers=%s" % (h, ",".join(cals)))
     return 0
 

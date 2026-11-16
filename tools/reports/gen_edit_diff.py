@@ -147,6 +147,19 @@ def _cat_amounts(payload):
     return out
 
 
+# 「总造价层 Δtotal 用的是哪一侧」——2026-11-16 数据侧回源核对时点出来的坑：
+# fee_result.total 不带 0.945 下浮，project_summary.工程总造价 带下浮，两者差 5.5% 且各自自洽。
+# 跨这两张表相减会得到一个既不等于编辑差额、也不等于审减的第三个数。
+# 措辞只在这里写一次，台账 md 与表-14 件下注都引它。
+TOTAL_SIDE_NOTE = (
+    "本表「总造价层 Δtotal」取自 `fee_result`，而该表**同一工程里混着两代记录**："
+    "不留下浮键的旧代行 total 是下浮前（×0.945 后才等于 `project_summary.工程总造价`，差 5.5%，"
+    "合盛路 10 行里有 7 行属旧代）；**带下浮键的新代行 total 已等于汇总总造价，不差**。"
+    "取数一律 `order by id desc limit 1`。本表另用 `last_log_id IS NOT NULL` 过滤，"
+    "旧代行恰好全是 NULL——但这是**过滤结果，不是「恰好安全」**：哪天旧代补了 last_log_id，"
+    "它就会悄悄混进来。与表-04／结算汇总对账前，先确认该行带下浮键，不得直接相减。")
+
+
 def _fee_layers(path):
     """总造价层 + 区间归因。返回 (verdict, info)。
 
@@ -170,8 +183,13 @@ def _fee_layers(path):
     _c.close()
 
     total_rows = len(rows)
-    # ① 排除历史行（last_log_id 为空）——它们不代表任何编辑区间
+    # ① 排除历史行（last_log_id 为空）——它们不代表任何编辑区间。
+    #    注意：这一步同时把「下浮逻辑上线前的旧代行」挡在外面，但**那是过滤的结果，不是保证**。
+    #    旧代行今天恰好 last_log_id 全为 NULL（合盛路 7 行）；若哪天旧代补了该字段，
+    #    它会静默混进相邻两行，Δtotal 就变成跨代相减。所以判据行里必须把这件事说出来。
+    _rows_all = rows
     rows = [r for r in rows if r[3] not in (None, "", "None")]
+    n_excluded = len(_rows_all) - len(rows)
     if len(rows) < 2:
         return "UNVER", {"原因": "排除 last_log_id 为空的行后仅 %d 行（原 %d 行），"
                                  "无相邻两行可比" % (len(rows), total_rows)}
@@ -184,7 +202,12 @@ def _fee_layers(path):
     c1, c2 = _cat_amounts(p1), _cat_amounts(p2)
     d_total = (D(str(t2)) - D(str(t1))).quantize(D("0.01"))
     info = {"相邻行": "id=%s → id=%s" % (i1, i2), "lo": int(l1), "hi": int(l2),
-            "Δtotal": str(d_total)}
+            "Δtotal": str(d_total),
+            # 旧代排除说明：进 info 才会进件/台账，留在注释里等于没写（引擎那句提醒）
+            "旧代排除行数": n_excluded,
+            "旧代排除": ("按 last_log_id IS NOT NULL 过滤，排除 %d 行；"
+                         "这是过滤结果、不是保证——旧代行 today 恰好为 NULL，"
+                         "若补了该字段会静默混入相邻两行" % n_excluded)}
     parts = {}
     for name in ("A", "C", "I", "K"):
         parts[name] = (None if c1.get(name) is None or c2.get(name) is None
@@ -409,7 +432,8 @@ def main(argv=None):
                  "> 1. 本表的差额是「编辑后 − 编辑前」；\n"
                  "> 2. 结算汇总里的差是「送审 − 审定」，含 0.945 下浮与措施／规费／税金的差，"
                  "**两者不可互校**（今天 D4 判据刚在同一处栽过：Σ五项 5,992,251.43 vs 总造价 "
-                 "5,662,677.60，差正好是下浮额 329,573.83）。\n\n")
+                 "5,662,677.60，差正好是下浮额 329,573.83）。\n"
+                 "> 3. " + TOTAL_SIDE_NOTE + "\n\n")
         import datetime as _dt
         fh.write("> 生成时刻：%s（汇报测试结果请一并带时刻与 pytest 汇总行原文）\n\n"
                  % _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
@@ -481,6 +505,9 @@ def main(argv=None):
              "legacy": len(legacy), "违约": len(_viol), "可疑": len(_suspect),
              "fee": (_fi if _fv != "UNVER" else {"原因": (locals().get("_fi") or {}).get("原因")})},
             ensure_ascii=False, indent=1))
+    if isinstance(_fi, dict):
+        print("  旧代排除：按 last_log_id 过滤 %d 行（过滤结果，非保证；旧代 today 恰好为 NULL）"
+              % _fi.get("旧代排除行数", -1))
     print("EDIT_DIFF=%s 判据：清单层=%s 行数守恒=%s legacy=%d 违约=%d 可疑=%d"
           % (_res, chk_list, chk_rows, len(legacy), len(_viol), len(_suspect)))
     for b in bad:

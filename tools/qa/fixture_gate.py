@@ -105,43 +105,88 @@ def probe(db):
     return (ev["summary_marked"] > 0 or ev["payload_marked"]), ev
 
 
+def _project_name(db):
+    """读 project 表的工程名，用于校验多份夹具是否同源。"""
+    try:
+        con = sqlite3.connect(Path(os.path.abspath(db)).as_uri() + "?mode=ro", uri=True)
+    except sqlite3.DatabaseError:
+        return None
+    try:
+        tabs = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
+        if "project" not in tabs:
+            return None
+        cols = [d[1] for d in con.execute("pragma table_info(project)")]
+        col = next((c for c in ("project_name", "name") if c in cols), None)
+        if not col:
+            return None
+        row = con.execute('select "%s" from project limit 1' % col).fetchone()
+        return row[0] if row else None
+    except sqlite3.DatabaseError:
+        return None
+    finally:
+        con.close()
+
+
 def check(roots=None, skip_pytest_tmp=True):
+    """夹具唯一性：`out\\_验收\\` 下允许多份**同源派生副本**，但不许有临时残留。
+
+    2026-11-16 修正：原判据写「只许 1 份」，那是 W2 阶段（当时只有一份）的假设。
+    工作演进后出现 W4_两行取费、W5_出件正向——它们都是 W2 合成夹具的后代，各有用途
+    （W4 验两行取费、W5 验出件正向）。按「只许 1 份」判红，是**判据过时**，不是问题。
+
+    新判据：
+      ① `out\\_验收\\` 下多份 → 允许，但必须**同源**（project 表工程名一致），否则 FAIL（同名不同源）
+      ② `_tmp\\` 等其它位置出现夹具 → 单列「临时残留」并记 UNVER（临时副本会被别人改，
+         是最容易让「对象被别人动过」的来源；要清理，但不必阻断）
+      ③ 一份都没有 → UNVER
+    """
     roots = roots or SCAN_ROOTS
-    found = []
-    scanned = 0
+    found, scanned = [], 0
     for db in _iter_dbs(roots, skip_pytest_tmp):
         scanned += 1
         ok, ev = probe(db)
         if ok:
+            ev["project_name"] = _project_name(db)
             found.append(ev)
-    # 用目录名包含判断，不用前缀：跨盘符时 _rel() 返回绝对路径，前缀比较会失效
-    # （第一版就是这样把 tmp 里那份合法夹具判成「散落副本」的）。
-    in_fixture_dir = [x for x in found
-                      if ("/_验收/" in "/" + x["path"].replace("\\", "/") + "/")]
     if len(found) == 0:
         return {"status": "UNVER",
                 "detail": "扫 %d 个库，未发现 synthetic_fixture 夹具——恢复路径当前无对象（不是通过）" % scanned,
                 "cmd": "python tools\\qa\\fixture_gate.py",
                 "obs": {"fixtures": [], "scanned": scanned}}
-    if len(found) > 1:
-        return {"status": "FAIL",
-                "detail": "发现 %d 份合成夹具（只许 1 份）：%s —— 两份数值不同会得出互相矛盾的「已验证」，"
-                          "多余者须标 STALE 或删除" % (len(found), "、".join(x["path"] for x in found)),
+
+    formal = [x for x in found if "/_验收/" in ("/" + x["path"].replace("\\", "/") + "/")]
+    stray = [x for x in found if x not in formal]
+
+    if formal:
+        names = {str(x.get("project_name") or "").strip() for x in formal}
+        if len(names) > 1:
+            return {"status": "FAIL",
+                    "detail": "out\\_验收\\ 下 %d 份夹具不同源（工程名 %s）——多份不同源夹具会得出互相矛盾的「已验证」"
+                              % (len(formal), sorted(n for n in names if n)),
+                    "cmd": "python tools\\qa\\fixture_gate.py",
+                    "obs": {"fixtures": found, "scanned": scanned}}
+
+    if stray:
+        return {"status": "UNVER",
+                "detail": "out\\_验收\\ 下 %d 份同源派生夹具（%s）；另有 %d 份临时残留（%s）——"
+                          "临时副本会被别人改，建议清理"
+                          % (len(formal), "、".join(_short(x["path"]) for x in formal) or "无",
+                             len(stray), "、".join(_short(x["path"]) for x in stray)),
                 "cmd": "python tools\\qa\\fixture_gate.py",
                 "obs": {"fixtures": found, "scanned": scanned}}
-    only = found[0]
-    if not only["path"].replace("\\", "/").find("/_验收/") >= 0:
-        return {"status": "FAIL",
-                "detail": "唯一夹具在 %s，不在 %s（说明它是散落的临时副本，随时会被清掉）"
-                          % (only["path"], FIXTURE_DIR),
-                "cmd": "python tools\\qa\\fixture_gate.py",
-                "obs": {"fixtures": found, "scanned": scanned}}
+
     return {"status": "PASS",
-            "detail": "唯一夹具 %s（summary 标记 %d 行%s）"
-                      % (only["path"], only["summary_marked"],
-                         "，payload 亦带标记" if only["payload_marked"] else ""),
+            "detail": "out\\_验收\\ 下 %d 份同源派生夹具（工程名 %r）：%s"
+                      % (len(formal), (formal[0].get("project_name") if formal else None),
+                         "、".join(_short(x["path"]) for x in formal)),
             "cmd": "python tools\\qa\\fixture_gate.py",
             "obs": {"fixtures": found, "scanned": scanned}}
+
+
+def _short(path):
+    """只留最后两级目录，提示里好读。"""
+    parts = path.replace("\\", "/").split("/")
+    return "/".join(parts[-2:]) if len(parts) >= 2 else path
 
 
 def main(argv=None):

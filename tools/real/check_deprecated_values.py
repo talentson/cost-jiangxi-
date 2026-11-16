@@ -118,6 +118,12 @@ TEST_FIXTURE = re.compile(r"(selftest_\w+\.py$|_selftest\.py$|/test_\w+\.py$|/te
 # 处置动作是「移入 _变体 或文首标已废」，不是删旧值（那会销毁证据）。
 DATED_FILE = re.compile(r"_20\d{6}")
 
+# 一次性修复脚本：**结构性白名单**，与「保护性表述」分开。
+# 差别在于放行理由：靠 `ARCHIVED：` 文件头放行是"谁写了说明谁就过"（表述层）；
+# 而 `fix_*.py` / `_fix_*.py` 是**文件的固有性质**——它正文里的旧值就是"当时替换掉了什么"的证据，
+# 删掉说明也不该让它变红，反之删掉正文就等于销毁证据。
+FIX_SCRIPT = re.compile(r"(^|/)(fix_|_fix_)[\w\-]*\.py$")
+
 # 一次性运行目录：`out\demo_run_*\` 这类每次跑新建、内容属当时口径的历史样板。
 # 处置 = 归档/标已废，**不重写**（重写等于用今天的口径篡改历史快照）。
 HISTORIC_DIR = re.compile(r"(^|/)(demo_run_[\d_]+|_taxgate_test)(/|$)")
@@ -240,6 +246,7 @@ def scan(paths, cur, ws=None):
             except OSError:
                 continue
             rp = os.path.relpath(fp, ws).replace("\\", "/")
+            is_fix = bool(FIX_SCRIPT.search(rp))
             is_arch = bool(ARCHIVE_DIRS.search(rp))
             if not is_arch:
                 try:
@@ -268,9 +275,14 @@ def scan(paths, cur, ws=None):
                            "原文": line.strip()[:160],
                            "保护性引用": bool(GUARD_WORDS.search(line)) or is_compare or is_def,
                            "新旧并列": is_compare, "词表定义": is_def,
-                           "测试夹具": is_fixture, "带日期历史件": is_dated,
+                           "测试夹具": is_fixture, "修复脚本": is_fix,
+                           "带日期历史件": is_dated,
                            "历史运行目录": is_hist}
-                    if is_arch or is_fixture or rec["保护性引用"]:
+                    if is_fix:
+                        # 结构性白名单：文件本身是一次性修复脚本，正文含旧值是「替换掉了什么」的证据。
+                        # 与 GUARD_WORDS 那种「表述层放行」分开记，免得删掉 ARCHIVED 头就判红/改掉正文就销毁证据。
+                        archived.append(dict(rec, 修复脚本=True))
+                    elif is_arch or is_fixture or rec["保护性引用"]:
                         archived.append(rec)
                     elif is_dated or is_hist:
                         dated.append(rec)          # 历史留痕：不算残留，但仍在对外路径上，须移入归档或标已废

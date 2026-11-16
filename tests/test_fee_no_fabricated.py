@@ -59,7 +59,9 @@ def test_cli_fee_no_fabricated_constants(tmp_path):
     run('init', '--dir', d)
     run('import-boq-xlsx', '--dir', d, '--fmt', 'gbq-xls', '--file', XLS19)
     run('add-quota', '--dir', d, '--code', '010606008001', '--quota', 'A6-29', '--content', '1')
-    out = run('fee', '--dir', d, '--mode', 'quota', '--regime', '2013', expect=2)
+    # 缺源拒出：按 Chief 2026-11-16 18:05 契约「1=业务拒出（缺源/计税未确认）、2=用法或输入错误」，
+    # 此处期望 1（实测 rc=1）。旧写法期望 2，是契约统一前的口径。
+    out = run('fee', '--dir', d, '--mode', 'quota', '--regime', '2013', expect=1)
     for bad in ('20000', '20,000', '15000', '15,000', '42000', '42,000'):
         assert bad not in out, '出现编造常量 %s：\n%s' % (bad, out)
     assert '其他项目' in out and ('无源' in out or '=0' in out.replace(' ', '')), out

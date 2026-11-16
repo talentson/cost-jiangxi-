@@ -46,7 +46,9 @@ def test_closed_loop_identity(tmp_path):
     run('add-quota', '--dir', d, '--code', '010606008001', '--quota', 'A6-29', '--content', '1')
     run('add-quota', '--dir', d, '--code', '010606008001', '--quota', 'A6-157', '--content', '1')
     run('add-quota', '--dir', d, '--code', '010516002001', '--quota', 'A4-476', '--content', '1')
-    out = run('fee', '--dir', d, '--mode', 'quota', expect=2)
+    # 缺源拒出：按 Chief 2026-11-16 18:05 契约「1=业务拒出、2=用法/输入错误」，
+    # 此处期望 1（实测 rc=1）。旧写法期望 2，是契约统一前的口径。
+    out = run('fee', '--dir', d, '--mode', 'quota', expect=1)
     assert 'FEE_RESULT=TOTAL_UNVERIFIED' in out, out
     assert '口径待核实' in out, out
     con = sqlite3.connect(os.path.join(d, 'project.db'))

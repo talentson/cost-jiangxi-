@@ -108,8 +108,11 @@ def _is_primary_table09(title: str) -> bool:
         return False
     if "表-09-1" in compact or compact.startswith("表-09-1"):
         return False
-    # 回退：仅当工作簿没有完全同名主表时，接受「表-09 工程量清单综合单价分析表」前缀
-    return compact == "表-09工程量清单综合单价分析表"
+    # 回退：各版本表名不统一（"表-09 工程量清单综合单价分析表"/"表-09 分部分项…综合单价分析表"），
+    # 只要含「综合单价分析」且不是副本（不含风险/招投标专用/表-09-1 已在上面排除）就接受
+    if "综合单价分析" in compact:
+        return True
+    return compact.startswith("表-09")
 
 
 def _iter_table09_sheets(wb) -> Iterable:
@@ -187,21 +190,62 @@ def _pairs_from_sheet(ws) -> list[tuple[str, str, str, Decimal]]:
     return pairs
 
 
+def pairs_from_fb11(ws) -> list[tuple[str, str, str, Decimal]]:
+    """「附表-11 分部分项工程量清单与计价表（含子目）」布局：清单行 + 紧随其后的子目行。
+
+    列位（实测 2013 投标书）：0 序号 / 1 编码 / 2 名称 / 3 项目特征 / 4 单位 / 5 工程量 / 6 综合单价 / 7 合价
+    清单行：编码为 9/12 位数字或 04B001；子目行：编码为定额编号，0 列为空。
+    """
+    pairs: list[tuple[str, str, str, Decimal]] = []
+    current_bill = ""
+    for row in ws.iter_rows(values_only=True):
+        if not row:
+            continue
+        code = _cell_text(row[1]) if len(row) > 1 else ""
+        if not code:
+            continue
+        if BILL_CODE_RE.fullmatch(code):
+            current_bill = code
+            continue
+        if not current_bill:
+            continue
+        quota = _norm_label(code).upper()
+        if not QUOTA_NO_RE.fullmatch(quota):
+            continue
+        name = _cell_text(row[2]) if len(row) > 2 else ""
+        if _is_skip_name(name):
+            continue
+        qty = _dec(row[5] if len(row) > 5 else None)
+        pairs.append((current_bill, quota, name, qty))
+    return pairs
+
+
+def _iter_fb11_sheets(wb) -> Iterable:
+    return [
+        ws for ws in wb.worksheets
+        if "分部分项工程量清单与计价表" in (ws.title or "").replace(" ", "") and "含子目" in (ws.title or "")
+    ]
+
+
 def pairs_from_book(path: str) -> list[tuple[str, str, str, Decimal]]:
     """打开一本已转换的 NAS 计价书 xlsx，按表-09 顺序抽取配对。
 
+    两种布局都支持：表-09 综合单价分析表；附表-11 分部分项…（含子目）。
     去重键为「清单编码+定额编号」，保留首次出现（含量与名称一并保留）。
     """
     if not path or not os.path.isfile(path):
         raise FileNotFoundError("计价书不存在：%s" % path)
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        sheets = list(_iter_table09_sheets(wb))
-        if not sheets:
-            raise ValueError("工作簿里没有表-09 工程量清单综合单价分析表：%s" % path)
         raw: list[tuple[str, str, str, Decimal]] = []
+        sheets = list(_iter_table09_sheets(wb))
         for ws in sheets:
             raw.extend(_pairs_from_sheet(ws))
+        if not raw:
+            for ws in _iter_fb11_sheets(wb):
+                raw.extend(pairs_from_fb11(ws))
+        if not sheets and not _iter_fb11_sheets(wb):
+            raise ValueError("工作簿里既没有表-09 综合单价分析表，也没有附表-11（含子目）：%s" % path)
     finally:
         wb.close()
     deduped: list[tuple[str, str, str, Decimal]] = []

@@ -328,6 +328,132 @@ def l1_00f(ctx):
             "cmd": "python tools\\qa\\scan_sources_vocab.py", "obs": {"by_db": {}}}
 
 
+@item("L1-00g", "L1 数据层", "出件级别看金额不看抬头（amounts_complete 缺失记 UNVER）")
+def l1_00g(ctx):
+    """出件级别只由「表内金额是否齐全」决定，不由抬头注释完整度决定。
+
+    读 `caliber_data.json` 的 `verify[口径][表]`：
+      `amounts_complete`（布尔）／`缺源金额处数`／`待核实金额处数`
+
+    **两个「不可用金额」都要数**：只数「缺源·不出数」会让 2024 十张表里九张
+    `amounts_complete=True`，而它们的金额全是「待核实」——那等于给「金额全不能用」的表发清白。
+    （文书 2026-11-16 抓到的洞，判据按同一口径复核。）
+
+    **2024 大量 False 是事实，不是缺陷**：2024 口径按红线一律「待核实」，金额不可用于审定件。
+    若有人把这条判据「修绿」了，说明他把待核实当成了可用金额。
+
+    字段缺失 → UNVER（判不了），不默认 True。
+    """
+    import json as _json
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+
+    path = os.path.join(OUT, "reports", "caliber", "caliber_data.json")
+    if not os.path.isfile(path):
+        return {"status": "UNVER", "detail": "caliber_data.json 不存在，判不了",
+                "cmd": "os.path.isfile", "obs": {"path": path}}
+    try:
+        data = _json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {"status": "UNVER", "detail": "caliber_data.json 读不了：%s" % e,
+                "cmd": "json.load", "obs": {}}
+
+    verify = data.get("verify") or {}
+    if not isinstance(verify, dict) or not verify:
+        return {"status": "UNVER", "detail": "caliber_data.json 无 verify 段，判不了",
+                "cmd": "data['verify']", "obs": {}}
+
+    rows, bad, seen = [], [], 0
+    for caliber, tables in verify.items():
+        if not isinstance(tables, dict):
+            continue
+        for tname, meta in tables.items():
+            if not isinstance(meta, dict):
+                continue
+            ac = meta.get("amounts_complete")
+            miss = meta.get("缺源金额处数")
+            pend = meta.get("待核实金额处数")
+            if ac is None and miss is None:
+                continue
+            seen += 1
+            try:
+                miss_n = int(str(miss).strip()) if miss not in (None, "") else None
+                pend_n = int(str(pend).strip()) if pend not in (None, "") else None
+            except (TypeError, ValueError):
+                bad.append("%s/%s：缺源或待核实处数不可解析（%r / %r）" % (caliber, tname, miss, pend))
+                continue
+            if ac is None:
+                bad.append("%s/%s：有处数但无 amounts_complete" % (caliber, tname))
+                continue
+            # 公司：可用 == 缺源 0 且 待核实 0
+            want = (miss_n or 0) == 0 and (pend_n or 0) == 0
+            ok = bool(ac) == want
+            rows.append({"口径": caliber, "表": tname, "amounts_complete": bool(ac),
+                         "缺源": miss_n, "待核实": pend_n, "应得": want, "判": "PASS" if ok else "FAIL"})
+            if not ok:
+                bad.append("%s/%s：amounts_complete=%s，但缺源 %s / 待核实 %s → 应得 %s"
+                           % (caliber, tname, ac, miss_n, pend_n, want))
+
+    if seen == 0:
+        return {"status": "UNVER",
+                "detail": "verify 段里没有 amounts_complete / 缺源金额处数（出件链未落该字段）——判不了，不默认通过",
+                "cmd": "verify[口径][表]['amounts_complete']", "obs": {}}
+    n_false = sum(1 for r in rows if not r["amounts_complete"])
+    if bad:
+        return {"status": "FAIL", "detail": "；".join(bad[:4]),
+                "cmd": "verify[口径][表] 两种不可用金额都数", "obs": {"rows": rows[:14]}}
+    return {"status": "PASS",
+            "detail": "%d 张表：amounts_complete 与「缺源+待核实」一致（其中 %d 张 False——"
+                      "2024 待核实属事实，不是缺陷）" % (len(rows), n_false),
+            "cmd": "verify[口径][表] 两种不可用金额都数", "obs": {"rows": rows[:14]}}
+
+
+@item("L1-00h", "L1 数据层", "包内 import 冒烟 + 产品路径覆盖（每条路径至少 import 成功一次）", slow=True)
+def l1_00h(ctx):
+    """发布包的盲区：67 项门禁全绿，而包内报表代码 import 即死。
+
+    根因是「有功能没路径」——`release_selftest` 验的是取费/项目列表/编辑历史，
+    报表出件这条路在包内**从来没被 import 过一次**，缺的 `proj_summary` 恰好只在这条路上被引用。
+    这是「判据对象不在」的第三种形态：不是对象不存在，也不是对象变了样，是**这条路根本没被走过**。
+
+    判据：① 包内每个 `tools\\reports\\*.py` 子进程 import 一次；② `PATHWAYS` 里每条产品路径
+    至少一个入口在包内存在且 import 成功。新增路径不登记，等于它永远没被覆盖且没人知道。
+    """
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    try:
+        import package_import_gate as _p
+        return _p.check()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "判据模块不可用：%s" % e,
+                "cmd": "import package_import_gate", "obs": {}}
+
+
+@item("L1-00i", "L1 数据层", "fee_result 取数必须按代（混两代记录的表）")
+def l1_00i(ctx):
+    """`fee_result` 同一工程里混着两代记录：旧代 total 是下浮前（×0.945 才等于汇总），新代已等于汇总。
+
+    现场（数据侧自查 2026-11-16 18:48）：全树读 `fee_result` 的产品代码 7 处、一处都没取错，
+    但混用 3 种写法，且**没有任何判据守着**——靠当初写的人记得。这条把写法固化成判据。
+
+    允许：取最新一行 / 按日志区间过滤（SQL 或 Python 侧）/ 按带下浮键过滤 / 仅计数 / 审计脚本全表。
+    """
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    try:
+        import fee_result_reader_gate as _f
+        return _f.check()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "判据模块不可用：%s" % e,
+                "cmd": "import fee_result_reader_gate", "obs": {}}
+
+
 @item("L1-01", "L1 数据层", "底座计数（gld.sqlite 五表）")
 def l1_01(ctx):
     obs = {}

@@ -21,9 +21,11 @@ r"""打包 MVP release/：可移植目录（相对路径）+ 示例工程 + 自�
 
 复现：python tools\\make_release.py
 """
+import ast
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -79,6 +81,26 @@ SLIM_TABLES = ["conv_norm_link_v2", "norm_item", "material_swap_pool"]
 TREES = [
     ("tools\\reports\\template", "tools\\reports\\template"),
 ]
+
+# 产品代码按**目录整带走**（依赖闭包），不再逐个文件登记。
+# 2026-11-16 的教训：包内 tools\reports 只有 7 个 .py，而 gen_reports / gen_settle_reports
+# 在模块级 `import proj_summary`，包里没有这个模块 —— 用户在包里点「报表」得到的是
+# `No module named 'proj_summary'`，而 67 项门禁全绿：报表这条路在包内从没被 import 过一次。
+# 逐个白名单必然复漏（新增依赖时没人会记得改白名单），所以改成目录级 + 机械闭包判据（见 check_import_closure）。
+PKG_DIRS = [
+    "tools\\engine",
+    "tools\\interface",
+    "tools\\lib",
+    "tools\\libreoffice",
+    "tools\\reports",
+    "tools\\web",
+    "tools\\import_",
+]
+# 只排除备份与临时件：产品文件一律带走
+PKG_SKIP_RE = re.compile(r"(_bak_|_bak\.|_bak$|\.bak$|^_bak|^backup_pre|_old\.|_tmp_|_mod_|~\$?$)")
+# 产品目录里的开发期脚本不是产品路径（probe_/selftest_/check_/fix_/diag_/gate_/matrix_/demo_run）
+PKG_DEV_RE = re.compile(r"^(selftest_|check_|probe_|fix_|diag_|gate_|matrix_|demo_run|g9_min_)")
+PKG_DEV_DIRS = {"tools\\engine"}          # web\selftest_ui.py 是随包件，不在此规则内
 
 
 def build_slim_gld(dst):
@@ -307,10 +329,11 @@ $py='D:\\工作\\audit\\.venv\\Scripts\\python.exe'
 
 ## 6b. 已知边界（先说清软件不能做什么，2026-11-16 实测）
 
-1. **真实广联达导出件算不出总造价**：`project_summary` 里「单价措施段的人工费」基本全为 NULL
-   （2026-11-16 17:09 盘点 **942 个库**：559 个能到分部分项、69 个连分部分项都无源、314 个无汇总表、
-   **0 个能出总造价**；库数会随夹具增长，稳定不变的是这个结论）。软件不补猜，按契约写
-   「缺源·不出数到总造价」，原因写在页面上；
+1. **真实广联达导出件算不出总造价**：本机真实工程（`out\\projects\\real` 共 **15 个**）中，
+   **13 个能算到分部分项、0 个能出总造价**。原因：`project_summary` 里「单价措施段的人工费」基本全为 NULL
+   （那一行在源件里就是空值）。软件不补猜，按契约写「缺源·不出数到总造价」，原因显示在页面上。
+   最接近能出数的是「白改黑-滨江西路」——只缺「其他项目」这一行；**但不得给它补数**：
+   补了就是编数据，也会让「真实件缺源」这条边界失去证据；
 2. **换算只有约 24% 的定额能真正改变单价**：抽样 3,000 个可换算编号，只有 721 个同时具备
    「标准换算规则」与「基价/人工拆分」两套数据。页面会在规则列表上**先标「能否生效」**，
    标「无基价·换算不会生效」时可以先登记留痕，但金额以有基价的定额为准；
@@ -653,6 +676,37 @@ def main():
     o3 = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
     chk("双口径脚本可导入（2013 可出件 / 2024 不出审定件）",
         r.returncode == 0 and "CALIBER_IMPORT_OK" in o3 and "不出审定件" in o3, o3[-200:])
+
+    # 报表出件链：包内 import 冒烟（2026-11-16 的洞）
+    # 那一天 67 项全绿而包里报表一用就死：`gen_reports.py:44 import proj_summary` 在模块级，
+    # 包内没有 proj_summary.py。根因不是漏登记一个文件，而是**这条路在包内从没被 import 过一次**。
+    # LO_REEXEC=1 阻止 caliber_profile 把解释器换成 LibreOffice 的（换完相对路径立刻失效）。
+    _env2 = dict(env)
+    _env2["LO_REEXEC"] = "1"
+    _smoke2 = r"""
+import importlib, os, sys
+sys.path[:0] = [os.path.join(os.getcwd(), "tools", "reports"),
+                 os.path.join(os.getcwd(), "tools", "engine"),
+                 os.path.join(os.getcwd(), "tools", "interface")]
+mods = ["caliber_profile", "verify_caliber", "proj_summary", "std_tables", "std_rules",
+        "gen_edit_diff", "fill_t05_header", "gen_reports", "gen_settle_reports",
+        "gen_caliber_reports", "gen_real_audit"]
+bad = []
+for m in mods:
+    try:
+        importlib.import_module(m)
+        print("OK  " + m)
+    except Exception as e:
+        bad.append("%s: %s: %s" % (m, type(e).__name__, e))
+print("REPORT_IMPORT=%s n=%d bad=%d" % ("FAIL" if bad else "PASS", len(mods), len(bad)))
+for b in bad:
+    print("  BAD " + b)
+sys.exit(1 if bad else 0)
+"""
+    r = subprocess.run([PY, "-c", _smoke2], capture_output=True, timeout=300, env=_env2, cwd=dst)
+    o7 = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
+    chk("包内报表出件链 import 冒烟（11 个模块：报表/结算/双口径/编辑台账/填数/审核）",
+        r.returncode == 0 and "REPORT_IMPORT=PASS" in o7, o7[-500:])
     if os.environ.get("JXJIA_RELEASE_CALIBER") == "1":
         r = subprocess.run([PY, os.path.join(dst, "tools", "reports",
                                             "gen_caliber_reports.py"), "--only", "2013"],
@@ -796,7 +850,12 @@ def main():
         _c2 = _sq.connect(_db)
         _n1 = _c2.execute("select count(*) from fee_result").fetchone()[0]
         _c2.close()
-        chk("包内 quota 无定额库 → FEE_RESULT=SKIP、不写 fee_result（不拿常量凑 total）",
+        chk("包内 quota 无定额库 → FEE_RESULT=SKIP、rc=2（输入不满足）、不写 fee_result",
+            # 退出码契约（Chief 2026-11-16 18:05，引擎 18:29 落地后的定版）：
+            #   0=成功 ｜ 1=业务拒出（有清单但缺源/总造价不可出/计税未确认/源漂移）
+            #   2=用法或输入错误（缺 project.db/清单数为 0/**没有可算的东西**/argparse）
+            # 「包内无定额库 → 全部清单未组价」属后者（cli.py:1018 `if not r["has_priced"]: return 2`）：
+            # 它不是"有清单但缺源"，而是根本无可算项。判 2 才与契约一致；判 1 会把两类失败混成一个码。
             _rq.returncode == 2 and "FEE_RESULT=SKIP" in _oq and _n1 == _n0,
             "rc=%s 行数 %s→%s %s" % (_rq.returncode, _n0, _n1, _oq[-160:].replace("\n", " ")))
     except Exception as _e:
@@ -1078,6 +1137,74 @@ def sweep_bytecode():
     return n_pyc, n_dir
 
 
+def copy_pkg_dir(rel_dir):
+    """把一个产品代码目录整带走（只排除备份/临时/字节码/开发期脚本），返回文件数。"""
+    s = os.path.join(ROOT, rel_dir)
+    if not os.path.isdir(s):
+        raise SystemExit("缺目录：%s" % rel_dir)
+    n = 0
+    for root, dirs, fs in os.walk(s):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        r = os.path.relpath(root, ROOT)
+        for fn in fs:
+            if fn.endswith((".pyc", ".pyo")):
+                continue
+            if PKG_SKIP_RE.search(fn):
+                continue
+            if rel_dir in PKG_DEV_DIRS and fn.endswith(".py") and PKG_DEV_RE.match(fn):
+                continue
+            sd = os.path.join(root, fn)
+            dd = os.path.join(REL, r, fn)
+            os.makedirs(os.path.dirname(dd), exist_ok=True)
+            shutil.copy2(sd, dd)
+            n += 1
+    return n
+
+
+def check_import_closure():
+    """机械判据：包内每个 .py 的 import 若指向工作区 tools 下的模块，则该模块必须在包里。
+
+    这是「逐个白名单」的替代：不靠记得改名单，靠算。
+    只看顶层 import 名（按名匹配 tools\\**\\<name>.py）；找不到来源的不算缺（标准库/第三方/内置）。
+    """
+    ws_mod = {}
+    for root, dirs, fs in os.walk(os.path.join(ROOT, "tools")):
+        dirs[:] = [x for x in dirs if x not in ("__pycache__", "real", "qa", "info_price",
+                                                "pylibs", "shadow", "validation")]
+        for fn in fs:
+            if fn.endswith(".py"):
+                ws_mod.setdefault(fn[:-3], set()).add(os.path.join(root, fn))
+    pkg_mod = set()
+    pkg_py = []
+    for root, dirs, fs in os.walk(REL):
+        dirs[:] = [x for x in dirs if x != "__pycache__"]
+        for fn in fs:
+            if fn.endswith(".py"):
+                pkg_mod.add(fn[:-3])
+                pkg_py.append(os.path.join(root, fn))
+    missing = {}
+    for p in pkg_py:
+        try:
+            tree = ast.parse(io.open(p, encoding="utf-8", errors="replace").read(), p)
+        except SyntaxError:
+            continue
+        names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    names.add(a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    continue                 # 相对导入由包结构保证
+                if node.module:
+                    names.add(node.module.split(".")[0])
+        for nm in names:
+            if nm in pkg_mod or nm not in ws_mod:
+                continue
+            missing.setdefault(nm, []).append(os.path.relpath(p, REL).replace("\\", "/"))
+    return missing, len(pkg_py)
+
+
 def main():
     if os.path.isdir(REL):
         shutil.rmtree(REL)
@@ -1106,6 +1233,18 @@ def main():
                 shutil.copy2(sd, dd)
                 n += 1
         print("  tree %s (%d 文件)" % (dst, n))
+    # 产品代码整目录带走（依赖闭包；逐个白名单是 2026-11-16 那个「包内点报表 No module named」的根因）
+    for d in PKG_DIRS:
+        n = copy_pkg_dir(d)
+        py = len([f for _r, _d, fs in os.walk(os.path.join(REL, d)) for f in fs if f.endswith(".py")])
+        print("  pkgdir %-22s %3d 文件（其中 .py %d）" % (d, n, py))
+    _miss, _npkg = check_import_closure()
+    print("  依赖闭包：包内 .py %d 个，指向工作区 tools 却不在包里的模块 %d 个 %s"
+          % (_npkg, len(_miss), sorted(_miss)[:5] if _miss else ""))
+    if _miss:
+        for _m, _who in sorted(_miss.items()):
+            print("    MISSING %-24s ← %s" % (_m, ", ".join(sorted(set(_who))[:3])))
+        raise SystemExit("MAKE_RELEASE=FAIL 依赖闭包不全：包内代码 import 的模块没打进包")
     build_slim_gld(os.path.join(REL, "out", "gld.sqlite"))
     build_slim_index(os.path.join(REL, "out", "gld_子目索引.csv"))
     write_bat(os.path.join(REL, "start_web.bat"))

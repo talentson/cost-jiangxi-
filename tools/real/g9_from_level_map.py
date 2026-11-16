@@ -102,11 +102,11 @@ def main():
     if os.environ.get("G9_ALLOW_V2_DEFECT") != "1":
         print(SUSPEND)
         print("G9_RESULT=SUSPENDED (exit 2)")
-        return 2
+        return 1
     m = load_map()
     if m is None:
         print("G9_RESULT=UNVERIFIED 缺映射文件：%s" % MAP)
-        return 2
+        return 1
     dist = {"1": 0, "3": 0, "0": 0}
     for v in m["best"].values():
         dist[v["level"]] += 1
@@ -115,7 +115,7 @@ def main():
     audits = audit_codes()
     if not audits:
         print("G9_RESULT=UNVERIFIED 取不到审定件材料编码（%s）" % REAL)
-        return 2
+        return 1
 
     per_proj, bad_rows = [], []
     noprice0 = 0

@@ -52,7 +52,7 @@ def main():
         con.close()
         total_line = [ln for ln in out.splitlines() if ln.startswith("OK fee")]
         total = total_line[0].split("total=")[-1] if total_line else "无"
-        ok = rc == 2 and not total_line and after == before and "TOTAL_UNVERIFIED" in out
+        ok = rc == 1 and not total_line and after == before and "TOTAL_UNVERIFIED" in out
         bad.append(name if not ok else None)
         print("| %s | %s | %s | %s→%s | %s |" % (
             name, rc, total, before, after, "PASS" if ok else "FAIL"))

@@ -253,7 +253,7 @@ def main():
             print("FAIL %s" % b)
         print("\nT05_BATCH=FAIL 本=%d 可算=%d" % (len(rows), ok_total))
         print("JSON=%s" % a.json)
-        return 2
+        return 1
     print("\nT05_BATCH=PASS 本=%d 可算=%d 单批=是 全表空值=0 出处齐=是 PDF 齐=是"
           % (len(rows), ok_total))
     print("JSON=%s" % a.json)

@@ -101,10 +101,12 @@ def main():
     def c4():
         rc, out = run(["export-xml", "--dir", d4])
         files = xmls(d4)
-        m = re.search(r"schema=(\w+)", out)
-        return (rc == 0 and bool(files) and m and m.group(1) == "PASS",
-                "rc=%s files=%s schema=%s" % (rc, files, m.group(1) if m else "?"))
-    case("4 有清单+已确认 export-xml → PASS", c4)
+        # 2026-11-16 断源后：有清单 + 已确认**不够**，还必须有 project_summary 汇总行。
+        # import-csv 的样例工程没有汇总行 → 契约要求缺源拒出（1）且不出件。
+        # 判据跟着契约走：谁把"缺源也照样出件"放回来，这里红。
+        return (rc == 1 and "缺源即拒出" in out and not files,
+                "rc=%s files=%s" % (rc, files))
+    case("4 有清单+已确认但无汇总行 export-xml → 缺源拒出(1) 无XML", c4)
 
     # 5) 空目录 + --demo（显式）
     d5 = os.path.join(base, "demo_dir")
@@ -150,7 +152,7 @@ def main():
         after = con.execute("select count(*) from fee_result").fetchone()[0]
         con.close()
         has_json = os.path.exists(os.path.join(outd, "direct_fee.json"))
-        return (rc == 2 and "TOTAL_UNVERIFIED" in out and expect in out
+        return (rc == 1 and "TOTAL_UNVERIFIED" in out and expect in out
                 and "total=" not in out and after == before and not has_json,
                 "rc=%s fee_result %d→%d json=%s" % (rc, before, after, has_json))
 
@@ -198,14 +200,14 @@ def main():
         d, outd = _deleted_copy("export")
         rc, out = run(["export-xml", "--dir", d])
         xml = [f for f in os.listdir(outd) if f.endswith(".xml")] if os.path.isdir(outd) else []
-        return (rc == 2 and "缺源即拒出" in out and not xml,
+        return (rc == 1 and "缺源即拒出" in out and not xml,
                 "rc=%s xml=%s" % (rc, xml))
     case("13 缺源即拒出：删 fee_item 五行 export-xml → 阻断", c13)
 
     def c14():
         d, outd = _deleted_copy("report")
         rc, out = run(["report", "--dir", d])
-        return (rc == 2 and "REPORT_SOURCE_DRIFT" in out,
+        return (rc == 1 and "REPORT_SOURCE_DRIFT" in out,
                 "rc=%s" % rc)
     case("14 缺源即拒出：删 fee_item 五行 report → 拒绝旧报表", c14)
 

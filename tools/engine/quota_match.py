@@ -169,6 +169,25 @@ def _load_quotas() -> list[dict]:
     return _QUOTAS
 
 
+_CHAPTER_CACHE: dict[str, list[dict]] = {}
+
+
+def _chapter_candidates(chapter: str | None) -> list[dict]:
+    """按定额章前缀（如 A3）取候选并缓存；命中太少时退回全量。"""
+    quotas = _load_quotas()
+    if not chapter:
+        return quotas
+    key = chapter.upper()
+    if key in _CHAPTER_CACHE:
+        return _CHAPTER_CACHE[key]
+    prefix = key + "-"
+    subset = [q for q in quotas if q["no"].upper().startswith(prefix)]
+    if len(subset) < 30:
+        subset = quotas
+    _CHAPTER_CACHE[key] = subset
+    return subset
+
+
 def _load_std13() -> dict[str, str]:
     """用 13 清单官方条目（按前 9 位编码）补充特征/工作内容，只读。"""
     global _STD13
@@ -267,12 +286,14 @@ def suggest(bill: BillItem, k: int = 5) -> list[tuple[str, float]]:
     if not quotas:
         return []
     chapter = _chapter_from_bill(bill.code)
+    # 按章裁剪候选：清单编码能定位到某章时只在该章内排序（24k 全量打分会让批量评测跑成小时级）
+    candidates = _chapter_candidates(chapter) if chapter else quotas
     p6, p9 = _prefix6_9(bill.code)
     std13 = _load_std13()
     extra = " ".join(t for t in (std13.get(p9, ""), std13.get(p6, "") if not p9 else "") if t)
     keywords = _keywords(bill.feature, bill.name, extra)
     scored: list[tuple[str, float]] = []
-    for quota in quotas:
+    for quota in candidates:
         s = _score(bill, quota, chapter, keywords, extra)
         if s <= 0:
             continue

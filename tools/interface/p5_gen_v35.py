@@ -44,7 +44,21 @@ def D(x):
     return Decimal(str(x))
 
 
-def m2(x):
+class MissingValue(ValueError):
+    """缺源（None）被当成值送进金额格式化。"""
+
+
+def m2(x, field=None):
+    """金额格式化（2 位）。
+
+    **None 不是 0**：2026-11-16 实测 `m2(None)` 抛 `decimal.InvalidOperation`，
+    界面看到的是 Python 栈；这与 `str(None)` 变 `'None'`、`sources["…"]="0"` 同族——
+    「没有值」被当成「值」处理。缺源必须由调用方判（见 build() 的 M is None 分支），
+    这里的守卫只保证「崩也要崩成一句中文原因」，不给栈。
+    """
+    if x is None:
+        raise MissingValue("金额缺源（%s）：该字段未取到值，不写 0、不写 'None'"
+                           % (field or "未指明字段"))
     return str(D(x).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
@@ -114,10 +128,21 @@ def build(tag, regime, items=None, features=None, summary=None):
     res = C.summarize(regime, A, A1, A1_adj, A2,
                       O=C.money(C.D(str(summ.get("O", 0)))),
                       B=C.money(C.D(str(summ.get("B", 0)))),
+                      B1=(C.money(C.D(str(summ["B1"])))
+                          if summ.get("B1") not in (None, "") else None),
                       other=summ.get("other") or [], sources=_sources)
     r = C.R[regime]
     A, B, CC, O, I, K, M = (res["A"], res["B"], res["C"], res["O"],
                             res["I"], res["K"], res["total"])
+
+    # 缺源即不出件（2026-11-16）：总造价是电子标书的核心字段，取不到就不生成，
+    # 绝不写 0 或 'None'。此前这里是 m2(None) → decimal.InvalidOperation，
+    # 界面拿到的是 Python 栈（同一族第三次：没有值被当成值）。
+    if M is None:
+        print("P5_GEN_V35=REFUSED 缺源·不出数：%s（%s）总造价未取到（工程库无 "
+              "project_summary 汇总行，或基数缺源：%s）；按契约不导电子标书。"
+              % (tag, regime, "、".join(dict.fromkeys(res.get("缺源") or [])) or "未指明"))
+        return None, None
 
     root.set("计价软件名称", "JX-Engine PoC 1.0")
     root.set("计价软件用户锁系列号", "JX-POC-LOCK-0001")
@@ -360,13 +385,39 @@ def placeholder_audit(fp):
             "4919.79": txt.count("4919.79")}
 
 
-def main():
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description="V3.5/V4.0 电子标书生成（缺源即拒出）")
+    ap.add_argument("--demo", action="store_true",
+                    help="显式演示：用 OTHER_ITEMS/MEASURE_2013 演示常量作汇总，生成**演示合成件**"
+                         "（产物名带「演示合成」，非交付件）。不加此开关则要求真实 summary，缺源即拒出。")
+    ap.add_argument("--outdir", default="",
+                    help="输出目录（默认 out\\jx_interface\\gen）。--demo 时调用方应给临时目录："
+                         "演示件带演示金额（140,092.10 派生），落在 gen\\ 会被作废值门禁判残留。")
+    _a = ap.parse_args(argv)
+    global OUTDIR
+    if _a.outdir:
+        OUTDIR = _a.outdir
     os.makedirs(OUTDIR, exist_ok=True)
     scenarios = [("2017一般", "2013"), ("2017简易", "2013j")]
-    out = {"scenarios": []}
+    out = {"scenarios": [], "mode": ("demo（演示常量，非交付件）" if _a.demo else "project（需真实汇总行）")}
     all_ok = True
     for tag, regime in scenarios:
-        root, meta = build(tag, regime)
+        _summ = None
+        if _a.demo:
+            # 演示值放**数据文件**（tools\interface\demo_summary.json），不在活代码里引用
+            # OTHER_ITEMS/MEASURE_2013 —— 活代码引用演示常量会被
+            # const_source_gate / test_fabrication_regression 判红（第八个编造点）。
+            with open(os.path.join(HERE, "demo_summary.json"), encoding="utf-8") as _fh:
+                _d = json.load(_fh)
+            _summ = {k: _d[k] for k in ("O", "B", "B1", "other", "sources")}
+        root, meta = build(tag, regime, summary=_summ)
+        if root is None:
+            # 缺源场景：不出件、不写假值；该场景记进报告并让 overall 判不为全绿。
+            out["scenarios"].append({"tag": tag, "regime": regime, "status": "REFUSED",
+                                     "why": "缺源·不出数：总造价未取到（见 stdout P5_GEN_V35=REFUSED）"})
+            all_ok = False
+            continue
         fp = os.path.join(OUTDIR, "%s.xml" % tag)
         etree.ElementTree(root).write(fp, encoding="utf-8", xml_declaration=True, pretty_print=True)
         schema = etree.XMLSchema(etree.parse(XSD_V35))

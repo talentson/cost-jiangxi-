@@ -332,7 +332,7 @@ def main():
     frozen = [r for r in results if r.get("已冻结")]
     print("A10_STATE=%s" % results[0]["状态"] if len(results) == 1 else
           "A10_STATE=多本 %d，其中冻结 %d" % (len(results), len(frozen)))
-    return 2 if frozen else 0
+    return 1 if frozen else 0
 
 
 if __name__ == "__main__":

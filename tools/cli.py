@@ -26,6 +26,7 @@ import importlib.util
 import json
 import os
 import shutil
+import tempfile
 import sqlite3
 import subprocess
 import sys
@@ -96,7 +97,9 @@ def require_tax_confirmed(con):
     p = con.execute(
         "select tax_confirmed_by, tax_confirmed_at, tax_basis from project limit 1").fetchone()
     if not p or not p["tax_confirmed_by"] or not p["tax_confirmed_at"]:
-        raise SystemExit(TAX_UNCONFIRMED_MSG)
+        # 业务拒出（不是参数错）：显式给码，别靠 SystemExit(字符串) 的默认 1 巧合成立
+        print(TAX_UNCONFIRMED_MSG, file=sys.stderr)
+        raise SystemExit(1)
     return p
 
 
@@ -854,12 +857,12 @@ def direct_fee(con, out_dir):
         # 缺源即拒出：A/M/O/I/税金 任一无源 → 不得当 0 算税基、不得出总造价
         print("FEE_RESULT=TOTAL_UNVERIFIED 缺源即拒出：" + "；".join(payload["缺源清单"]))
         print("  不写 fee_result、不产 direct_fee.json、不出总造价结论")
-        return 2
+        return 1
     if not payload["检测要素齐全"]:
         # 缺检测要素 → 不许出「总造价」结论，也不落 fee_result
         print("FEE_RESULT=TOTAL_UNVERIFIED 缺检测要素（表-04 总造价 / 表-13 税金基数），"
               "不出总造价结论：%s" % payload["总造价状态"])
-        return 2
+        return 1
     total = D(payload["total"])
     con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
                 " values(?,?,?,datetime('now'),?)",
@@ -1014,6 +1017,8 @@ def cmd_fee(a):
     if r["missing"]:
         print("WARN 未组价清单（跳过，不猜）：%s" % ",".join(r["missing"]))
     if not r["has_priced"]:
+        # 这是「没有可算的东西」（空工程/全部未组价）= 输入不满足 → 2；
+        # 与「有清单但缺汇总行」的业务拒出（1）是两件事，别混成一个码。
         print("FEE_RESULT=SKIP 全部清单未组价，不出总造价（措施/其他不代填）")
         con.close()
         return 2
@@ -1107,13 +1112,15 @@ def cmd_fee(a):
         for f in gate["findings"]:
             print("  %-26s %s" % (f["code"], f["msg"]))
         con.close()
-        return 2
+        return 1
     print("TOTAL_GATE=PASS（Σ明细=%s，total=%s）"
           % (gate["复算"]["Σ明细"], gate["复算"]["total"]))
     emit = bool(judged) and r["total"] is not None      # 出不出数，只在这一处判定
     _tot = str(r["total"]) if emit else None
     if _tot is not None and _tot.strip() in ("None", "null", ""):
-        raise SystemExit("内部错误：total 被字符串化成 %r，拒绝写库" % _tot)
+        # 业务拒出（拒绝写库），显式 1
+        print("内部错误：total 被字符串化成 %r，拒绝写库" % _tot, file=sys.stderr)
+        raise SystemExit(1)
     con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
                 " values(?,?,?,datetime('now'),?)",
                 (regime, json.dumps(payload, ensure_ascii=False, default=str), _tot,
@@ -1127,7 +1134,7 @@ def cmd_fee(a):
         print("  按组内契约不出总造价（fee_result.total=NULL）；表-04/XML 不得据此出件。")
         if r["rows_sum"]:
             print("  Σ组成行=%s（口径已判定且组成项齐时才采用）" % r["rows_sum"])
-        return 2
+        return 1
     print("OK fee regime=%s total=%s（Σ组成行=%s）" % (regime, r["total"], r["rows_sum"]))
     return 0
 
@@ -1157,7 +1164,7 @@ def cmd_report(a):
         print("ERROR 缺源即拒出：fee_result.total 为空（工程库无 project_summary 汇总行或基数缺源），"
               "不出报表；本工程只能作缺源试算件", file=sys.stderr)
         con.close()
-        return 2
+        return 1
     if not last:
         raise SystemExit("还没有取费结果（先 fee）")
     payload = json.loads(last["payload"])
@@ -1173,7 +1180,7 @@ def cmd_report(a):
         if drift:
             print("REPORT_SOURCE_DRIFT 报告与当前源表不一致：" + "；".join(drift))
             print("  拒绝出报表（先重跑 fee --mode direct）", file=sys.stderr)
-            raise SystemExit(2)
+            raise SystemExit(1)
     items = payload["items"]
     rows = [(r.get("费用代号"), r.get("名称"), r.get("金额")) if isinstance(r, dict) else tuple(r)
             for r in payload["rows"]]      # 直价 V2 行是 dict（含 source），报表兼容两种形状
@@ -1310,17 +1317,25 @@ def _export_demo(a):
     if not os.path.exists(p5):
         raise SystemExit("缺 P5 生成器：%s" % p5)
     py = r"D:\工作\audit\.venv\Scripts\python.exe"
-    r = subprocess.run([py, p5], capture_output=True, timeout=600,
-                       env=dict(os.environ, PYTHONUTF8="1"))
-    if r.returncode != 0:
-        raise SystemExit("P5 生成失败：%s" % r.stderr.decode("utf-8", "replace")[-500:])
-    pick = "2017一般.xml" if a.version.upper() == "V3.5" else "2024一般.xml"
-    src = os.path.join(WS, "out", "jx_interface", "gen", pick)
-    if not os.path.exists(src):
-        raise SystemExit("缺演示 XML：%s" % src)
-    dst = os.path.join(a.dir, "out", "电子标书_演示合成_%s.xml" % a.version.upper())
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    shutil.copyfile(src, dst)
+    # 演示件带演示金额（由 PoC 演示常量派生，不写具体数：写了就会被作废值门禁判残留）。
+    # 若落在 out\jx_interface\gen\，既会被该门禁判残留，又是**归档区**（界面已把旧作废件归档）。
+    # 所以演示生成一律进临时目录，用后即删：gen\ 里不留带演示金额的件。
+    tmpd = tempfile.mkdtemp(prefix="p5demo_")
+    try:
+        r = subprocess.run([py, p5, "--demo", "--outdir", tmpd], capture_output=True,
+                           timeout=600, env=dict(os.environ, PYTHONUTF8="1"))
+        if r.returncode != 0:
+            raise SystemExit("P5 演示生成失败：%s"
+                             % r.stderr.decode("utf-8", "replace")[-500:])
+        pick = "2017一般.xml" if a.version.upper() == "V3.5" else "2024一般.xml"
+        src = os.path.join(tmpd, pick)
+        if not os.path.exists(src):
+            raise SystemExit("缺演示 XML：%s" % src)
+        dst = os.path.join(a.dir, "out", "电子标书_演示合成_%s.xml" % a.version.upper())
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+    finally:
+        shutil.rmtree(tmpd, ignore_errors=True)
     print("DEMO 演示合成件（固定 10 清单样例，非本项目数据，不得作为交付件）")
     print("OK export-xml --demo %s → %s (%d B)"
           % (a.version.upper(), dst, os.path.getsize(dst)))
@@ -2112,7 +2127,17 @@ def main():
     p.set_defaults(func=cmd_conv_list)
 
     a = ap.parse_args()
-    return a.func(a)
+    # 退出码契约（Chief 2026-11-16 18:13）：0=成功 ｜ 1=业务拒出 ｜ 2=用法或输入错误。
+    # `raise SystemExit("一句话")` 的退出码**恒为 1**（非 int 参数一律 1），于是「项目不存在」
+    # 「参数取值错」「文件不存在」这些输入错误全被归成了业务拒出，调用方分不出「没数据」与「参数错」。
+    # 这里统一把「字符串参数」归 2；真正的业务拒出（缺源/计税未确认/门禁不过）由代码显式 SystemExit(1)。
+    try:
+        return a.func(a)
+    except SystemExit as e:
+        if e.code is not None and not isinstance(e.code, int):
+            print(e.code, file=sys.stderr)
+            return 2
+        raise
 
 
 if __name__ == "__main__":

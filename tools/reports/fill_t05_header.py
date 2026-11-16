@@ -16,6 +16,13 @@
               / 未覆盖五档（含「单位跨量纲」「合计」）/ 单位推断.K
 
 **取不到的槽一律记 missing（键 + 缺哪个源），不写 0、不猜、不印任何 `{{`。**
+
+**范围规矩（2026-11-16 定，硬要求）：本模块输出的每一个数，都必须能回答“范围是什么”。**
+一个数没有范围，它就不是证据。反例来自当天的九行回源核对：表尾打印「单位系推断 0 行」
+（本表材料行范围）与数据侧「库算 309」（整期范围）并排出现却不标范围，两个数都对、并排放就是错。
+因此第三句固定写成「本表材料行中单位系推断 K 行；期级推断 J 行（整期口径：全期全城市，
+与本表材料行数不可比）」——两个范围写在同一个句子里，删掉任何一个都是在制造下一次混用。
+新增槽时同样适用：槽名或所在句子里必须能看出它是哪一层的数。
 口径线（沿用既有定案，不在本文件另立）：
   · 匹配率以市本级 A10 为唯一口径；全省参考单列、不加总（a/b/c 三行并列，c 不替代 a）。
   · 五档合计 S = Σ(未覆盖五档 除「合计」桶)；未覆盖 W = S − 跨量纲 X。
@@ -76,6 +83,7 @@ SRC = {
     "D": "IP.city_quarantine.identity.parts.seq_shift",
     "E": "IP.city_quarantine.identity.parts.city_unknown",
     "F": "IP.city_quarantine.identity.parts.non_material",
+    "推断期级J": "IP.city_quarantine.inferred（整期口径，非本表材料行）",
     "K": "出件 json 单位推断.K",
 }
 _PARTS_MAP = {"A": "hard_error", "B": "unit_missing", "C": "unit_wrong",
@@ -83,7 +91,8 @@ _PARTS_MAP = {"A": "hard_error", "B": "unit_missing", "C": "unit_wrong",
 # 计数字段一律带千分位（与事实表写法一致：245/6,588，不写 6588）
 NUMS = {"硬错误A1", "期行数N1", "隔离行N", "池行数P", "可用Q", "不可用U",
         "命中市本级H1", "命中全省H2", "命中合计H", "市本级X", "全省Y", "合计Z",
-        "条目总数D", "未覆盖W", "跨量纲X", "五档合计S", "A", "B", "C", "D", "E", "F", "K"}
+        "条目总数D", "未覆盖W", "跨量纲X", "五档合计S", "A", "B", "C", "D", "E", "F",
+        "K", "推断期级J"}
 
 
 class Missing(Exception):
@@ -205,7 +214,7 @@ def fill(period=None, out_json=None, cal="2013"):
         q = _quarantine(period)
         for k, src in (("硬错误A1", "hard_error"), ("期行数N1", "period_rows"),
                        ("隔离行N", "rows"), ("池行数P", "pool_rows"),
-                       ("不可用U", "pool_unusable")):
+                       ("不可用U", "pool_unusable"), ("推断期级J", "inferred")):
             if q.get(src) is not None:
                 slots[k] = str(q[src])
         if q.get("hard_error") is not None and q.get("period_rows"):
@@ -427,6 +436,14 @@ def _selftest():
         chk("抬头 6 行 + 表尾 3 句全填齐（无一行因缺源被跳过）",
             len(g.header_lines) == 6 and len(g.foot_lines) == 3,
             (len(g.header_lines), len(g.foot_lines)))
+        _third = [x for x in g.foot_lines if "单位系推断" in x]
+        chk("第三句同一句里写两个范围（本表材料行 K / 整期 J）",
+            bool(_third) and all(w in _third[0] for w in
+                                 ("本表材料行中", "期级推断", "不可比")),
+            _third[:1])
+        chk("期级推断取引擎 inferred（309，整期口径）",
+            str(g.slots.get("推断期级J")).replace(",", "") == "309",
+            g.slots.get("推断期级J"))
         chk("2024 口径抬头每行带〔2024 待核实〕",
             all("〔2024 待核实〕" in x
                 for x in fill(period="2021-06", out_json=p, cal="2024").lines))

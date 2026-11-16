@@ -26,6 +26,7 @@ from lxml import etree  # noqa: E402
 import calc_boq_poc as C  # noqa: E402
 import direct_source as DS  # noqa: E402
 import p5_gen_v35 as P5  # noqa: E402
+import quota_lib  # noqa: E402 定额名称/单位取真实库（C.QUOTA 是 PoC 常量表，真实子目 KeyError）
 
 
 # V3.5 schema：子目编码定义 = 字符型 maxLength 20（无 pattern，但中文/长文本一律不放行）。
@@ -75,9 +76,17 @@ def load_db(proj):
         subs = []
         for s in con.execute("select * from boq_subitem where item_id=? order by id",
                              (r["id"],)):
-            cvs = [x["cv_id"] for x in con.execute(
-                "select cv_id from conversion_instance where item_id=? and status='active'"
-                " and quota_code=?", (r["id"], s["quota_code"]))]
+            # 换算：带上 target/coef，且排除已撤销（status<>'revoked'，与 CLI 的
+            # _rule_convs 同语义）。旧写法只取 status='active' 且只拿 cv_id，
+            # 于是「draft（待单价重算）」的真规则取不到、系数也乘不上。
+            _cc = [x[1] for x in con.execute("PRAGMA table_info(conversion_instance)")]
+            if all(c in _cc for c in ("rule_uid", "target", "coef")):
+                cvs = [(x["cv_id"], x["target"], x["coef"]) for x in con.execute(
+                    "select cv_id,target,coef from conversion_instance where item_id=?"
+                    " and quota_code=? and status<>'revoked' order by id",
+                    (r["id"], s["quota_code"]))]
+            else:
+                cvs = []
             subs.append((s["quota_code"], str(s["content"]), cvs))
         items.append({"code": r["code"], "name": r["name"], "unit": r["unit"],
                       "qty": str(r["qty"]), "subs": subs})
@@ -85,19 +94,74 @@ def load_db(proj):
     return proj_row, items
 
 
-def engine_rows(items, regime):
-    """把 db 行算成引擎形状（与 calc_boq_poc.build 输出同构）。"""
+def _cv_ids(cvs):
+    """(cv_id, target, coef) → [cv_id]（C.apply_conversions 只认 cv_id）。"""
     out = []
+    for x in cvs or []:
+        if isinstance(x, (list, tuple)):
+            out.append(x[0])
+        else:
+            out.append(x)
+    return out
+
+
+def engine_rows(items, regime):
+    """把 db 行算成引擎形状（与 calc_boq_poc.build 输出同构）。
+
+    消耗量取自**真实定额库**（quota_lib），PoC 常量表 C.QUOTA 只做兜底：
+    2026-11-16 实测 p5_from_project 直接调 `C.apply_conversions(quota,…)`，
+    而它第 215 行只认 C.QUOTA 那 11 个演示子目 —— 真实子目拿到空消耗量，
+    `unit_price(空)` 得 0，于是 XML 里清单子目综合合价全是 `0.00`（写假值，非缺源）。
+    返回 (rows, 未计价子目列表)；有未计价的，上层必须不出件（电子标书不能少条目）。
+    """
+    out = []
+    missing = []
     for it in items:
         subs, amount = [], C.D(0)
         for quota, content, cvs in it["subs"]:
-            cons, traces, checks, direct = C.apply_conversions(quota, cvs, regime)
+            traces = []
+            cons = quota_lib.consumption(quota)[0]
+            if cons is None:
+                # 兜底：PoC 样例的演示子目（走常量表，并保留它自己的换算语义）
+                cons, traces, checks, _ = C.apply_conversions(quota, _cv_ids(cvs), regime)
+                if not cons:
+                    missing.append("%s→%s" % (it["code"], quota))
+                    subs.append({"子目": quota, "名称": "缺源·库内无此定额",
+                                 "定额单位": "—", "含量": content,
+                                 "子目工程量": "缺源", "换算": [],
+                                 "校验": {"定额存在": "MISS"},
+                                 "定额单位金额": "缺源", "构成": {},
+                                 "子目金额": "缺源"})
+                    continue
+            else:
+                checks = {"定额存在": "OK", "来源": "sjms_quota.quota"}
+                # 换算按 CLI 同语义乘到目标费用项（人工/材料/机械）
+                for _cv, target, coef in cvs:
+                    if not target or coef in (None, ""):
+                        continue
+                    hit = [c for c in cons if c["kind"] == target]
+                    if not hit:
+                        traces.append({"换算ID": _cv, "源": "conversion_instance",
+                                       "类型": "换算不适用", "对象": target,
+                                       "校验": "该定额无 %s 项，换算不适用" % target})
+                        continue
+                    for c in hit:
+                        before = c["price"]
+                        c["price"] = C.money(c["price"] * C.D(str(coef)))
+                        traces.append({"换算ID": _cv, "源": "conversion_instance",
+                                       "类型": "系数换算",
+                                       "对象": "%s %s" % (c["kind"], c["name"]),
+                                       "前": str(before), "后": str(c["price"]),
+                                       "系数": str(coef), "规则": "系数换算",
+                                       "校验": "目标费用项 × 系数"})
             up = C.unit_price(cons, regime)
             sub_qty = C.money(C.D(it["qty"]) * C.D(content))
             sub_amount = C.money(up["金额"] * sub_qty)
             amount += sub_amount
-            subs.append({"子目": quota, "名称": C.QUOTA[quota][0],
-                         "定额单位": C.QUOTA[quota][1], "含量": content,
+            _q = quota_lib.lookup(quota)
+            subs.append({"子目": quota,
+                         "名称": _q["name"] if _q else "缺源·库内无此定额",
+                         "定额单位": _q["unit"] if _q else "—", "含量": content,
                          "子目工程量": str(sub_qty), "换算": traces, "校验": checks,
                          "定额单位金额": str(up["金额"]),
                          "构成": {k: str(v) for k, v in up.items() if k != "金额"},
@@ -108,7 +172,7 @@ def engine_rows(items, regime):
                     "计量单位": it["unit"], "清单工程量": it["qty"],
                     "组价": subs, "清单金额": str(amt),
                     "综合单价": str(up_total), "合价": str(amt)})
-    return out
+    return out, missing
 
 
 def load_direct(con):
@@ -564,21 +628,27 @@ def main():
         if d.get("缺源清单"):
             print("ERROR 缺源即拒出：" + "；".join(d["缺源清单"]) +
                   "；不出总造价、不导电子标书", file=sys.stderr)
-            raise SystemExit(2)
+            raise SystemExit(1)
         if d["M"] > 0 and not any("安全文明" in (m["name"] or "") for m in d["measures"]):
             print("ERROR 缺源即拒出：表-11 缺安全文明施工费行，不得在 XML 里填 0",
                   file=sys.stderr)
-            raise SystemExit(2)
+            raise SystemExit(1)
         if not d.get("detect_ok"):
             print("ERROR 缺混口径检测要素（表-04 总造价 / 表-13 税金基数），"
                   "不出「总造价」结论、不导电子标书：%s" % d.get("总造价状态"),
                   file=sys.stderr)
-            raise SystemExit(2)
+            raise SystemExit(1)
         return _export_direct(proj_row, d, os.path.join(a.dir, "out"))
     missing = [i["code"] for i in db_items if not i["subs"]]
     if missing:
         print("WARN 未组价清单（不导出，请先 add-quota）：%s" % ",".join(missing))
-    rows = engine_rows(priced, regime)
+    rows, unpriced = engine_rows(priced, regime)
+    if unpriced:
+        # 有子目取不到定额消耗量：该清单金额会是"少了这几条"的数，不能当完整件导出。
+        print("ERROR 缺源即拒出：以下子目库内无定额（不计价、不当 0）：%s"
+              % "、".join(unpriced), file=sys.stderr)
+        print("TOTAL_UNVERIFIED 缺源·不出数：电子标书不能少条目，不导出", file=sys.stderr)
+        raise SystemExit(1)
 
     # 组规：总造价必须能追到 project_summary。无汇总行 → 缺源即拒出，绝不凭演示常量凑数。
     summary, has_src = read_summary(a.dir)
@@ -587,10 +657,15 @@ def main():
               "总造价无从追溯（不出总造价、不导电子标书）；"
               "本批只能作缺源试算件", file=sys.stderr)
         print("TOTAL_UNVERIFIED 缺源·不出数；O/B/B1 均未取到汇总行", file=sys.stderr)
-        raise SystemExit(2)
+        raise SystemExit(1)
 
     tag = "2017简易" if regime == "2013j" else "2017一般"
     root, meta = P5.build(tag, regime, items=rows, features={}, summary=summary)
+    if root is None:
+        # build() 已按契约判为「缺源·不出数」（总造价取不到）：不出件、不写假值。
+        print("TOTAL_UNVERIFIED 缺源·不出数：总造价未取到（B1/其他项目/单价措施有缺项），"
+              "不导电子标书", file=sys.stderr)
+        raise SystemExit(1)
     # 项目信息覆盖
     bi = root.find(".//工程描述/基本信息")
     if bi is not None:

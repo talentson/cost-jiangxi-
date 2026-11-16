@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """全库 `project_summary` 行完整性盘点（939 个 project.db）。
 
 回答：**哪些工程能出总造价、哪些只能到分部分项。**
@@ -36,6 +36,24 @@ def find_dbs():
         dns[:] = [d for d in dns if d not in ("_变体", "__pycache__", "pytest-of-admin")]
         if "project.db" in fns:
             yield os.path.join(dp, "project.db")
+
+
+def kind_of(rel):
+    """库的性质——**每个数都必须能回答「范围是什么」**（Chief 2026-11-16 定的规矩）。
+
+    real    真实工程（out/projects/real 下，源自真实导出件）
+    fixture 合成夹具（out/_验收 下，我们自己造的）
+    demo    演示/日常运行产物（out/demo_*、demo_run_*）
+    other   其余（临时、试验）
+    """
+    r = rel.replace("\\", "/")
+    if "/projects/real/" in r or r.startswith("out/projects/real/"):
+        return "real"
+    if "/_验收/" in r:
+        return "fixture"
+    if r.startswith("out/demo_") or "/demo_run_" in r:
+        return "demo"
+    return "other"
 
 
 def read_rows(p):
@@ -118,7 +136,7 @@ def main():
         for _i, lbl, _a in rows:
             vocab[str(lbl).strip()] += 1
         pos, labm = by_position(rows), by_label(rows)
-        per.append({"db": rel, "has_table": has_tbl, "n": len(rows),
+        per.append({"db": rel, "kind": kind_of(rel), "has_table": has_tbl, "n": len(rows),
                     "pos": {k: (pos.get(k) or (None, None))[1] for k in KEYS},
                     "lab": {k: (labm.get(k) or (None, None))[1] for k in KEYS}})
 
@@ -190,3 +208,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
