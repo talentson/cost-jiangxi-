@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""通用金样本评测（按清单聚合，名称取自 13 清单标准库）。
+"""通用金样本评测（按清单聚合，名称/特征/单位取自 13 清单标准库）。
 
-用法：python tools/engine/eval_match_gold.py --table bill_quota_map_nas [--limit N]
+用法：python tools/engine/eval_match_gold.py --table bill_quota_map_nas_mapped [--limit N]
 判据：Top1/Top3 = 命中该清单任一真实定额（只评测真实定额在本库存在的清单）。
 """
 from __future__ import annotations
@@ -23,13 +23,15 @@ from tools.model.project import BillItem  # noqa: E402
 DB = os.path.join(WS, "out", "sjms_quota.sqlite")
 
 
-def load_std13_names(con) -> dict[str, str]:
-    names = {}
-    for code, name in con.execute('SELECT "项目编码", "项目名称" FROM std13_bill'):
+def load_std13(con) -> dict[str, tuple[str, str, str]]:
+    out: dict[str, tuple[str, str, str]] = {}
+    for code, name, feat, unit in con.execute(
+        'SELECT "项目编码", "项目名称", "项目特征", "计量单位" FROM std13_bill'
+    ):
         key = "".join(ch for ch in str(code or "") if ch.isdigit())[:9]
-        if key and key not in names:
-            names[key] = str(name or "")
-    return names
+        if key and key not in out:
+            out[key] = (str(name or ""), str(feat or ""), str(unit or ""))
+    return out
 
 
 def main() -> int:
@@ -45,7 +47,7 @@ def main() -> int:
     rows = con.execute(
         f'SELECT "{code_col}", "{name_col or code_col}", "定额编号" FROM "{args.table}"'
     ).fetchall()
-    std13 = load_std13_names(con)
+    std13 = load_std13(con)
     in_db = {r[0] for r in con.execute("SELECT DISTINCT 编号 FROM quota")}
     con.close()
 
@@ -54,12 +56,11 @@ def main() -> int:
         if quota not in in_db:
             continue
         digits = "".join(ch for ch in str(code) if ch.isdigit())
-        name = std13.get(digits[:9]) or ""
+        name, feat, unit = std13.get(digits[:9], ("", "", ""))
         if not name:
             candidate = str(raw_name or "")
-            # 跳过「分部分项｜工程名」这类行标签
             name = "" if ("｜" in candidate or candidate == str(code)) else candidate
-        rec = gold.setdefault(str(code), {"name": name, "quotas": set()})
+        rec = gold.setdefault(str(code), {"name": name, "feature": feat, "unit": unit, "quotas": set()})
         rec["quotas"].add(quota)
     items = [(c, r) for c, r in gold.items() if r["name"]]
     if args.limit:
@@ -68,7 +69,7 @@ def main() -> int:
     top1 = top3 = 0
     fails = []
     for code, rec in items:
-        bill = BillItem(code=code, name=rec["name"], feature="", unit="",
+        bill = BillItem(code=code, name=rec["name"], feature=rec["feature"], unit=rec["unit"],
                         qty=0, price=0, amount=0)  # type: ignore[arg-type]
         sug = [no for no, _ in suggest(bill, k=3)]
         if sug[:1] and sug[0] in rec["quotas"]:
