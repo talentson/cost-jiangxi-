@@ -227,6 +227,48 @@ def _iter_fb11_sheets(wb) -> Iterable:
     ]
 
 
+def pairs_with_feature_from_book(path: str) -> list[tuple[str, str, str, Decimal, str]]:
+    """同 pairs_from_book，但保留清单的**项目特征原文**（供快速套定额/AI 辅助使用）。
+
+    返回：(清单编码, 定额编号, 定额名称, 含量, 项目特征)
+    特征优先取附表-11 的「项目特征」列；表-09 布局没有该列时为空串（不臆造）。
+    """
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError("计价书不存在：%s" % path)
+    out: list[tuple[str, str, str, Decimal, str]] = []
+    seen: set[tuple[str, str]] = set()
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        for ws in _iter_fb11_sheets(wb):
+            current_bill, feature = "", ""
+            for row in ws.iter_rows(values_only=True):
+                if not row or len(row) < 6:
+                    continue
+                code = _cell_text(row[1])
+                if not code:
+                    continue
+                if BILL_CODE_RE.fullmatch(code):
+                    current_bill = code
+                    feature = _cell_text(row[3]) if len(row) > 3 else ""
+                    continue
+                if not current_bill:
+                    continue
+                quota = _norm_label(code).upper()
+                if not QUOTA_NO_RE.fullmatch(quota):
+                    continue
+                name = _cell_text(row[2]) if len(row) > 2 else ""
+                if _is_skip_name(name):
+                    continue
+                key = (current_bill, quota)
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((current_bill, quota, name, _dec(row[5] if len(row) > 5 else None), feature))
+    finally:
+        wb.close()
+    return out
+
+
 def pairs_from_book(path: str) -> list[tuple[str, str, str, Decimal]]:
     """打开一本已转换的 NAS 计价书 xlsx，按表-09 顺序抽取配对。
 
