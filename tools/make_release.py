@@ -22,9 +22,11 @@ r"""打包 MVP release/：可移植目录（相对路径）+ 示例工程 + 自�
 复现：python tools\\make_release.py
 """
 import io
+import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -37,6 +39,10 @@ FILES = [
     ("tools\\engine\\calc_boq_poc.py", "tools\\engine\\calc_boq_poc.py"),
     ("tools\\engine\\conv_selector.py", "tools\\engine\\conv_selector.py"),
     ("tools\\engine\\boq_xlsx.py", "tools\\engine\\boq_xlsx.py"),
+    ("tools\\engine\\quota_lib.py", "tools\\engine\\quota_lib.py"),
+    ("tools\\lib\\sqopen.py", "tools\\lib\\sqopen.py"),
+    ("tools\\lib\\__init__.py", "tools\\lib\\__init__.py"),
+    ("tools\\import_\\gbq_xls.py", "tools\\import_\\gbq_xls.py"),
     ("tools\\engine\\sheet_registry.py", "tools\\engine\\sheet_registry.py"),
     ("tools\\engine\\direct_source.py", "tools\\engine\\direct_source.py"),
     ("tools\\engine\\discount_registry.py", "tools\\engine\\discount_registry.py"),
@@ -299,6 +305,22 @@ $py='D:\\工作\\audit\\.venv\\Scripts\\python.exe'
 4. `out\\gld.sqlite` 只读（精简库仅含换算/子目/材料三表）；派生数据另建库；
 5. 组价缺消耗量时单价列标「待消耗量/PENDING」，不编价。
 
+## 6b. 已知边界（先说清软件不能做什么，2026-11-16 实测）
+
+1. **真实广联达导出件算不出总造价**：`project_summary` 里「单价措施段的人工费」基本全为 NULL
+   （2026-11-16 17:09 盘点 **942 个库**：559 个能到分部分项、69 个连分部分项都无源、314 个无汇总表、
+   **0 个能出总造价**；库数会随夹具增长，稳定不变的是这个结论）。软件不补猜，按契约写
+   「缺源·不出数到总造价」，原因写在页面上；
+2. **换算只有约 24% 的定额能真正改变单价**：抽样 3,000 个可换算编号，只有 721 个同时具备
+   「标准换算规则」与「基价/人工拆分」两套数据。页面会在规则列表上**先标「能否生效」**，
+   标「无基价·换算不会生效」时可以先登记留痕，但金额以有基价的定额为准；
+   （B1「单价措施人工」也是同一形状：盘点中只有 3 个库有值，其中唯一的真实件「滨江西路」缺 O ——
+    **差一行即可出总造价，但不得补 O**：补了就是编数据，且会让「真实件缺源」这条边界失去证据）
+3. **广联达工程封顶在骨架**：清单（编码/名称/特征/单位/工程量）与定额（编号/名称/章节/单位）可读、
+   可出表-08 骨架、可作审核对照；**不做组价、不出总造价、不与广联达表-04 对账**（§41 降级承诺）；
+4. **编辑差额与结算审减不可互算**：前者是「编辑后 − 编辑前总造价」，后者是「送审 − 审定」，
+   后者含 0.945 下浮与措施/规费/税金；两者相等属巧合，不可当校验关系。
+
 ## 7. 目录
 
 ```
@@ -392,6 +414,8 @@ def post(url, obj, timeout=30):
 
 
 def main():
+    # 工作目录默认保留（验收现场就是证据，删了出问题没法复核）；要清理请显式 --clean
+    _CLEAN = "--clean" in sys.argv[1:]
     base = os.environ.get("TEMP") or tempfile.gettempdir()
     os.makedirs(base, exist_ok=True)
     # 干净目录：中文 + 空格（验证路径不崩）
@@ -505,6 +529,71 @@ def main():
         dj = json.loads(txt) if txt.strip().startswith("{") else {}
         chk("诊断包可导出（HTTP）", code == 200 and dj.get("ok") is True
             and os.path.exists(dj.get("path") or ""), txt[:120])
+        # ---- 打开广联达工程文件（原 OPEN_SELFTEST 并入，2026-11-16）----
+        # 一个包两套绿＝假绿：这条以前只在 tools\web\selftest_open.py 里跑，发布包自测看不见。
+        # 复用一个已起的临时包服务验两件：① 坏输入必须走信封（任何机器都能跑）；
+        # ② 真实件只在源码树有 out\gbq4_export\*.xls 时验；发布包不带用户真实件 → 判「不适用」(na)，不借此判红。
+        import base64 as _b64
+
+        def _post_json(_path, _obj, _timeout=120):
+            _d = json.dumps(_obj, ensure_ascii=False).encode("utf-8")
+            _req = urllib.request.Request(base_url + _path, data=_d, method="POST",
+                                          headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(_req, timeout=_timeout) as _r:
+                    return _r.status, json.loads(_r.read().decode("utf-8"))
+            except urllib.error.HTTPError as _e2:
+                return _e2.code, json.loads(_e2.read().decode("utf-8"))
+
+        _st, _d = _post_json("/api/open/gbq",
+                             {"name": "fake.xls", "data_b64": _b64.b64encode(b"not an ole2" * 8).decode()})
+        _er = (_d or {}).get("error") or {}
+        chk("打开广联达件：坏 .xls → 400 + 信封（code/message/hint，不吐栈）",
+            _st == 400 and (_d or {}).get("ok") is False and _er.get("code") == "E_GBQ_UNREADABLE"
+            and bool(_er.get("message")) and bool(_er.get("hint"))
+            and "Traceback" not in json.dumps(_d, ensure_ascii=False),
+            str(_d)[:240])
+        _st, _d = _post_json("/api/open/gbq",
+                             {"name": "a.doc", "data_b64": _b64.b64encode(b"x" * 32).decode()})
+        _er = (_d or {}).get("error") or {}
+        chk("打开广联达件：不支持的类型 → 400 + 信封（E_BAD_EXT）",
+            _st == 400 and _er.get("code") == "E_BAD_EXT", str(_d)[:200])
+
+        _xlsroot = os.path.join(os.path.dirname(HERE), "out", "gbq4_export")
+        _xls = []
+        for _b, _ds, _fs in os.walk(_xlsroot):
+            for _f in _fs:
+                if _f.lower().endswith(".xls"):
+                    _xls.append(os.path.join(_b, _f))
+        if not _xls:
+            skip("打开广联达件：真实 GBQ4 .xls 骨架（编码/名称/单位/工程量）",
+                 "源码树 out\\gbq4_export 下无 .xls：发布包不带用户的真实导出件 —— 本场景不适用",
+                 kind="na")
+        else:
+            _ok_shape, _ok_noamt, _detail = True, True, []
+            for _p in sorted(_xls)[:2]:
+                _raw = open(_p, "rb").read()
+                _st, _d = _post_json("/api/open/gbq", {"name": os.path.basename(_p),
+                                                       "data_b64": _b64.b64encode(_raw).decode()})
+                _items = (_d or {}).get("items") or []
+                _t = (_d or {}).get("totals") or {}
+                _sheets = (_d or {}).get("sheets") or []
+                _good = (_st == 200 and (_d or {}).get("ok") is True and bool(_items)
+                         and any(s.get("type") == "清单表" for s in _sheets)
+                         and all(len(str(x.get("code") or "")) >= 6 and x.get("name")
+                                 and x.get("unit") and isinstance(x.get("qty"), (int, float))
+                                 for x in _items))
+                _ok_shape = _ok_shape and _good
+                # Chief 2026-11-16 ③：源件无金额列时，任何「Σ合价=xx」都是未验·缺源，不许 0.00 冒充 PASS
+                _noamt = (_t.get("amount_missing") == len(_items) and _t.get("sum_amount") is None)
+                _ok_noamt = _ok_noamt and _noamt
+                _detail.append("%s: 条=%d 未填=%s Σ=%s"
+                               % (os.path.basename(_p), len(_items),
+                                  _t.get("amount_missing"), _t.get("sum_amount")))
+            chk("打开广联达件：真实 .xls 出工程骨架（每条有编码/名称/单位/工程量）",
+                _ok_shape, "；".join(_detail)[:240])
+            chk("打开广联达件：源件无金额列 → 合价记「未填」，不许 Σ=0.00 冒充",
+                _ok_noamt, "；".join(_detail)[:240])
     p.terminate()
     try:
         p.wait(timeout=10)
@@ -685,6 +774,38 @@ def main():
         r.returncode == 0 and "FEE_MODE=direct(auto" in o6 and "total=9699371.21" in o6,
         o6[-300:])
 
+    # ---- total 不得含常量：包内验"不出数就不写库"，完整判据在打包时跑 ----
+    # 包内没有 out\sjms_quota.sqlite（162.7 MB 定额库，按设计不入包），quota 模式必然"全部清单未组价"。
+    # 这里验它的正确反应：FEE_RESULT=SKIP、rc=2、且**不往 fee_result 写任何行**——
+    # 编造出来的 total 正是在这一步落库的，所以"写没写"是包内能验的那半截。
+    # 完整三条（其他项目费/单价措施费 == 工程源值、总造价 == Σ 各费用行）在 make_release.main() 打包时判。
+    import sqlite3 as _sq
+    _hex = os.path.join(dst, "out", "projects", "real", "白改黑-合盛路")
+    _probe = os.path.join(work, "quota_probe")
+    try:
+        shutil.copytree(_hex, _probe)
+        _db = os.path.join(_probe, "project.db")
+        _c1 = _sq.connect(_db)
+        _n0 = _c1.execute("select count(*) from fee_result").fetchone()[0]
+        _c1.close()
+        _rq = subprocess.run([PY, os.path.join(dst, "tools", "cli.py"), "fee", "--dir", _probe,
+                              "--mode", "quota", "--regime", "2013"],
+                             capture_output=True, timeout=900, env=env, cwd=dst)
+        _oq = ((_rq.stdout or b"").decode("utf-8", "replace")
+               + (_rq.stderr or b"").decode("utf-8", "replace"))
+        _c2 = _sq.connect(_db)
+        _n1 = _c2.execute("select count(*) from fee_result").fetchone()[0]
+        _c2.close()
+        chk("包内 quota 无定额库 → FEE_RESULT=SKIP、不写 fee_result（不拿常量凑 total）",
+            _rq.returncode == 2 and "FEE_RESULT=SKIP" in _oq and _n1 == _n0,
+            "rc=%s 行数 %s→%s %s" % (_rq.returncode, _n0, _n1, _oq[-160:].replace("\n", " ")))
+    except Exception as _e:
+        skip("包内 quota 无定额库 → 不出数、不写库", "跑不起来：%s" % _e)
+    skip("quota 模式：各费用行等于工程源值、总造价可复算",
+         "包内不含 out\\sjms_quota.sqlite（162.7 MB 定额库，按设计不入包）；"
+         "该判据在 make_release 打包时执行——出现 2000/40000 这类常量即 MAKE_RELEASE=FAIL",
+         kind="na")
+
     # 开发期工具不进包（FILES 是白名单；这里把「有人把自测脚本登记进来」变成红灯）
     dev_tools = ("selftest_fee_mode_dispatch.py", "selftest_quota_miss.py",
                  "check_price_coverage_caliber.py", "qa_run.py", "qa_independent.py")
@@ -692,47 +813,43 @@ def main():
              if any(f == fn for _r, _d, fs in os.walk(dst) for f in fs)]
     chk("开发期自测工具不进包（%d 个抽查）" % len(dev_tools), not found, str(found))
 
-    # 作废口径残留（Chief 2026-11-13）：对外件里不得把旧值当「当前值」挂着。
-    # 判据与 Chief 的扫描器一致：归档/保护性表述、新旧并列放行；其余命中即残留。
-    # 三条已踩过的坑：不扫自己上次的输出（本包内无扫描 JSON，另按文件名排除）、
-    # 同一行同时含旧值与现行值（新旧并列）放行、不因「作废」二字而无差别放行整文件。
-    # 自引用坑：判据自己的字面量不能出现在被扫文件里，故拆开拼接
-    bad_tokens = ("13" + "/74", "17" + ".6%", "124," + "785.20")
-    ok_tokens = ("9/74", "12.162", "作废", "撤回", "撤前", "错归因", "必须为 0", "已清除")
-    hits, forgiven = [], 0
-    for root, dirs, fs in os.walk(dst):
-        dirs[:] = [d for d in dirs if d not in ("_tmp", "__pycache__")
-                   and not d.startswith("_lo_profile")]
-        for fn in fs:
-            if fn.lower().endswith((".pyc", ".pyo", ".db", ".sqlite", ".zip",
-                                    ".png", ".pdf", ".ods", ".odt", ".fodt", ".xlsx")):
-                continue
-            if "作废值扫描" in fn or "deprecated_scan" in fn:
-                continue          # 自引用：不扫扫描器上一次的输出
-            if fn in ("release_selftest.py", "verify_package.py"):
-                continue          # 判据自身：它的代码里必然出现判据字面量（已拆拼），不是对外件
-            if fn.startswith(("selftest_", "test_")):
-                continue          # 测试夹具：刻意写旧值做断言，不算对外件
-            p = os.path.join(root, fn)
-            try:
-                txt = io.open(p, encoding="utf-8", errors="ignore").read()
-            except Exception:
-                continue
-            for i, line in enumerate(txt.splitlines(), 1):
-                found = [t for t in bad_tokens if t in line]
-                if not found:
-                    continue
-                # 命中率巧合：该 token 只在同行出现 74 时才判旧口径
-                # （滨江西路本表命中率恰好是 9/51，数值巧合但与撤前口径无关）
-                found = [t for t in found if not (t.endswith(".6%") and "74" not in line)]
-                if not found:
-                    continue
-                if any(k in line for k in ok_tokens):
-                    forgiven += 1
-                    continue
-                hits.append("%s:%d" % (os.path.relpath(p, dst), i))
-    chk("包内作废口径残留 0（保护性表述/新旧并列放行 %d 行）" % forgiven, not hits,
-        str(hits[:5]))
+    # 作废口径残留（Chief 2026-11-13，2026-11-16 改）：对外件里不得把旧值当「当前值」挂着。
+    # 判据一律**引用**权威扫描器 tools\real\check_deprecated_values.py，不在本文件里抄词表。
+    # 旧版这里写死 bad_tokens=("13/74","17.6%","124,785.20")、放行词含 "9/74"/"12.162"——
+    # 后两个在 11-16 自己也成了作废值，于是「9/74 = 12.162%」被当合规放行：
+    # **上一轮的合规标记变成下一轮的豁免**，本门禁因此漏报 14 行（文书模板两份）。
+    # 替代值不抄写、要引用；规则源找不到就是判不了（unknown → INCOMPLETE），不给 PASS。
+    import importlib.util as _ilu
+    _cands = [os.path.join(os.path.dirname(HERE), "tools", "real", "check_deprecated_values.py"),
+              os.path.join(os.environ.get("JXJIA_WS") or "", "tools", "real",
+                           "check_deprecated_values.py")]
+    _scanner = next((p for p in _cands if p and os.path.isfile(p)), None)
+    if not _scanner:
+        # 包内本来就不带规则源（tools\real 是开发期工具）。这条判据在 make_release 打包时已执行过一次：
+        # 有残留即 MAKE_RELEASE=FAIL，包根本生不出来。所以包内属「不适用」(na)，不是「判不了」(unknown)。
+        skip("包内作废口径残留 0",
+             "包内不含规则源 tools\\real\\check_deprecated_values.py；该判据在打包时已判（残留>0 则 MAKE_RELEASE=FAIL）",
+             kind="na")
+    else:
+        try:
+            _spec = _ilu.spec_from_file_location("depscan_pkg", _scanner)
+            _mod = _ilu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _cur, _miss, _doc = _mod.load_current()
+            _hits, _arch, _dated, _drop = _mod.scan([dst], _cur, ws=dst)
+        except Exception as e:                       # 解析不出规则也算判不了
+            _mod = None
+            skip("包内作废口径残留 0", "规则源载入失败：%s —— 判不了，不给 PASS" % e)
+        if _mod is not None:
+            _where = {}
+            for _h in _hits:
+                _where[_h["文件"]] = _where.get(_h["文件"], 0) + 1
+            chk("包内作废口径残留 0（归档放行 %d / 带日期历史件 %d / 锚点缺 %s）"
+                % (len(_arch), len(_dated), ",".join(_miss) or "无"),
+                not _hits,
+                "残留 %d 行：%s" % (len(_hits),
+                                  ", ".join("%s×%d" % (k, v) for k, v in
+                                            sorted(_where.items(), key=lambda kv: -kv[1])[:5])))
 
     print("")
     _unk = [s for s in SKIPPED if s[2] == "unknown"]
@@ -753,9 +870,8 @@ def main():
         print("SKIPPED（未验）:")
         for _n, _w, _k in SKIPPED:
             print("  - [%s] %s —— %s" % (_k, _n, _w))
-    if BAD:
-        print("工作目录保留：" + work)
-    else:
+    print("工作目录" + ("（--clean 将删除）：" if _CLEAN else "保留：") + work)
+    if _CLEAN:
         shutil.rmtree(work, ignore_errors=True)
     return rc
 
@@ -1022,6 +1138,241 @@ def main():
     if n_data < 9 or missing:
         print("MAKE_RELEASE=FAIL 数据底座清单不完整（%d 条，缺 %s）" % (n_data, missing))
         return 1
+    # ---- total 不得含常量（Chief 2026-11-16 第 5 条）----
+    # 期望值全部从工程库现算，不把 2000 / 40000 写进判据：写进去等于把编造值抄一份当标准。
+    #   ① 其他项目费 == project_summary「其他项目清单计价合计」（源行为空 → 0）
+    #   ② 单价措施费 == project_summary「单价措施项目清单计价合计」（源行为空 → 0）
+    #   ③ 工程总造价 == Σ 其余各费用行（total 必须能由 rows 复算）
+    # 只在打包时判：这里能读到 out\sjms_quota.sqlite，quota 模式才组得出价。
+    import sqlite3 as _sq
+    import tempfile as _tf
+    _hexdir = os.path.join(ROOT, "out", "projects", "real", "白改黑-合盛路")
+    _probe = _tf.mkdtemp(prefix="quota_const_", dir=TEMP)
+    _proj = os.path.join(_probe, "合盛路副本")
+    try:
+        shutil.copytree(_hexdir, _proj)
+        _env = dict(os.environ)
+        _env["PYTHONUTF8"] = "1"
+        _env["JXJIA_WS"] = ROOT
+        _env["TEMP"] = _env["TMP"] = TEMP
+        _rc = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "cli.py"), "fee",
+                              "--dir", _proj, "--mode", "quota", "--regime", "2013"],
+                             capture_output=True, timeout=900, cwd=ROOT, env=_env)
+        _out = ((_rc.stdout or b"").decode("utf-8", "replace")
+                + (_rc.stderr or b"").decode("utf-8", "replace"))
+        _con = _sq.connect(os.path.join(_proj, "project.db"))
+        _last = _con.execute("select total, payload from fee_result where regime='2013' "
+                             "order by id desc limit 1").fetchone()
+        _src = {}
+        for _lbl, _seq, _srow, _amt in _con.execute(
+                "select label, seq, src_row, amount from project_summary where label like "
+                "'%其他项目清单计价合计%' or label like '%单价措施项目清单计价合计%'"):
+            _src[_lbl] = {"seq": _seq, "src_row": _srow, "amount": _amt}
+        _m_sum = _con.execute("select sum(amount) from measure_item").fetchone()[0]
+        _m_total = _con.execute(
+            "select amount from project_summary where label like '%措施项目合计%'").fetchone()
+        # 差额能对上哪一行：差 71,054.12 恰等于「安全文明施工措施费」这种线索要直接报出来
+        _all_sum = list(_con.execute("select label, seq, src_row, amount from project_summary "
+                                     "where amount is not null"))
+        _con.close()
+        _rows = (json.loads(_last[1]) or {}).get("rows") or [] if _last else []
+        _by = {x[1]: x[2] for x in _rows if isinstance(x, list) and len(x) >= 3}
+        _o_key = next((k for k in _src if "其他项目清单" in k), None)
+        _b_key = next((k for k in _src if "单价措施项目" in k), None)
+        _o_src = (_src.get(_o_key) or {}).get("amount")
+        _b_src = (_src.get(_b_key) or {}).get("amount")
+        _o_got = next((v for k, v in _by.items() if k.startswith("其他项目费")), None)
+        _b_got = next((v for k, v in _by.items() if k.startswith("单价措施费")), None)
+        # 缺源时 rows 里会是 None（B1 缺 → C/I/K/M 全 null），不能直接 float()
+        _noneish = lambda v: v is None or v == "None" or v == ""
+        _parts = [float(v) for k, v in _by.items()
+                  if not k.startswith("工程总造价") and not _noneish(v)]
+        _tot = next((float(v) for k, v in _by.items()
+                     if k.startswith("工程总造价") and not _noneish(v)), None)
+
+        def _ident(_key, _row):
+            """把 project_summary 的一行说清：标签、seq、源行号、源值（None → 视为 0 并标空）。"""
+            return ("project_summary「%s」(seq=%s src_row=%s) 源值 %s%s"
+                    % (_key, (_row or {}).get("seq"), (_row or {}).get("src_row"),
+                       "None→按契约视为 0.00" if (_row or {}).get("amount") is None
+                       else (_row or {}).get("amount"), ""))
+
+        print("  quota 现算：其他项目费 %s（源 %s）｜单价措施费 %s（源 %s）｜Σ费用行 %s vs 总造价 %s"
+              % (_o_got, _o_src, _b_got, _b_src,
+                 round(sum(_parts), 2) if _parts else None, _tot))
+        # 「不出数」是对的：口径未判定 / 无源时，引擎只写 total=None、不写费用行。
+        # 判据必须把这两种情形分开：**不出数** 通过（并写明原因）；**出了数就必须有源可复算**。
+        _no_total = (_last is None) or _noneish(_last[0]) or _tot is None or not _by \
+            or any(_noneish(v) for k, v in _by.items())
+        if _no_total:
+            _why = "fee_result 无 total 行" if _last is None else "total=None / 无费用行"
+            if ("TOTAL_UNVERIFIED" not in _out) and ("FEE_RESULT=SKIP" not in _out):
+                print("MAKE_RELEASE=FAIL 不出数但也没说明原因（既无 total，也无 TOTAL_UNVERIFIED/SKIP 标记）")
+                print("    fee 输出尾部：%s" % (_out[-400:].replace("\n", " ") or "（空）"))
+                return 1
+            print("  total 判据：本工程%s → 正确地不出数（%s）"
+                  % (_why, "TOTAL_UNVERIFIED" if "TOTAL_UNVERIFIED" in _out else "FEE_RESULT=SKIP"))
+            _bad = []
+        else:
+            _bad = []
+            if _o_got != "%.2f" % float(_o_src or 0):
+                _bad.append("其他项目费 费用行=%s ≠ %.2f；违反 %s"
+                            % (_o_got, float(_o_src or 0), _ident(_o_key, _src.get(_o_key))))
+            if _b_got != "%.2f" % float(_b_src or 0):
+                _d = round(float(_b_got or 0) - float(_b_src or 0), 2)
+                _d2 = (round(float(_m_sum or 0) - float(_m_total[0] or 0), 2) if _m_total else None)
+                _hint = ""
+                for _cand, _why2 in ((_d, "费用行与源值之差"),
+                                     (_d2, "measure_item Σ 与措施项目合计之差")):
+                    if not _cand:
+                        continue
+                    for _l2, _q2, _r2, _a2 in _all_sum:
+                        if abs(abs(float(_a2)) - abs(_cand)) <= 0.01:
+                            _hint = ("；%s %.2f 恰等于 project_summary「%s」(seq=%s src_row=%s)=%s"
+                                     " —— 疑似重复计入" % (_why2, _cand, _l2, _q2, _r2, _a2))
+                            break
+                    if _hint:
+                        break
+                _bad.append("单价措施费 费用行=%s ≠ %.2f；违反 %s（措施项目合计 %s；measure_item Σ=%s，"
+                            "明细不得替代汇总金额）%s"
+                            % (_b_got, float(_b_src or 0), _ident(_b_key, _src.get(_b_key)),
+                               _m_total[0] if _m_total else None, _m_sum, _hint))
+            if _tot is None or not _parts or abs(sum(_parts) - _tot) > 0.01:
+                _bad.append("总造价 费用行=%s ≠ Σ 各费用行 %s（total 不可由 rows 复算）"
+                            % (_tot, round(sum(_parts), 2) if _parts else None))
+        if _bad:
+            print("MAKE_RELEASE=FAIL total 含常量或不可复算（逐行可定位）：")
+            for _x in _bad:
+                print("    · %s" % _x)
+            return 1
+        print("  total 判据：各费用行 == 工程源值，且总造价可由 rows 复算")
+    except Exception as _e:
+        print("MAKE_RELEASE=FAIL total 判据跑不起来：%s" % _e)
+        return 1
+    finally:
+        shutil.rmtree(_probe, ignore_errors=True)
+
+    # 作废值残留：在**打包时**判（此刻源码树与规则源都在本地），包内不再重复判一遍。
+    # 这样发布包不必带 tools\real\check_deprecated_values.py，也不会因为"规则源不在包内"变成永远 INCOMPLETE；
+    # 反过来，若这里判残留在先、包内再判一次，就成了"两套门禁各自绿"——正是要消灭的形态。
+    import importlib.util as _ilu
+    _scanner = os.path.join(ROOT, "tools", "real", "check_deprecated_values.py")
+    if not os.path.isfile(_scanner):
+        print("MAKE_RELEASE=FAIL 缺规则源 tools\\real\\check_deprecated_values.py，作废值残留判不了")
+        return 1
+    _spec = _ilu.spec_from_file_location("depscan_pack", _scanner)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    _cur, _miss, _doc = _mod.load_current()
+    _hits, _arch, _dated, _drop = _mod.scan([REL], _cur, ws=ROOT)
+    print("  作废值残留（打包时判）：残留 %d 行 / 归档放行 %d / 带日期 %d / 锚点缺 %s"
+          % (len(_hits), len(_arch), len(_dated), ",".join(_miss) or "无"))
+    if _hits:
+        _w = {}
+        for _h in _hits:
+            _w[_h["文件"]] = _w.get(_h["文件"], 0) + 1
+        print("MAKE_RELEASE=FAIL 包内作废口径残留 %d 行：%s"
+              % (len(_hits), ", ".join("%s×%d" % (k, v) for k, v in
+                                       sorted(_w.items(), key=lambda kv: -kv[1])[:5])))
+        return 1
+    # ---- 包内不得出现「无 project_summary 支撑的总造价」（Chief 2026-11-16 裁决）----
+    # 两段判据：
+    #   ① 值：三个已判定为编造的 total 字面量，包内任何文本件出现即 FAIL
+    #   ② 结构：包内每个 project.db —— 有 fee_result.total 却没有 project_summary（或空表）→ FAIL
+    # 为什么要有②：报表门禁 176/143/18 全绿而编造值在件里，因为它们判结构不判**来源**。
+    _BANNED_TOTALS = ("140092.10", "140054.42", "62399.63")  # 作废值·编造 total 反例，包内出现即 FAIL
+    _val_hits = []
+    for _r, _ds, _fs in os.walk(REL):
+        for _f in _fs:
+            if _f.lower().endswith((".pyc", ".pyo", ".db", ".sqlite", ".zip", ".png",
+                                    ".pdf", ".ods", ".odt", ".fodt", ".xlsx")):
+                continue
+            _p = os.path.join(_r, _f)
+            try:
+                if os.path.getsize(_p) > 8 * 1024 * 1024:
+                    continue
+                with io.open(_p, encoding="utf-8", errors="ignore") as _fh:
+                    _txt = _fh.read()
+            except OSError:
+                continue
+            for _v in _BANNED_TOTALS:
+                if _v in _txt:
+                    _val_hits.append("%s:%s" % (os.path.relpath(_p, REL), _v))
+    print("  编造 total 字面量（包内）：%d 处 %s"
+          % (len(_val_hits), ("；".join(_val_hits[:5])) if _val_hits else "（无）"))
+
+    # 结构判据：总造价必须有 project_summary 支撑
+    _struct_bad, _struct_ok = [], 0
+    for _r, _ds, _fs in os.walk(REL):
+        for _f in _fs:
+            if _f != "project.db":
+                continue
+            _p = os.path.join(_r, _f)
+            try:
+                _c = sqlite3.connect("file:%s?mode=ro" % _p.replace("\\", "/"), uri=True)
+                _tabs = {x[0] for x in _c.execute(
+                    "select name from sqlite_master where type='table'")}
+                _has_total = False
+                if "fee_result" in _tabs:
+                    _row = _c.execute("select count(*) from fee_result "
+                                      "where total is not null").fetchone()
+                    _has_total = bool(_row and _row[0])
+                _n_sum = 0
+                if "project_summary" in _tabs:
+                    _n_sum = _c.execute("select count(*) from project_summary").fetchone()[0]
+                # None 不许被 str() 成 'None' 落库：total 列必须是数值型或真 NULL；
+                # payload 里也不许出现字符串 "None"（同一形态今天已出三次：引擎 total、文书 payload_of、界面 B）
+                _n_none_total = 0
+                _n_none_payload = 0
+                if "fee_result" in _tabs:
+                    _n_none_total = _c.execute(
+                        "select count(*) from fee_result where typeof(total)='text'").fetchone()[0]
+                    _c.execute("pragma table_info(fee_result)")
+                    _n_none_payload = _c.execute(
+                        "select count(*) from fee_result where payload like '%\"None\"%'").fetchone()[0]
+                _c.close()
+            except Exception as _e:
+                _struct_bad.append("%s 读不了：%s" % (os.path.relpath(_p, REL), _e))
+                continue
+            if _has_total and not _n_sum:
+                _struct_bad.append("%s 有 fee_result.total 但 project_summary %s"
+                                   % (os.path.relpath(_p, REL),
+                                      "缺表" if "project_summary" not in _tabs else "为空"))
+            else:
+                _struct_ok += 1
+            if _n_none_total or _n_none_payload:
+                _struct_bad.append("%s 出现 None 字样：total 为 text 的 %d 行 / payload 含 \"None\" 的 %d 行"
+                                   % (os.path.relpath(_p, REL), _n_none_total, _n_none_payload))
+    print("  总造价来源自证（包内 project.db）：合格 %d 个 / 无源 %d 个 %s"
+          % (_struct_ok, len(_struct_bad), ("；".join(_struct_bad[:3])) if _struct_bad else ""))
+    if _val_hits or _struct_bad:
+        print("MAKE_RELEASE=FAIL 包内出现无 project_summary 支撑的总造价：见上两行")
+        return 1
+
+    # ---- 活代码不得引用演示常量：**复用**测试的判据，不再自己 grep ----
+    # 原来这里按整行子串匹配，于是 `cli.py:528` 那条注释（"禁止回落 …OTHER_ITEMS…"）
+    # 让门禁永远红——判据误报，不是代码没改。两份口径不同的扫描器会互相打架，
+    # 而且要逼大家把说明改成暗号。唯一口径：tools\qa\const_source_gate.py（只看引号外代码 + 白名单）。
+    _cs_path = os.path.join(ROOT, "tools", "qa", "const_source_gate.py")
+    if not os.path.isfile(_cs_path):
+        print("MAKE_RELEASE=FAIL 缺判据 tools\\qa\\const_source_gate.py，演示常量扫不了")
+        return 1
+    _cs_spec = _ilu.spec_from_file_location("const_source_gate_pack", _cs_path)
+    _cs = _ilu.module_from_spec(_cs_spec)
+    _cs_spec.loader.exec_module(_cs)
+    _cs_hits, _cs_ok, _cs_n = _cs.scan([REL])
+    print("  活代码引用演示常量（复用 qa/const_source_gate）：命中 %d 处 / 允许位 %d 处 / 扫描 %d 个 .py"
+          % (len(_cs_hits), len(_cs_ok), _cs_n))
+    if _cs_n == 0:
+        print("MAKE_RELEASE=FAIL 常量判据一个文件都没扫到（允许位也为空）—— 判据漏扫，视为失败")
+        return 1
+    if _cs_hits:
+        for _h in _cs_hits[:6]:
+            print("    · %s:%d  %s" % (_h["file"], _h["line"], _h["pat"]))
+        print("MAKE_RELEASE=FAIL 出件路径仍读演示常量：金额必须追到 project_summary，"
+              "追不到写「?」，不写数字")
+        return 1
+
     print("MAKE_RELEASE=PASS")
 
 

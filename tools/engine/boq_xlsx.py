@@ -122,6 +122,30 @@ def _looks_like_subheader(ws, r):
         [ws.cell(row=r, column=c).value for c in range(1, min(ws.max_column, 40) + 1)])
 
 
+def _looks_like_third_header_list(cells):
+    """第三层表头（如「其中 / 暂估价」）：只含限定词，且**不贡献任何列**。
+
+    表-08 的表头是三层（GBQ4 导出件实测 r3/r4/r5）：
+    ① `序号|编码|名称|项目特征描述|计量单位|工程量|金额（元）`
+    ② `综合单价`、`合价`（把「金额（元）」拆开）
+    ③ `其中` / `暂估价`
+    旧逻辑只吃到第二层，`header_rows` 记 2 而实际 3，数据起始行差一行。GBQ4 导出件因为
+    这一行无编码无名称被跳过了，所以只是「侥幸对」；一旦金额列有值，它会被当成数据行。
+    """
+    words = ("其中", "暂估价", "费用", "费率", "（%）", "(%)", "金额")
+    hit = 0
+    for v in cells:
+        s = _norm(v)
+        if not s:
+            continue
+        if CODE_OK.match(s) or re.fullmatch(r"\d{2,}", s):
+            return False
+        if not any(w in s for w in words):
+            return False
+        hit += 1
+    return hit > 0
+
+
 def detect_header(ws, max_scan=14):
     """支持上下两行表头（表-08/11 常见：组标题行 + 明细标题行），返回 (行号, 列map, 表头行数)。
 
@@ -145,6 +169,12 @@ def detect_header(ws, max_scan=14):
                     merged[k] = v
             if len(merged) > len(got):
                 got, nrows = merged, 2
+        # 第三层表头（其中/暂估价）：只有它**不贡献新列**时才计数，
+        # 这样对没有第三层的表（绝大多数 xlsx 报表）行为完全不变。
+        if nrows >= 1:
+            nxt = head[i + nrows] if i + nrows < len(head) else []
+            if nxt and _looks_like_third_header_list(nxt) and len(_row_cols_list(nxt)) == 0:
+                nrows += 1
         if len(got) >= 3 and len(got) > len(best[1]):
             best = (i + 1, dict(got), nrows)
     return best

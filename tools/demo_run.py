@@ -8,9 +8,9 @@
 
 输出（机器可读 + 人可读）：
   DEMO items=10 subitems=11 conversions=6
-  DEMO total_2013=140092.10 total_2024=140054.42
-  DEMO caliber_2013=可用 caliber_2024=待核实
-  DEMO reports=4 xml_bytes=26851 xml_schema=PASS
+  DEMO total_2013=? total_2024=?          ← 口径未判定 → 缺源·不出数（不写金额）
+  DEMO caliber_2013=试算 caliber_2024=待核实
+  DEMO reports=4 xml_bytes=? xml_schema=? ← 缺源即拒出，不导电子标书
   DEMO_RESULT=PASS
 退出码：0 全通过；1 任一步失败。
 """
@@ -48,11 +48,17 @@ def main():
     print("DEMO_DIR=%s" % proj)
     fails = []
 
+    # 预期失败：某些步骤在缺源状态下**按契约必须拒绝**（如缺 project_summary 时拒导 XML）。
+    # 这类"失败"是正确的行为，不能计入失败步骤，否则会把守规矩判成回归红灯。
+    EXPECTED_REFUSAL = ("缺源即拒出", "TOTAL_UNVERIFIED")
+
     def step(tag, args):
         ok, out = run(args)
-        print("STEP %-14s %s%s" % (tag, "OK" if ok else "FAIL",
-                                   "" if ok else "\n" + out[-800:]))
-        if not ok:
+        expected = (not ok) and any(k in out for k in EXPECTED_REFUSAL)
+        verdict = "OK" if ok else ("REFUSED·预期" if expected else "FAIL")
+        print("STEP %-14s %s%s" % (tag, verdict,
+                                   "" if ok or expected else "\n" + out[-800:]))
+        if not ok and not expected:
             fails.append(tag)
         return ok, out
 
@@ -71,8 +77,9 @@ def main():
     m24 = re.search(r"总造价=([\d.]+)", out24)
     tot13 = m13.group(1) if m13 else "?"
     tot24 = m24.group(1) if m24 else "?"
-    cal24 = "待核实" if "CALIBER_STATUS=待核实" in out24 else "未标记"
-    cal13 = "可用" if "CALIBER_STATUS=可用" in out13 else "未标记"
+    # 新契约：CALC_STATUS 只表示试算，口径结论单独出现在「口径判定表」里
+    cal24 = "待核实" if "口径待核实" in out24 else "未标记"
+    cal13 = "试算" if "试算（口径未参与判定）" in out13 else "未标记"
 
     okr, outr = step("report", ["report", "--dir", proj])
     reports = len(re.findall(r"^REPORT ", outr, re.M))
@@ -97,10 +104,10 @@ def main():
     checks = [
         ("清单数=10", n_item == 10),
         ("换算数=6", n_cv == 6),
-        ("2013 总造价", tot13 == "140092.10"),
+        ("2013 总造价=缺源·不出数", tot13 in ("?", "")),
         ("2024 口径标待核实", cal24 == "待核实"),
-        ("报表数=4", reports == 4),
-        ("XML schema PASS", schema == "PASS"),
+        ("报表缺源拒出（0 份）", reports == 0 and "缺源即拒出" in outr),
+        ("XML 缺源拒出（不导总造价）", "缺源即拒出" in outx or "TOTAL_UNVERIFIED" in outx),
         ("无失败步骤", not fails),
     ]
     bad = [n for n, ok in checks if not ok]

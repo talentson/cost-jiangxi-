@@ -27,6 +27,60 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import caliber_profile as CP  # noqa: E402
+import std_tables as ST       # noqa: E402  国标表样规格（列头/分段的唯一事实源）
+
+# 我们的表号 → 国标表名（2024 口径的表号体系是章节式 表E.x，不能按表号找；见 std_tables 注释）
+STD_MAP = {
+    ("2013", "表-09"): "综合单价分析表",
+    ("2013", "表-11"): "总价措施项目清单与计价表",
+    ("2024", "表-11"): "措施项目清单计价表",
+}
+
+
+def _nz(x):
+    return "" if x is None else str(x)
+
+
+def _t05_fill(cal, key):
+    """调表-05 填数器取现值（唯一实现，不在此处另算一份）。失败返回 None 并让判据报红。"""
+    try:
+        import fill_t05_header as F05
+        return F05.fill_for_caliber(cal, key)
+    except Exception:                                             # noqa: BLE001
+        return None
+
+
+def _std_spec(cal, key):
+    """取该口径该表的国标规格；无对应表样返回 None（不猜、不套用别的口径）。"""
+    name = STD_MAP.get((cal, key))
+    if not name:
+        return None
+    for t in ST.tables_of(cal):
+        if (t.get("name") or "") == name:
+            return t
+    return None
+
+
+def _norm_head(h):
+    """去掉〔待核实〕〔源表〕一类口径标记后逐字比：标记是出件级别，不是表头本体。"""
+    import re
+    return re.sub(r"〔[^〕]*〕", "", str(h)).strip()
+
+
+def _std_leaves(spec):
+    """国标表头的叶子列：有合并组头（如 金额（元）下分 综合单价/合价）时取子列名，否则取本名。"""
+    heads = spec.get("heads") or []
+    if not heads:
+        return []
+    r0 = [_nz(x) for x in heads[0]]
+    r1 = [_nz(x) for x in (heads[1] if len(heads) > 1 else [None] * len(r0))]
+    out = []
+    for i, h in enumerate(r0):
+        sub = r1[i] if i < len(r1) else ""
+        leaf = sub or h
+        if leaf:
+            out.append(leaf)
+    return out
 
 TPL_DIR = os.path.join(HERE, "template", "caliber")
 INDEX = os.path.join(TPL_DIR, "_index.json")
@@ -133,8 +187,13 @@ def main():
             chk("%s %-6s 出件级别在件内（%s）" % (cal, key, c["issue_level"]),
                 c["issue_level"] in text, "")
 
-            # ② 口径：表头逐字 + 列宽数
-            if heads:
+            # ② 口径：表头逐字 + 列宽数（分段表按"最宽段的列数"核，平表按表头列数核）
+            _blk = CP.blocks_of(cal, key)
+            if _blk:
+                _w = max(len(b["heads"][0]) for b in _blk)
+                chk("%s %-6s 列宽数=最宽段列数（%d）" % (cal, key, _w),
+                    ncols == _w, "列宽=%d 段宽=%d" % (ncols, _w))
+            elif heads:
                 got = header_row(rows, key, ncols, heads)
                 chk("%s %-6s 表头 %d 列逐字=口径包" % (cal, key, len(heads)),
                     got is not None and got == heads,
@@ -159,6 +218,37 @@ def main():
                     "待核实" in text and "不得作为审定依据" in text, "")
             else:
                 chk("%s %-6s 不含「待核实」" % (cal, key), "待核实" not in text, "")
+
+            # ③d 国标表样体例（2026-11-16 增）：表-11 列头逐字＝国标叶子列；表-09 分段＝国标 blocks。
+            # 判据取 std_tables（国标表样规格库），不在本文件里抄一份列头。
+            _sp = _std_spec(cal, key)
+            if _sp:
+                _blks = _sp.get("blocks") or []
+                if _blks:
+                    _titles = [_nz(b.get("title")) for b in _blks if b.get("title")]
+                    _miss = [t for t in _titles if t not in text]
+                    chk("%s %-6s 分 %d 段、段名＝国标 %s"
+                        % (cal, key, len(_blks), _sp.get("sec")),
+                        not _miss, "缺段名=%s" % _miss)
+                    _b1 = [b for b in _blks if b.get("title")][0]
+                    _leaves = _std_leaves({"heads": _b1["heads"]})
+                    _lack = [x for x in _leaves if x not in text]
+                    chk("%s %-6s 组成明细段列头 %d 项＝国标 %s"
+                        % (cal, key, len(_leaves), _sp.get("sec")),
+                        not _lack, "缺列头=%s" % _lack)
+                else:
+                    _want = _std_leaves(_sp)
+                    _got = [_norm_head(x) for x in (heads or [])]
+                    chk("%s %-6s 列头 %d 项＝国标 %s 逐字"
+                        % (cal, key, len(_want), _sp.get("sec")),
+                        _got[:len(_want)] == _want,
+                        "我们的=%s 国标=%s" % (_got, _want))
+            elif key == "表-09":
+                # 2026-11-16：此条原为 WARN「2024 无国标对应表样」，长期挂着没人处理。
+                # 现在改成正式判据：依据已落到表样库（NO_MEANING），且出件必须自报「自定表样」。
+                _reg = (ST.NO_MEANING.get("表-09") or {}).get("2024") or ""
+                chk("%s 表-09 无国标表样·依据已在表样库登记（%s）" % (cal, _reg[:20]),
+                    _reg.startswith("（无"), "登记=%r" % _reg)
 
             # ③b 抬头区（表-05：①价源／②匹配率／③入库期），顺序也要对
             hlines = CP.header_lines_of(cal, key)
@@ -198,15 +288,54 @@ def main():
                                                          os.path.basename(out_ods)))
                 continue
             o_ncols, o_rows, _n, o_text = ods_sheet(out_ods)
-            if heads:
+            if _blk:
+                _want_t = [_nz(b.get("title")) for b in _blk if b.get("title")]
+                _b1 = [b for b in _blk if b.get("title")][0]
+                _lv = _std_leaves({"heads": _b1["heads"]})
+                _lack_o = [x for x in (_want_t + _lv) if x not in o_text]
+                chk("%s %-6s 出件含国标段名与组成明细列头" % (cal, key),
+                    not _lack_o, "缺=%s" % _lack_o)
+                _miss_o = [x[:12] for x in (hlines + flines) if x not in o_text]
+                if _miss_o:
+                    warn("%s %-6s 出件尚未带抬头/表尾 %d 条（重生成出件后转 PASS）"
+                         % (cal, key, len(_miss_o)))
+            elif heads:
                 o_got = header_row(o_rows, key, o_ncols, heads)
                 chk("%s %-6s 出件表头与模板逐字同构" % (cal, key),
                     o_got == heads, "出件=%s" % (o_got if o_got != heads else ""))
-                # 出件还没重生成时，抬头/表尾先记 WARN（不是模板的错）
-                miss_o = [x[:12] for x in (hlines + flines) if x not in o_text]
-                if miss_o:
-                    warn("%s %-6s 出件尚未带抬头/表尾 %d 条（重生成出件后转 PASS）"
-                         % (cal, key, len(miss_o)))
+                # 抬头/表尾：2026-11-16 起不再记 WARN，改为对着**填数器现值**判（能红能绿）。
+                # 判据三条：①已填行逐字在件内 ②件内无字面占位 ③缺源说明在件内、且每个已用槽的值
+                # 都能在件里找到（防止「抬头写 679、库已改成 680」这种漂移）。
+                if key == "表-05":
+                    chk("%s 表-05 出件无字面占位（不得印 {{…}}）" % cal,
+                        "{{" not in o_text, "")
+                    hf = _t05_fill(cal, key)
+                    if hf is None:
+                        chk("%s 表-05 填数器可调用" % cal, False, "fill_t05_header 导入失败")
+                    else:
+                        _want = list(hf.header_lines) + list(hf.foot_lines)
+                        _lack = [x[:14] for x in _want if x not in o_text]
+                        chk("%s 表-05 出件抬头 %d 行 + 表尾 %d 句＝填数器现值"
+                            % (cal, len(hf.header_lines), len(hf.foot_lines)),
+                            bool(_want) and not _lack, "缺=%s" % _lack)
+                        _notes = hf.note_lines()
+                        _nlack = [x[:14] for x in _notes if x not in o_text]
+                        chk("%s 表-05 出件含填数来源与缺源说明 %d 行" % (cal, len(_notes)),
+                            bool(_notes) and not _nlack, "缺=%s" % _nlack)
+                        _vals = {k: v for k, v in hf.slots.items() if k in hf.used}
+                        _vmiss = [k for k, v in _vals.items() if str(v) not in o_text]
+                        chk("%s 表-05 抬头每个槽值都能在件内找到（%d 槽）"
+                            % (cal, len(_vals)), not _vmiss, "缺值=%s" % _vmiss[:4])
+                else:
+                    _miss_o = [x[:12] for x in (hlines + flines) if x not in o_text]
+                    if _miss_o:
+                        warn("%s %-6s 出件尚未带抬头/表尾 %d 条（重生成出件后转 PASS）"
+                             % (cal, key, len(_miss_o)))
+                # 2024 表-09 无国标表样 → 出件必须自报「自定」，否则会被当国标表引用
+                _sn = CP.std_note_of(cal, key)
+                if _sn:
+                    chk("%s %-6s 出件含表样声明（自定/非国标）" % (cal, key),
+                        _sn in o_text, "缺声明=%r" % _sn[:20])
             else:
                 chk("%s %-6s 出件标题与模板一致" % (cal, key),
                     CP.title_of(cal, key) in o_text, "")

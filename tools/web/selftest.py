@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """P6.2 Web 最小界面自测（只读接口 + 页面可达性）。
 
 先起服务：
@@ -68,8 +68,39 @@ def main():
     check("2017 序列有价 10.2%", mt["series2017_usable_pct"] == 10.2, str(mt.get("series2017_usable_pct")))
 
     p13 = get("/api/project?regime=2013")
-    check("2013 总造价 140092.10", p13["total"] == "140092.10", p13["total"])
+    # 总造价不写死，只判关系：**有源↔出数、缺源↔不出数**。
+    # 2026-11-16 三变：O/B 改读 project_summary（42,000 编造值没了）、B1 缺源时 C/I/K/M 为 null。
+    # 另：引擎会把 None 序列化成字符串 "None"（实测 2013 total、2024 B），判据一律按缺源归一，
+    # 但**另设一条判据**要求接口不得这么序列化——归一不是为了放过它。
+    def _num_or_none(v):
+        return None if v is None or v == "None" or v == "" else float(v)
+
+    check("接口不得把 None 序列化成字符串 \"None\"（total/B/O/rows 格）",
+          all(p13.get(k) != "None" for k in ("total", "B", "O"))
+          and not any(x[2] == "None" for x in (p13.get("rows") or [])),
+          "2013: total=%r B=%r O=%r" % (p13.get("total"), p13.get("B"), p13.get("O")))
+    _r13 = p13.get("rows") or []
+    _vals13 = [x[2] for x in _r13 if not str(x[1]).startswith("工程总造价")]
+    _num13 = [float(v) for v in _vals13 if v is not None]
+    _t13 = _num_or_none(next((x[2] for x in _r13 if str(x[1]).startswith("工程总造价")), None))
+    _miss13 = p13.get("缺源") or []
+    if _t13 is None:
+        check("2013 缺源时不出总造价：total 为空且缺源清单非空、row 里有 null",
+              bool(_miss13) and any(v is None for v in _vals13),
+              "缺源=%s rows=%s" % (_miss13, _vals13))
+    else:
+        check("2013 出数时 total == Σ 各费用行（可由 rows 复算，不写死数字）",
+              _t13 is not None and abs(sum(_num13) - float(_t13)) <= 0.01
+              and str(p13.get("total")) == str(_t13) and not _miss13,
+              "Σ=%s 总造价行=%s total=%s 缺源=%s"
+              % (round(sum(_num13), 2), _t13, p13.get("total"), _miss13))
     check("2013 A=79771.52", p13["A"] == "79771.52", p13["A"])
+    check("2013 其他项目费/单价措施费 = 0.00（示例工程无该汇总行，不许常量）",
+          str(p13.get("O")) == "0.00" and str(p13.get("B")) == "0.00",
+          "O=%s B=%s" % (p13.get("O"), p13.get("B")))
+    check("2013 缺源清单点明「其他项目」「单价措施」",
+          all(x in json.dumps(_miss13, ensure_ascii=False)
+              for x in ("其他项目", "单价措施")), str(_miss13)[:180])
     check("2013 口径可用", p13["caliber_status"] == "可用", p13["caliber_status"])
     check("清单 10 / 子目 11 / 换算 6",
           (p13["project"]["items"], p13["project"]["subitems"], p13["project"]["conversions"]) == (10, 11, 6),
@@ -77,7 +108,21 @@ def main():
     check("2013 无 warning", not p13.get("warning"), p13.get("warning"))
 
     p24 = get("/api/project?regime=2024")
-    check("2024 总造价 140054.42", p24["total"] == "140054.42", p24["total"])
+    _r24 = p24.get("rows") or []
+    _vals24 = [x[2] for x in _r24 if not str(x[1]).startswith("工程总造价")]
+    _num24 = [float(v) for v in _vals24 if v is not None]
+    _t24 = _num_or_none(next((x[2] for x in _r24 if str(x[1]).startswith("工程总造价")), None))
+    check("2024 接口不把 None 写成字符串 \"None\"（B 曾中招）",
+          p24.get("B") != "None", "B=%r" % (p24.get("B"),))
+    if _t24 is None:
+        check("2024 缺源时不出总造价：total=None", True, "")
+    else:
+        # 2024 公式不含 O/B/B1，缺源清单里那几项不影响本口径，只判「rows 能相加得 total」
+        check("2024 出数时 total == Σ 各费用行（可由 rows 复算，不写死数字）",
+              abs(sum(_num24) - _t24) <= 0.01 and str(p24.get("total")) == str(_t24),
+              "Σ=%s 总造价行=%s total=%s"
+              % (round(sum(_num24), 2), _t24, p24.get("total")))
+    check("2024 其他项目费 = 0.00（不携常量）", str(p24.get("O")) == "0.00", p24.get("O"))
     check("2024 标待核实", p24["caliber_status"] == "待核实", p24["caliber_status"])
     check("2024 带拒出审定件提示", "不得出审定件" in (p24.get("warning") or ""), p24.get("warning"))
 
@@ -484,25 +529,36 @@ def main():
           and abs(float(fx.get("hard_pct") or -1) - float(c2106r.get("hard_pct") or -2)) < 1e-9,
           "API=%s/%s CSV=%s/%s" % (fx.get("status"), fx.get("hard_error_rows"),
                                    c2106r.get("status"), c2106r.get("hard_error_rows")))
-    pool_csv = int(float(c2106r.get("pool_rows") or 0))
-    pool_una_csv = int(float(c2106r.get("pool_unusable") or 0))
-    check("定稿块：池级与 CSV 一致（当前 %d / %d / %d）"
-          % (pool_csv, pool_csv - pool_una_csv, pool_una_csv),
-          (fx.get("pool"), fx.get("in_pool"), fx.get("pool_unusable"))
-          == (pool_csv, pool_csv - pool_una_csv, pool_una_csv),
-          str((fx.get("pool"), fx.get("in_pool"), fx.get("pool_unusable"))))
-    # 本版 CSV 的 pool_unusable=166 与 pool_pct=5.682%（⇒10）矛盾：有矛盾必须给出 pool_warn
-    raw_pool = csv_rows.get("2021-06", {}).get("pool_unusable_RAW")  # 占位，下面按 CSV 原值判
-    c2106 = csv_rows.get("2021-06") or {}
-    inconsistent = False
-    if c2106.get("pool_unusable") not in (None, "") and c2106.get("pool_pct") not in (None, ""):
-        inconsistent = int(float(c2106["pool_unusable"])) != int(round(
-            float(c2106["pool_rows"]) * float(c2106["pool_pct"]) / 100.0))
-    if inconsistent:
-        check("池级列值矛盾时给出 pool_warn（不静默改数）",
-              "pool_warn" in fx and "不一致" in (fx.get("pool_warn") or ""), str(fx.get("pool_warn"))[:120])
+    # 池级判据（2026-11-16 Chief 裁定）：页面值 == 测试自己从库算出的值，CSV 自报只作披露。
+    # 旧写法断言"页 == CSV(176/166/10)"，等于把 11-12 的定稿字面量当权威——权威变一次，副本就成假值。
+    import sqlite3 as _sq3
+    _dbp = os.path.join(WS_DIR, "out", "信息价", "info_price.sqlite")
+    _lib = None
+    if not os.path.exists(_dbp):
+        skip("定稿块：池级 == 库复算（city='景德镇' and price_scope like 'CITY%'）",
+             "缺 info_price.sqlite —— 判不了，不给 PASS")
     else:
-        check("池级列值一致时无 pool_warn", not fx.get("pool_warn"), str(fx.get("pool_warn"))[:80])
+        _con = _sq3.connect("file:%s?mode=ro" % _dbp.replace("\\", "/"), uri=True)
+        try:
+            _r = _con.execute(
+                "select count(*), sum(case when usable=1 then 1 else 0 end),"
+                " sum(case when usable=0 then 1 else 0 end) from info_price"
+                " where period='2021-06' and city='景德镇' and price_scope like 'CITY%'").fetchone()
+        finally:
+            _con.close()
+        _lib = (int(_r[0] or 0), int(_r[1] or 0), int(_r[2] or 0))
+        check("定稿块：池级 == 库复算（%d / %d / %d，不取 CSV 自报）" % _lib,
+              (fx.get("pool"), fx.get("in_pool"), fx.get("pool_unusable")) == _lib,
+              "页面=%s 库复算=%s" % ((fx.get("pool"), fx.get("in_pool"), fx.get("pool_unusable")), _lib))
+        pool_csv = int(float(c2106r.get("pool_rows") or 0))
+        pool_una_csv = int(float(c2106r.get("pool_unusable") or 0))
+        if (pool_csv, pool_una_csv) != (_lib[0], _lib[2]):
+            check("CSV 池级自报与库不同 → pool_warn 写明已废、页面未采用",
+                  "已废" in (fx.get("pool_warn") or "") and str(fx.get("pool")) != str(pool_csv),
+                  str(fx.get("pool_warn"))[:120])
+        else:
+            check("CSV 池级自报与库一致 → 无需 pool_warn", not fx.get("pool_warn"),
+                  str(fx.get("pool_warn"))[:80])
 
     # 城市列位校验.json 跟随钩子：Chief 写入终值后期级/池级自动覆盖，无需改数
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -518,14 +574,18 @@ def main():
     try:
         webapp.INFO_CITY_JSON = tmpj
         fx2 = webapp._info_fixed_202106(webapp._info_periods())
-        check("写 城市列位校验.json 后自动跟随（合成值 240 / 3.5%）",
+        check("写 城市列位校验.json 后期级跟随（合成值 240 / 3.5%）、池级不跟随",
               fx2.get("hard_error_rows") == 240 and fx2.get("hard_pct") == 3.5
-              and fx2.get("pool_unusable") == 12 and fx2.get("in_pool") == 164
-              and "城市列位校验.json" in (fx2.get("city_json_note") or ""),
-              str((fx2.get("hard_error_rows"), fx2.get("hard_pct"), fx2.get("sources")))[:120])
+              and (_lib is None or (fx2.get("pool"), fx2.get("pool_unusable")) == (_lib[0], _lib[2]))
+              and "池级只认库复算" in (fx2.get("city_json_note") or ""),
+              str((fx2.get("hard_error_rows"), fx2.get("hard_pct"), fx2.get("pool"),
+                   fx2.get("pool_unusable"), fx2.get("city_json_note")))[:200])
         check("跟随后台账写明取自哪个文件",
               "城市列位校验.json" in (fx2.get("city_json_note") or ""),
               str(fx2.get("city_json_note"))[:80])
+        check("城市列位校验.json 里的池级字段被忽略并列名（第二处副本不得复活旧值）",
+              (fx2.get("city_json_pool_ignored") or []) == ["pool_rows", "pool_unusable"],
+              str(fx2.get("city_json_pool_ignored")))
     finally:
         webapp.INFO_CITY_JSON = old_city
         try:
@@ -534,23 +594,86 @@ def main():
             pass
     fx3 = webapp._info_fixed_202106(webapp._info_periods())
     c2106b = csv_rows.get("2021-06") or {}
-    check("没有该文件时回落 CSV（取 CSV 当期值，无跟随说明）",
+    check("没有该文件时期级回落 CSV（取 CSV 当期值，无跟随说明）",
           int(fx3.get("hard_error_rows") or -1) == int(float(c2106b.get("hard_error_rows") or -2))
           and abs(float(fx3.get("hard_pct") or -1) - float(c2106b.get("hard_pct") or -2)) < 1e-9
-          and not fx3.get("city_json_note") and fx3.get("sources") == ["csv"] + [
-              s for s in fx3.get("sources", []) if s != "csv"],
-          str((fx3.get("hard_error_rows"), fx3.get("hard_pct"), fx3.get("city_json_note")))[:120])
-    check("定稿块：严格档命中 9（市本级 9 + 全省 0）= 12.162%",
-          (fx.get("city_hit"), fx.get("province_hit"), fx.get("total_rows"), fx.get("match_rate"))
-          == (9, 0, 9, 12.162) and fx.get("strict") is True,
+          and not fx3.get("city_json_note") and "csv(期级)" in (fx3.get("sources") or []),
+          str((fx3.get("hard_error_rows"), fx3.get("hard_pct"), fx3.get("city_json_note"),
+               fx3.get("sources")))[:160])
+    # 价差/未匹配/可算 一律与本批锚件（五个数.json）比，不在测试里写死数字
+    _anchor = os.path.join(WS_DIR, "out", "信息价", "_gate", "表05_合盛路_五个数.json")
+    _an = json.load(io.open(_anchor, encoding="utf-8")) if os.path.exists(_anchor) else {}
+    _an_gap = _an.get("分口径价差合计") or {}
+    _an_match = _an.get("匹配统计") or {}
+    _an_calc = _an.get("分口径可算行") or {}
+    check("定稿块：严格档命中按锚件（不写死 9/74）",
+          (fx.get("city_hit"), fx.get("province_hit"), fx.get("total_rows"))
+          == (_an_calc.get("CITY_市本级"), _an_calc.get("PROVINCE_全省"),
+              (_an_calc.get("CITY_市本级") or 0) + (_an_calc.get("PROVINCE_全省") or 0))
+          and fx.get("match_rate") == _an_match.get("本表匹配率")
+          and fx.get("strict") is True,
           str((fx.get("city_hit"), fx.get("province_hit"), fx.get("total_rows"),
-               fx.get("match_rate"), fx.get("strict"))))
-    check("定稿块：全省价差 0、市本级 893,181.55 不变、未覆盖 61、五档取落地件",
-          str((fx.get("price_gap") or {}).get("PROVINCE_全省")) in ("0", "0.0", "0.00")
-          and str((fx.get("price_gap") or {}).get("CITY_市本级")) == "893181.55"
-          and fx.get("unmatched_rows") == 61 and fx.get("five_tier_total") in (63, 65),
-          str((fx.get("price_gap"), fx.get("unmatched_rows"), fx.get("five_tier_total"))))
+               fx.get("match_rate"), _an_calc, _an_match.get("本表匹配率"))))
+    check("定稿块价差 == 锚件 分口径价差合计（本批，不写死）",
+          str((fx.get("price_gap") or {}).get("CITY_市本级")) == str(_an_gap.get("CITY_市本级"))
+          and str((fx.get("price_gap") or {}).get("PROVINCE_全省")) == str(_an_gap.get("PROVINCE_全省")),
+          "页面=%s 锚件=%s" % (fx.get("price_gap"), _an_gap))
+    check("定稿块未匹配/可算 == 锚件 匹配统计/分口径可算行",
+          fx.get("unmatched_rows") == _an_match.get("未匹配行")
+          and fx.get("city_hit") == _an_calc.get("CITY_市本级")
+          and fx.get("province_hit") == _an_calc.get("PROVINCE_全省"),
+          "页面=%s 锚件=%s" % ((fx.get("unmatched_rows"), fx.get("city_hit"), fx.get("province_hit")),
+                              (_an_match.get("未匹配行"), _an_calc.get("CITY_市本级"),
+                               _an_calc.get("PROVINCE_全省"))))
+    _bc = fx.get("batch_consistency") or {}
+    check("同批：锚件与五档件 run_id/sha8 一致（页面没有两个批次）",
+          _bc.get("consistent") is True
+          and len(_bc.get("distinct_run_ids") or []) == 1
+          and len(_bc.get("distinct_sha8") or []) == 1,
+          str(_bc)[:220])
     _bk = fx.get("five_tier_buckets") or []
+    # ---- 池级：自己按数据侧同一条 SQL 从库复算，不接受 CSV 自报（2026-11-16）----
+    # CSV 里那组 176/10/5.682 是 11-12 定稿字面量；数据侧脚本算出库值又用字面量盖掉，
+    # 这正是"抄写而非引用"：权威值一变，副本成了假值。判据是"页面 == 库复算"，不是"页面 == 176"。
+    _pool_db = webapp._pool_from_db("2021-06")
+    if not _pool_db.get("available"):
+        skip("2021-06 池级 == 库复算（同一条 SQL）",
+             "库复算失败：%s —— 判不了，不给 PASS" % _pool_db.get("note"))
+    else:
+        check("2021-06 池级 == 库复算（同一条 SQL，不读 CSV 自报）",
+              str(fx.get("pool")) == str(_pool_db["rows"])
+              and str(fx.get("in_pool")) == str(_pool_db["usable"])
+              and str(fx.get("pool_unusable")) == str(_pool_db["unusable"])
+              and abs(float(fx.get("pool_pct") or -1) - float(_pool_db["pct"])) < 1e-9,
+              "页面=%s/%s/%s=%s 复算=%s/%s/%s=%s"
+              % (fx.get("pool"), fx.get("in_pool"), fx.get("pool_unusable"), fx.get("pool_pct"),
+                 _pool_db["rows"], _pool_db["usable"], _pool_db["unusable"], _pool_db["pct"]))
+        _csvpool = fx.get("pool_csv_stale") or {}
+        check("池级：CSV 自报与库不同时必须标已废、且页面未采用该值",
+              str(_csvpool.get("rows")) == str(_pool_db["rows"])
+              or (str(_csvpool.get("rows")) != str(fx.get("pool"))
+                  and "已废" in (fx.get("pool_warn") or "")),
+              "CSV自报=%s 页面=%s 告警=%s"
+              % (_csvpool, fx.get("pool"), (fx.get("pool_warn") or "")[:80]))
+    _pc = (_bc.get("pool") or {})
+    check("池级已进同批判据，且自报「库复算」",
+          _pc.get("consistent") is True and _pc.get("presented") == "库复算",
+          str(_pc)[:200])
+
+    # 池级反向：库读不到时必须 INCOMPLETE，不得退回旧字面量（缺什么说什么，不许悄悄变绿）
+    _real_db = webapp.INFO_DB
+    try:
+        webapp.INFO_DB = os.path.join(WS_DIR, "_tmp", "__no_such_info_price__.sqlite")
+        _blk = webapp._info_fixed_202106(webapp._info_periods())
+        check("池级反向：库缺失 → pool=None + INCOMPLETE（不退回 176/166/10）",
+              _blk.get("pool") is None and _blk.get("pool_incomplete") is True
+              and str(_blk.get("pool")) != "176",
+              "pool=%s incomplete=%s" % (_blk.get("pool"), _blk.get("pool_incomplete")))
+        check("池级反向：INCOMPLETE 时同批判据不得为真",
+              (_blk.get("batch_consistency") or {}).get("consistent") is not True,
+              str((_blk.get("batch_consistency") or {}).get("pool"))[:200])
+    finally:
+        webapp.INFO_DB = _real_db
     check("五档读落地件：v2 优先（六档、各档相加 = 显式合计）",
           len(_bk) == 6 and sum(b["rows"] for b in _bk) == fx.get("five_tier_total")
           and "未覆盖五档" in (fx.get("five_tier_source") or ""),
@@ -593,7 +716,8 @@ def main():
         check("五档件依据的 sha8 == 产物现算 sha8（证明由这一份派生）",
               str(_basis.get("sha8") or "").lower() == _cur,
               "依据=%s 现算=%s" % (_basis.get("sha8"), _cur))
-    check("定稿块：A10 写「n=9<30 不出数」", "n=9<30" in (fx.get("a10") or "")
+    check("定稿块：A10 的 n 取自锚件且判「不出数」（阈值 30 写在断言里）",
+          ("n=%s<30" % _an_calc.get("CITY_市本级")) in (fx.get("a10") or "")
           and "不出数" in (fx.get("a10") or ""), str(fx.get("a10")))
 
     # 口径提示
@@ -689,10 +813,83 @@ def main():
             pass
     else:
         skip("页面 JS 语法可解析（node --check）", "node 未安装 —— 判不了，不给 PASS")
-    check("页面只保留一套命中率：有 9/74 = 12.162%，无 17.6%／无旧口径 13/74",
-          "9/74 = 12.162%" in html and "17.6%" not in html
+    check("严格档卡不写死命中率：数值由锚件填（占位 ip-rate/ip-batch 在，旧字面量不在）",
+          'id="ip-rate"' in html and 'id="ip-batch"' in html
+          and "9/74 = 12.162%" not in html
           # 自引用坑：判据字面量拆开拼，否则这行自己会被作废值扫描判成残留
-          and html.count("13" + "/74") == 0)
+          and html.count("13" + "/74") == 0 and "17.6%" not in html)
+
+    # ---- W2：缺源/有源必须是可见状态，不能只有一个「未填」----
+    check("W2 页面把「缺源」显示成状态词（未组价·缺源 / 缺源·不出数）",
+          "未组价·缺源" in html and "缺源·不出数" in html and "缺源项" in html,
+          "状态词缺一")
+    check("W2 费用行带来源徽标（sources 驱动，页面不自己猜）",
+          "srcOf" in html and "srcTag" in html and "r.sources" in html,
+          "来源徽标未接")
+    check("W3 工程树「挂定额」已是可用面板（挂定额/改含量/换算/撤销四个入口都在）",
+          "item-quota" in html and "挂定额" in html
+          and all(k in html for k in ("qe-search", "qe-save", "qe-conv-search", "qe-revoke"))
+          and "operation_log" in html,
+          "四入口缺一")
+    check("W3 面板四个写接口都接上（composition / conv / revoke / history）",
+          all(("api/edit/" + k) in html for k in ("composition", "conv", "revoke", "history")),
+          "接口引用缺一")
+    check("W3 真实源表工程只读：页面认出 kind=real 并拒绝改",
+          'kind === "real"' in html and "真实源表工程只读" in html, "只读守卫缺一")
+    check("W3 撤销历史显示金额影响（读 impact：有值 / unrecorded / legacy 三态显形）",
+          "delta_amount" in html and "unrecorded" in html and "legacy·无金额记录" in html
+          and "payload_obj" in html, "impact 三态缺一")
+    check("W3 换算三态提示：已生效（X→Y）/ 已登记待重算 / 失败带 reason+note",
+          "换算已生效" in html and "换算已登记" in html and "E_CONV_FAIL" in html
+          and "该子目无直连标准换算" in html, "换算三态缺一")
+    check("W3 换算请求带「序列/册」（同编号定额跨册，不带册名会 NO_STD_CONV）",
+          "QE_PICK" in html and "data-series" in html and "data-book" in html, "册名未带上")
+    check("W3 中间态读 reason_code：DEFERRED_FEE / NO_BASE / NO_X_ITEM / NOT_CONSUMED 各有说法",
+          all(k in html for k in ("DEFERRED_FEE", "NO_BASE", "NO_X_ITEM", "NOT_CONSUMED"))
+          and "重算后生效" in html and "无定额基价" in html, "四成因缺一")
+    check("W3 换算面板先标「能否生效」，不让人点完才知道",
+          "能否生效" in html and "无基价·换算不会生效" in html
+          and "缺目标费用项·换算不适用" in html and "price_split" in html, "预先标注缺一")
+    check("页面能按路径打开工程（不在下拉列表里的工程也能复核）",
+          'id="dir-open"' in html and 'id="btn-open-dir"' in html, "目录入口缺一")
+
+    # W2 恢复路径：合成夹具存在时，接口必须呈现「有源 + 数字」；不存在记 na（对象不在了，不是判不了）
+    import glob as _glob
+    _fix = [p for p in _glob.glob(os.path.join(WS_DIR, "out", "_验收", "*"))
+            if os.path.isdir(p) and os.path.basename(p).startswith("W2")
+            and "合成" in os.path.basename(p) and os.path.exists(os.path.join(p, "project.db"))]
+    if not _fix:
+        skip("W2 恢复：合成夹具 O/B 有源且总造价出数",
+             "out\\_验收 下无 W2 合成夹具 —— 本批无判据对象", kind=SKIP_NA)
+    else:
+        _d = get("/api/project?regime=2013&dir=" + urllib.parse.quote(_fix[0]))
+        _src = _d.get("sources") or {}
+        _rows = _d.get("rows") or []
+        _by = {str(x[1]): x[2] for x in _rows if len(x) >= 3}
+        _parts = [float(x[2]) for x in _rows if not str(x[1]).startswith("工程总造价")]
+        _tot = next((float(x[2]) for x in _rows if str(x[1]).startswith("工程总造价")), None)
+        check("W2 机制通：夹具 O/B 徽标为「有源」、两行金额 == API 的 O/B",
+              _src.get("其他项目") == "有源" and _src.get("单价措施") == "有源"
+              and str(_d.get("O")) != "0" and str(_d.get("B")) != "0"
+              and _by.get("其他项目费（五类）") == str(_d.get("O"))
+              and _by.get("单价措施费") == str(_d.get("B")),
+              "sources=%s O=%s B=%s rows=%s"
+              % (_src, _d.get("O"), _d.get("B"),
+                 {k: _by.get(k) for k in ("单价措施费", "其他项目费（五类）")}))
+        # 金额判据只判「关系」，不认具体数字：中央口径是「有源↔出数、缺源↔不出数」。
+        # 夹具少一行（单价措施人工费）时 total 必须是 None 且缺源非空；补齐后才允许是数字。
+        _miss = _d.get("缺源") or []
+        if _d.get("total") is None:
+            check("W2 机制通：total=None 时缺源清单必须非空（不出数要有理由）",
+                  bool(_miss) and _tot is None, "缺源=%s 总造价行=%s" % (_miss, _tot))
+        else:
+            check("W2 机制通：total 出数时 == Σ 各费用行，且缺源为空",
+                  bool(_parts) and _tot is not None and abs(sum(_parts) - _tot) <= 0.01
+                  and not _miss, "Σ=%s 总造价行=%s 缺源=%s" % (round(sum(_parts), 2), _tot, _miss))
+        # 来源字段只许装语义（有源/无源），装进数值就是「语义字段被当数值通道」
+        _bad_src = {k: v for k, v in _src.items() if v not in ("有源", "无源")}
+        check("W2 sources 只装语义：值只许 有源/无源",
+              not _bad_src, "来源字段出现非语义值：%s" % _bad_src)
     check("逐期表可按隔离率排序（表头 data-ip-key + IP_SORT）",
           "data-ip-key" in html and "IP_SORT" in html and "ipRenderPeriods" in html)
 

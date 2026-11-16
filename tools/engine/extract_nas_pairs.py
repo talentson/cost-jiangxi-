@@ -1,0 +1,255 @@
+# -*- coding: utf-8 -*-
+"""从 NAS 计价书（LibreOffice 已转 xlsx）的表-09 抽取清单→定额配对。
+
+pairs_from_book(path) -> list[tuple[str, str, str, Decimal]]
+    含义：(清单编码, 定额编号, 定额名称, 含量)
+
+清单编码与 Task 2（tools.import_.gccp_xlsx.CODE_RE）一致：
+    - 9 位或 12 位数字
+    - 补充清单如 04B001（\\d{2}[A-Z]\\d{3}）
+定额编号：``[A-Z]{0,2}\\d{1,2}-\\d{1,3}``（恰好一条；
+「1-25、1-26」这类多编号块不按单条收录）。
+
+按表-09 行序继承最近一次「项目编码」。默认只读主表
+「表-09 工程量清单综合单价分析表」，排除「不含风险」「招投标专用」
+「表-09-1」等副本，避免同一对重复抽取。
+
+含量使用 Decimal，禁止 float 累加。不读写 gld.sqlite / info_price.sqlite，
+不重建 sjms_quota.sqlite。本抽取不产出审定件；2024 口径不得视为审定。
+"""
+from __future__ import annotations
+
+import csv
+import os
+import re
+from decimal import Decimal, InvalidOperation
+from typing import Iterable
+
+import openpyxl
+
+# 与 Task 2 导入器保持一致
+BILL_CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
+QUOTA_NO_RE = re.compile(r"^[A-Z]{0,2}\d{1,2}-\d{1,3}$")
+
+_HEADER_LABELS = ("项目编码", "项目名称")
+_SKIP_NAME_KEYS = (
+    "风险费用",
+    "小计",
+    "未计价材料费",
+    "清单项目综合单价",
+    "人工单价",
+    "材料费小计",
+    "主要材料",
+    "其他材料费",
+    "造价员",
+    "预算员",
+    "编制日期",
+)
+
+PRIMARY_SHEET = "表-09 工程量清单综合单价分析表"
+CSV_HEADER = ("清单编码", "定额编号", "定额名称", "含量")
+
+
+def _cell_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        # 避免二进制浮点直接喂给 Decimal；str() 对常见含量（0.001 等）已是十进制字面量
+        return str(value).strip()
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    text = str(value).replace("\n", "").replace("\r", "").strip()
+    return text
+
+
+def _norm_label(text: str) -> str:
+    return re.sub(r"\s+", "", _cell_text(text))
+
+
+def _dec(value) -> Decimal:
+    """容错转 Decimal：空 / — → 0；不经 float 累加。"""
+    if value is None:
+        return Decimal("0")
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return Decimal(value)
+    text = _cell_text(value).replace(",", "").replace("，", "").replace("－", "-")
+    if text in ("", "—", "-", "--", "/", "无"):
+        return Decimal("0")
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return Decimal("0")
+
+
+def _is_skip_name(name: str) -> bool:
+    compact = _norm_label(name)
+    if not compact:
+        return True
+    if compact in ("编码", "名称", "数量", "定额单位", "单位"):
+        return True
+    for key in _SKIP_NAME_KEYS:
+        if key in compact or key in name:
+            return True
+    return False
+
+
+def _is_primary_table09(title: str) -> bool:
+    text = (title or "").strip()
+    if text == PRIMARY_SHEET:
+        return True
+    compact = text.replace(" ", "")
+    if compact.startswith("（招投标专用）") or compact.startswith("(招投标专用)"):
+        return False
+    if "不含风险" in compact:
+        return False
+    if "表-09-1" in compact or compact.startswith("表-09-1"):
+        return False
+    # 回退：仅当工作簿没有完全同名主表时，接受「表-09 工程量清单综合单价分析表」前缀
+    return compact == "表-09工程量清单综合单价分析表"
+
+
+def _iter_table09_sheets(wb) -> Iterable:
+    exact = [ws for ws in wb.worksheets if (ws.title or "").strip() == PRIMARY_SHEET]
+    if exact:
+        return exact
+    return [ws for ws in wb.worksheets if _is_primary_table09(ws.title or "")]
+
+
+def _update_header_cols(row: tuple, cols: dict[str, int]) -> None:
+    labels: dict[str, int] = {}
+    for idx, value in enumerate(row):
+        lab = _norm_label(value)
+        if lab in ("编码", "名称", "数量") and lab not in labels:
+            labels[lab] = idx
+        elif lab in ("定额单位", "单位") and "单位" not in labels:
+            labels["单位"] = idx
+    if "编码" in labels and "名称" in labels and "数量" in labels:
+        cols["code"] = labels["编码"]
+        cols["name"] = labels["名称"]
+        cols["qty"] = labels["数量"]
+
+
+def _bill_code_in_row(row: tuple) -> str | None:
+    """若本行是「项目编码」标题行，返回该行上的清单编码。"""
+    texts = [_cell_text(v) for v in row]
+    norms = [_norm_label(v) for v in texts]
+    if "项目编码" not in norms:
+        # 也允许单元格写作「项目编码：xxxx」
+        for raw in texts:
+            lab = _norm_label(raw)
+            if lab.startswith("项目编码"):
+                rest = lab[len("项目编码"):].lstrip("：:")
+                if BILL_CODE_RE.fullmatch(rest):
+                    return rest
+        return None
+    for raw, lab in zip(texts, norms):
+        if lab == "项目编码":
+            continue
+        if BILL_CODE_RE.fullmatch(lab) or BILL_CODE_RE.fullmatch(raw):
+            return lab if BILL_CODE_RE.fullmatch(lab) else raw
+    return None
+
+
+def _pairs_from_sheet(ws) -> list[tuple[str, str, str, Decimal]]:
+    pairs: list[tuple[str, str, str, Decimal]] = []
+    current_bill = ""
+    cols = {"code": 0, "name": 1, "qty": 3}
+    for row in ws.iter_rows(values_only=True):
+        if not row or not any(v is not None and _cell_text(v) for v in row):
+            continue
+        _update_header_cols(row, cols)
+        bill = _bill_code_in_row(row)
+        if bill:
+            current_bill = bill
+            continue
+        if not current_bill:
+            continue
+        code_idx = cols["code"]
+        if code_idx >= len(row):
+            continue
+        quota = _norm_label(row[code_idx]) if row[code_idx] is not None else _cell_text(row[code_idx])
+        # 定额编号保持原文大小写（规范为大写字母前缀）
+        quota_raw = _cell_text(row[code_idx])
+        quota_key = _norm_label(quota_raw).upper()
+        if not QUOTA_NO_RE.fullmatch(quota_key):
+            continue
+        name_idx = cols["name"]
+        qty_idx = cols["qty"]
+        name = _cell_text(row[name_idx]) if name_idx < len(row) else ""
+        if _is_skip_name(name):
+            continue
+        qty = _dec(row[qty_idx] if qty_idx < len(row) else None)
+        pairs.append((current_bill, quota_key, name, qty))
+    return pairs
+
+
+def pairs_from_book(path: str) -> list[tuple[str, str, str, Decimal]]:
+    """打开一本已转换的 NAS 计价书 xlsx，按表-09 顺序抽取配对。
+
+    去重键为「清单编码+定额编号」，保留首次出现（含量与名称一并保留）。
+    """
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError("计价书不存在：%s" % path)
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheets = list(_iter_table09_sheets(wb))
+        if not sheets:
+            raise ValueError("工作簿里没有表-09 工程量清单综合单价分析表：%s" % path)
+        raw: list[tuple[str, str, str, Decimal]] = []
+        for ws in sheets:
+            raw.extend(_pairs_from_sheet(ws))
+    finally:
+        wb.close()
+    deduped: list[tuple[str, str, str, Decimal]] = []
+    seen: set[tuple[str, str]] = set()
+    for bill, quota, name, qty in raw:
+        key = (bill, quota)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append((bill, quota, name, qty))
+    return deduped
+
+
+def write_bill_quota_map_nas(
+    pairs: list[tuple[str, str, str, Decimal]],
+    out_path: str,
+) -> int:
+    """写入 out/bill_quota_map_nas.csv（UTF-8-SIG）。返回数据行数。"""
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(CSV_HEADER)
+        for bill, quota, name, qty in pairs:
+            writer.writerow((bill, quota, name, format(qty, "f")))
+    return len(pairs)
+
+
+def _default_sample(repo_root: str) -> str:
+    lo = os.path.join(repo_root, "_tmp", "lo_out")
+    preferred = os.path.join(lo, "建筑工程.xlsx")
+    if os.path.isfile(preferred):
+        return preferred
+    if os.path.isdir(lo):
+        for fn in sorted(os.listdir(lo)):
+            if fn.lower().endswith(".xlsx") and not fn.startswith("~$"):
+                return os.path.join(lo, fn)
+    raise FileNotFoundError("未找到本地已转换样本：%s" % preferred)
+
+
+if __name__ == "__main__":
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo = os.path.dirname(os.path.dirname(here))
+    sample = _default_sample(repo)
+    out = os.path.join(repo, "out", "bill_quota_map_nas.csv")
+    pairs = pairs_from_book(sample)
+    n = write_bill_quota_map_nas(pairs, out)
+    print("sample=%s" % sample)
+    print("pairs=%d" % n)
+    print("out=%s" % out)

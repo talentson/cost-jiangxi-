@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """P6.2 Web 最小界面（只读 + 点选）· FastAPI 后端
 
 只读口径：
@@ -497,6 +497,20 @@ def _info_periods():
                 d["over_line"] = False
             d["status"] = d["tier"]
             rows.append(d)
+    # 逐期里的池级同款处理：CSV 那组是 11-12 字面量，展示值一律改成库复算，原值留档并列。
+    for d in rows:
+        if d.get("period") != "2021-06":
+            continue
+        _pd = _pool_from_db("2021-06")
+        if _pd.get("available"):
+            d["pool_csv_stale"] = {"rows": d.get("pool_rows"),
+                                   "unusable": d.get("pool_unusable"),
+                                   "pct": d.get("pool_pct")}
+            d["pool_rows"] = _pd["rows"]
+            d["pool_usable"] = _pd["usable"]
+            d["pool_unusable"] = _pd["unusable"]
+            d["pool_pct"] = _pd["pct"]
+            d["pool_source"] = _pd.get("source")
     rows.sort(key=lambda x: x["period"])
     return rows
 
@@ -766,41 +780,77 @@ def _five_tier():
 
 
 def _strict_202106():
-    """读 `表05_归属修正待批.json` 的「变体_严格_四条全撤」（用户已拍板生效）。
+    """读本批锚件 `表05_合盛路_五个数.json`（与五档件同一 run_id，带 依据产物）。
 
-    命中/命中率/价差/未覆盖/五档合计 全部按产物给，页面不自己算。
+    旧件 `表05_归属修正待批.json` 自带 superseded 标记（authoritative=False /
+    SUPERSEDED_BY_STRICT），**不再作为数据源**——它给的 893,181.55 / 未覆盖 61 / PROVINCE 0
+    是本批之前的数，与五档件的 63 / PROVINCE 125,747.05 并列会造出"同一页两个批次"。
+    锚件读不到时返回 incomplete（页面显式说"未完成"），不退回旧件。
     """
-    if not os.path.exists(INFO_FIXED_STRICT):
-        return None
-    try:
-        with io.open(INFO_FIXED_STRICT, encoding="utf-8") as f:
-            d = json.load(f)
-    except Exception:
-        return None
-    s = d.get("变体_严格_四条全撤")
-    if not isinstance(s, dict):
-        return None
-    rate = None
-    raw_rate = str(s.get("命中率") or "")
-    if "=" in raw_rate:
-        try:
-            rate = round(float(raw_rate.split("=")[-1].strip().rstrip("%")), 3)
-        except ValueError:
-            rate = None
-    need = None
+    if not os.path.exists(INFO_FIXED):
+        return {"incomplete": True,
+                "note": "缺 out\\信息价\\_gate\\表05_合盛路_五个数.json —— 价差/可算/未匹配判不了，"
+                        "不退回旧件（旧件已 superseded）",
+                "source": os.path.relpath(INFO_FIXED, WS)}
     try:
         with io.open(INFO_FIXED, encoding="utf-8") as f:
-            need = (json.load(f).get("匹配统计") or {}).get("需计价行")
-    except Exception:
-        pass
-    return {"hit": s.get("命中"), "rate": rate, "city_gap": s.get("CITY_市本级"),
-            "province_gap": s.get("PROVINCE_全省"), "unmatched": s.get("未覆盖"),
-            "five_tier": s.get("五档合计"), "need": need,
-            "source": os.path.relpath(INFO_FIXED_STRICT, WS), "effective": True}
+            d = json.load(f)
+    except Exception as e:
+        return {"incomplete": True, "note": "锚件读不了：%s" % e,
+                "source": os.path.relpath(INFO_FIXED, WS)}
+    match = d.get("匹配统计") or {}
+    gap = d.get("分口径价差合计") or {}
+    calc = d.get("分口径可算行") or {}
+    basis = d.get("依据产物") or {}
+    city_hit = calc.get("CITY_市本级")
+    prov_hit = calc.get("PROVINCE_全省")
+    matched = match.get("已匹配行")
+    if matched is None and city_hit is not None:
+        matched = (city_hit or 0) + (prov_hit or 0)
+    return {"hit": matched, "city_hit": city_hit, "province_hit": prov_hit,
+            "rate": match.get("本表匹配率"), "need": match.get("需计价行"),
+            "city_gap": gap.get("CITY_市本级"), "province_gap": gap.get("PROVINCE_全省"),
+            "unmatched": match.get("未匹配行"), "basis": basis,
+            "source": os.path.relpath(INFO_FIXED, WS), "effective": True,
+            "incomplete": False}
+
+
+def _pool_from_db(period):
+    """池级自己算：与数据侧 gen_period_csv_20col.py 第 79-81 行完全同一条 SQL。
+
+    为什么不读 CSV 的 pool_*：那组是 2026-11-12 的定稿字面量（176/10/5.682），数据侧脚本里
+    明明算出了库值却又用字面量盖掉（"不在本脚本重算"），现库实测 216/194/22 = 10.185%。
+    这正是"抄写而非引用"的复发：权威值一变，副本就成了假值。
+    算不出来返回 available=False，页面标 INCOMPLETE，不退回旧件。
+    """
+    if not os.path.exists(INFO_DB):
+        return {"available": False, "note": "缺 out\\信息价\\info_price.sqlite"}
+    sql = ("select count(*),"
+           " sum(case when usable=1 then 1 else 0 end),"
+           " sum(case when usable=0 then 1 else 0 end)"
+           " from info_price where period=? and city='景德镇' and price_scope like 'CITY%'")
+    try:
+        con = sqlite3.connect(_ro_uri(INFO_DB), uri=True)
+        try:
+            row = con.execute(sql, (period,)).fetchone()
+        finally:
+            con.close()
+    except Exception as e:
+        return {"available": False, "note": "池级查询失败：%s" % e}
+    n = int(row[0] or 0)
+    if not n:
+        return {"available": False,
+                "note": "库里 %s 期没有 city='景德镇' 且 price_scope like 'CITY%%' 的行" % period}
+    usable = int(row[1] or 0)
+    unusable = int(row[2] or 0)
+    return {"available": True, "rows": n, "usable": usable, "unusable": unusable,
+            "pct": round(unusable * 100.0 / n, 3),
+            "predicate": "city='景德镇' and price_scope like 'CITY%'",
+            "source": "库复算（info_price.sqlite 只读，与数据侧同一条 SQL）"}
 
 
 def _info_fixed_202106(periods):
-    """2021-06 定稿块：期级/池级取 CSV 该行；命中与匹配率取 表-05 五个数 JSON（现行 9/74 = 12.162%，省值 PROVINCE 0.00）。"""
+    """2021-06 定稿块：期级取 CSV 该行；池级按库复算；命中/价差取 表-05 五个数 JSON（现行 11/74 = 14.9%）。"""
     row = next((p for p in periods if p["period"] == "2021-06"), None)
     base = {"period": "2021-06", "city": "景德镇", "available": bool(row), "sources": [],
             "a10": "—", "a10_detail": "", "city_hit": None, "province_hit": None,
@@ -809,18 +859,31 @@ def _info_fixed_202106(periods):
     if not row:
         base["note"] = "逐期 CSV 里没有 2021-06 行"
         return base
-    pool = row.get("pool_rows") or 0
-    pool_una_col = row.get("pool_unusable")
-    pool_pct = row.get("pool_pct")
-    pool_una = pool_una_col or 0
+    # 池级：不读 CSV 自报值（2026-11-12 定稿字面量 176/10/5.682 已被库推翻），按同一条 SQL 从库复算。
+    pool_db = _pool_from_db("2021-06")
+    # CSV 原值：逐期行已被库复算覆盖，原值留在 pool_csv_stale 里（覆盖前的那一份）
+    _stale = row.get("pool_csv_stale") or {}
+    csv_pool = {"rows": _stale.get("rows", row.get("pool_rows")),
+                "unusable": _stale.get("unusable", row.get("pool_unusable")),
+                "pct": _stale.get("pct", row.get("pool_pct"))}
+    pool = pool_db.get("rows") if pool_db.get("available") else None
+    pool_una = pool_db.get("unusable") if pool_db.get("available") else None
+    pool_pct = pool_db.get("pct") if pool_db.get("available") else None
     pool_warn = ""
-    if pool and pool_pct is not None:
-        derived = int(round(pool * pool_pct / 100.0))
-        if pool_una_col is not None and int(pool_una_col) != derived:
-            pool_warn = ("CSV pool_unusable=%s 与 pool_pct=%.3f%% 反算的 %d 行不一致；"
-                         "页面按事实表 §2.4（池 176 / 可用 166 / 不可用 %d）展示，待数据侧确认该列语义。"
-                         % (pool_una_col, pool_pct, derived, derived))
-            pool_una = derived
+    pool_incomplete = not pool_db.get("available")
+    if pool_incomplete:
+        if os.path.exists(os.path.join(WS, "tools", "info_price")):
+            _fix_hint = "先跑数据侧 gen_period_csv_20col.py 或核对 info_price.sqlite"
+        else:
+            # 发布包不带信息价库：说清是"这个包没有"，不是"数算错了"
+            _fix_hint = "发布包不含 out\\信息价\\info_price.sqlite，池级只在源机展示"
+        pool_warn = ("池级未完成：%s；页面不展示 176/166/10 这组旧值，%s。"
+                     % (pool_db.get("note"), _fix_hint))
+    elif csv_pool["rows"] and str(csv_pool["rows"]) != str(pool):
+        pool_warn = ("逐期 CSV 自报池级 %s/不可用 %s/%s%% 已废（CSV 里是 2026-11-12 定稿字面量，"
+                     "数据侧算完库值又用字面量盖掉了）；页面按库复算展示 %s 行 / 可用 %s / 不可用 %s = %s%%。"
+                     % (csv_pool["rows"], csv_pool["unusable"], csv_pool["pct"],
+                        pool, pool - pool_una, pool_una, pool_pct))
     base.update({
         "period_rows": row["rows"],
         "period_unusable": row["unusable"],
@@ -830,36 +893,53 @@ def _info_fixed_202106(periods):
         "status": row.get("tier") or row.get("status"),
         "pool": pool,
         "pool_unusable": pool_una,
-        "in_pool": (pool - pool_una) if pool else None,
+        "in_pool": (pool - pool_una) if (pool is not None and pool_una is not None) else None,
         "pool_pct": pool_pct,
         "pool_warn": pool_warn,
-        "sources": ["csv"],
+        "pool_incomplete": pool_incomplete,
+        "pool_source": pool_db.get("source") if pool_db.get("available") else "",
+        "pool_predicate": pool_db.get("predicate") if pool_db.get("available") else "",
+        "pool_csv_stale": csv_pool,     # CSV 自报值：只并列披露，不参与展示
+        "sources": ["csv(期级)", "info_price.sqlite(池级复算)"],
     })
     city, city_err = _city_json_202106()
     if city:
+        # 池级只认库复算：城市列位校验.json 里若带池级字段，忽略并写明——第二处副本必然过期，
+        # 11-16 那次 176 就是这么被"合法文件"重新带回来的。
+        _pool_keys = ("pool_rows", "pool_unusable", "pool_pct", "pool")
+        _dropped = sorted(k for k in city if k in _pool_keys)
         for k, v in city.items():
+            if k in _pool_keys:
+                continue
             if k in ("status",):
                 base["status"] = v
             else:
                 base[k] = v
-        if "pool_rows" in city or "pool_unusable" in city:
-            base["in_pool"] = max(0, (base.get("pool") or 0) - (base.get("pool_unusable") or 0))
         base["sources"].append(os.path.relpath(INFO_CITY_JSON, WS))
-        base["city_json_note"] = ("期级/池级字段取自 城市列位校验.json（终值）：%s"
-                                  % "、".join(sorted(city)))
+        base["city_json_note"] = ("期级字段取自 城市列位校验.json（终值）：%s"
+                                  % "、".join(sorted(k for k in city if k not in _pool_keys)))
+        if _dropped:
+            base["city_json_pool_ignored"] = _dropped
+            base["city_json_note"] += "；池级字段 %s 已忽略（池级只认库复算）" % "、".join(_dropped)
     elif city_err:
         base["city_json_note"] = city_err
     strict = _strict_202106()
+    if strict and strict.get("incomplete"):
+        # 锚件缺失/读不了：明说"未完成"，不退回已 superseded 的旧件
+        base.update({"strict": False, "incomplete": True, "note": strict.get("note") or "",
+                     "strict_source": strict.get("source") or ""})
+        return base
     ft = _five_tier() if strict else None
     if strict:
-        ft_total = (ft or {}).get("total", strict["five_tier"])
+        ft_total = (ft or {}).get("total")
         base.update({
             "strict": True,
-            "city_hit": strict["hit"],
-            "province_hit": 0,
+            "city_hit": strict["city_hit"],
+            "province_hit": strict["province_hit"],
             "total_rows": strict["hit"],
             "match_rate": strict["rate"],
             "unmatched_rows": strict["unmatched"],
+            "strict_basis": strict.get("basis") or {},
             "five_tier_total": ft_total,
             "five_tier_buckets": (ft or {}).get("buckets", []),
             "five_tier_source": (ft or {}).get("source", ""),
@@ -878,14 +958,60 @@ def _info_fixed_202106(periods):
             "need_rows": strict["need"],
             "price_gap": {"CITY_市本级": strict["city_gap"],
                           "PROVINCE_全省": strict["province_gap"]},
+            # 同批校验：本页所有数必须能追溯到同一个 run_id；两个批次并列比一个错数更危险
+            "batch_consistency": {
+                "run_ids": {
+                    "价差/可算（锚件 五个数.json）": (strict.get("basis") or {}).get("run_id"),
+                    "五档（未覆盖五档_v2.json）": ((ft or {}).get("basis") or {}).get("run_id"),
+                },
+                "sha8": {
+                    "锚件": (strict.get("basis") or {}).get("sha8"),
+                    "五档": ((ft or {}).get("basis") or {}).get("sha8"),
+                },
+                # 池级没有 run_id，它来自库而不是某一批产物；单独列出自证式：
+                # 页面显示值必须等于库复算值，且不得等于 CSV 那组已废字面量。
+                "pool": {
+                    "shown": pool, "shown_unusable": pool_una, "shown_pct": pool_pct,
+                    "db_recomputed": ("%s 行 / 可用 %s / 不可用 %s = %s%%"
+                                      % (pool, pool - pool_una, pool_una, pool_pct))
+                                     if not pool_incomplete else None,
+                    "csv_stale": csv_pool,
+                    "predicate": pool_db.get("predicate") if pool_db.get("available") else "",
+                    "source": pool_db.get("source") if pool_db.get("available") else "",
+                },
+            },
+        })
+        _rids = {k: v for k, v in base["batch_consistency"]["run_ids"].items()}
+        _distinct = sorted({v for v in _rids.values() if v})
+        _sha = {str(v).lower() for v in base["batch_consistency"]["sha8"].values() if v}  # 大小写归一：BEDD4251 == bedd4251
+        # 池级：显示值必须就是库复算值（不能是 CSV 字面量）；算不出即不一致（宁可红）
+        _pc = base["batch_consistency"]["pool"]
+        _pool_ok = (not pool_incomplete) and _pc["shown"] is not None \
+            and str(_pc["shown"]) == str(pool_db.get("rows")) \
+            and str(_pc["shown_unusable"]) == str(pool_db.get("unusable"))
+        _pc.update({
+            "consistent": _pool_ok,
+            "presented": "库复算" if _pool_ok else ("INCOMPLETE" if pool_incomplete else "与库不一致"),
+        })
+        base["batch_consistency"].update({
+            "distinct_run_ids": _distinct,
+            "distinct_sha8": sorted(_sha),
+            "consistent": (len(_distinct) <= 1 and len(_sha) <= 1
+                           and all(_rids.values()) and bool(_sha) and _pool_ok),
+            "note": "页面所有数必须同 run_id/sha8，池级必须等于库复算值；不一致说明某处还在读旧件",
         })
         base["sources"].append(strict["source"])
         base["strict_note"] = ("表-05 严格档已生效（用户拍板）：全省参考 4 条经溯源为南昌 2、九江 1、萍乡 1，"
-                              "全部撤出；原全省口径金额作废，按 0.00 计，命中只认 9/74。")
-        base["a10"] = "市本级价覆盖不足（n=%d<30），不出数（exit 2）" % strict["hit"]
-        base["a10_detail"] = ("A10 只认市本级价且要求 n≥30：本期市本级可算 %d 行（%s%%）、"
-                              "全省参考 0 行（该期无有效全省价），合计 %d 行（%s%%）。"
-                              % (strict["hit"], round(strict["hit"] * 100.0 / (strict["need"] or 1), 1),
+                              "全部撤出；现行命中 %s/%s（市本级 %s + 全省 %s，匹配率 %s%%）。"
+                              % (strict["hit"], strict["need"], strict["city_hit"],
+                                 strict["province_hit"], strict["rate"]))
+        base["a10"] = "市本级价覆盖不足（n=%s<30），不出数（exit 2）" % strict["city_hit"]
+        base["a10_detail"] = ("A10 只认市本级价且要求 n≥30：本期市本级可算 %s 行（%s%%）、"
+                              "全省补 %s 行（%s%%），合计 %s 行（%s%%）。"
+                              % (strict["city_hit"],
+                                 round((strict["city_hit"] or 0) * 100.0 / (strict["need"] or 1), 1),
+                                 strict["province_hit"],
+                                 round((strict["province_hit"] or 0) * 100.0 / (strict["need"] or 1), 1),
                                  strict["hit"], strict["rate"]))
         base["note"] = ""
     if os.path.exists(INFO_FIXED) and not strict:
@@ -1119,6 +1245,35 @@ def quota(code: str, series: str = "江西2017序列定额", book: str = ""):
         (code,)).fetchall()
     con.close()
     res["norm_items"] = [dict(r) for r in extra]
+    # 换算能不能真正改变单价，取决于两件事同时成立：
+    #   ① 该定额有标准换算规则（rules 非空）② sjms_quota 里能取到它的费用项拆分（尤其人工）
+    # 2026-11-16 实测：抽样 3,000 个可换算编号里只有 721 个（24%）满足②——
+    # 让用户点完才知道「不适用」是体验缺陷，所以在这里先算好，页面在列表上直接标出来。
+    _split = None
+    try:
+        _ql = _toolmod("quota_lib")
+        _hit = _ql.lookup(code) or {}
+        _split = {k: _hit.get(k) for k in ("base", "labor", "material", "machine")} or None
+    except Exception:
+        _split = None
+    _rules = res.get("rules") or []
+    def _effect(target):
+        if not _rules:
+            return "no_rule"
+        if not _split or not _split.get("base"):
+            return "no_base"
+        t = str(target or "")
+        if "人工" in t and not _split.get("labor"):
+            return "no_target_item"
+        if "材料" in t and not _split.get("material"):
+            return "no_target_item"
+        if "机械" in t and not _split.get("machine"):
+            return "no_target_item"
+        return "ok"
+    res["price_split"] = _split
+    res["conv_effect"] = _effect(_rules[0].get("target") if _rules else None)
+    for _r in _rules:
+        _r["effect"] = _effect(_r.get("target"))
     return res
 
 
@@ -1230,9 +1385,31 @@ def _call(argv):
         rc = CLI.main()
     except SystemExit as e:
         rc = e.code or 0
+        if isinstance(rc, str):
+            # CLI 用 `raise SystemExit("中文原因")` 报输入错误：e.code 是那句话而不是数字。
+            # 统一成 rc=1 并把原因写进 output，否则接口返回的 rc 是个字符串，
+            # 页面既判不了“非零”也拿不到原因（实测：组价格式错误全落在这里）。
+            buf.write(rc + "\n")
+            rc = 1
     finally:
         sys.stdout, sys.argv = old_stdout, old_argv
     return rc, buf.getvalue()
+
+
+def _op_json(out):
+    """从 CLI 输出里取 `OP_JSON=` 单行（引擎 2026-11-16 为界面加的机器可读输出）。
+
+    页面不该解析人读文本：成功与否、before/after 单价、impact 都从这里取。
+    取不到就返回 None，页面按「没有结构化结果」处理，不猜。
+    """
+    for line in (out or "").splitlines():
+        line = line.strip()
+        if line.startswith("OP_JSON="):
+            try:
+                return json.loads(line[len("OP_JSON="):])
+            except Exception:
+                return None
+    return None
 
 
 @app.post("/api/edit/composition")
@@ -1241,7 +1418,8 @@ def edit_composition(body: dict):
     os.environ["JXJIA_OPERATOR"] = body.get("operator") or "web"
     rc, out = _call(["set-composition", "--dir", d, "--code", body["code"],
                      "--comps", body["comps"]])
-    return {"rc": rc, "output": out, "operator": body.get("operator") or "web"}
+    return {"rc": rc, "output": out, "op": _op_json(out),
+            "operator": body.get("operator") or "web"}
 
 
 @app.post("/api/edit/conv")
@@ -1258,7 +1436,8 @@ def edit_conv(body: dict):
     if body.get("book"):
         argv += ["--book", body["book"]]
     rc, out = _call(argv)
-    return {"rc": rc, "output": out, "operator": body.get("operator") or "web"}
+    return {"rc": rc, "output": out, "op": _op_json(out),
+            "operator": body.get("operator") or "web"}
 
 
 @app.post("/api/edit/revoke")
@@ -1271,7 +1450,7 @@ def edit_revoke(body: dict):
     if body.get("code"):
         argv += ["--code", body["code"]]
     rc, out = _call(argv)
-    return {"rc": rc, "output": out}
+    return {"rc": rc, "output": out, "op": _op_json(out)}
 
 
 @app.post("/api/edit/replay")
@@ -1852,6 +2031,193 @@ def _import_checks(d, ext, out, name=""):
     summary = {"imported": imported, "rejected": rejected,
                "sum_amount": m3.group(1) if m3 else None}
     return checks, summary
+
+
+# ---------------- 打开广联达工程文件（GBQ4 .xls / 导出 .xlsx） ----------------
+OPEN_EXT = (".xls", ".xlsx")
+
+
+def _toolmod(name):
+    """按需导入 tools 下的模块。
+
+    app 以 `--app-dir tools\\web` 启动，sys.path 里没有工作区根，这里补上再导入，
+    避免把 engine / import_ 的逻辑复制一份到 Web 层。
+    """
+    for p in (WS, os.path.join(WS, "tools")):
+        if p and p not in sys.path:
+            sys.path.insert(0, p)
+    return __import__(name, fromlist=["_"])
+
+
+class _RowsSheet(object):
+    """把 gbq_xls 出来的行列表适配成 openpyxl worksheet 的最小接口。
+
+    只实现 engine/boq_xlsx.parse() 真正用到的入口：title / max_row / max_column / cell / iter_rows。
+    **这是适配层，不是解析器**：表头识别、表页分类、小计跳过、编码校验仍全部由 boq_xlsx 负责，
+    否则 GBQ4 与 xlsx 两路会各有一套口径。
+    """
+
+    def __init__(self, rows, title):
+        self._rows = rows
+        self.title = title
+        self.max_row = len(rows)
+        self.max_column = max((len(r) for r in rows), default=0)
+
+    def cell(self, row=1, column=1):
+        v = None
+        if 1 <= row <= self.max_row and 1 <= column <= len(self._rows[row - 1]):
+            v = self._rows[row - 1][column - 1]
+        return type("_Cell", (), {"value": v})()
+
+    def iter_rows(self, min_row=1, max_row=None, values_only=True):
+        top = self.max_row if max_row is None else min(max_row, self.max_row)
+        for i in range(min_row - 1, top):
+            yield tuple(self._rows[i])
+
+
+class _RowsBook(object):
+    def __init__(self, sheets):
+        self.worksheets = sheets
+
+    def close(self):
+        pass
+
+
+def _loadmod_file(rel):
+    """按文件路径加载单个模块（不走包 __init__）。
+
+    `tools\\import_\\__init__.py` 会顺带导入 gccp_xlsx（依赖 openpyxl 等），
+    而 GBQ4 直读只需要 gbq_xls.py（纯标准库 struct）。按文件加载可把依赖面压到最小，
+    发布包里也就不必带整个 import_ 包。
+    """
+    path = os.path.join(WS, "tools", rel)
+    if not os.path.exists(path):
+        raise RuntimeError("缺模块 %s" % rel)
+    key = "jx_" + os.path.basename(rel).replace(".", "_")
+    spec = importlib.util.spec_from_file_location(key, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _parse_opened(path, ext):
+    """复用解析：.xls 先 gbq_xls 读 BIFF8，再交给 boq_xlsx.parse()；.xlsx 直接 parse()。"""
+    boq = _toolmod("engine.boq_xlsx")
+    if ext == ".xls":
+        gbq = _loadmod_file(os.path.join("import_", "gbq_xls.py"))
+        cells = gbq.read_xls(path)
+        rows, nr, nc = gbq.to_rows(cells)
+        book = _RowsBook([_RowsSheet(rows, os.path.splitext(os.path.basename(path))[0])])
+        return boq.parse(path, workbook=book), {"cells": len(cells), "rows": nr, "cols": nc}
+    return boq.parse(path), {}
+
+
+def _gbq_tree(res):
+    """把 parse() 的结果整理成页面要的三段：表页 / 分段树 / 平铺清单 + 合计。"""
+    raw = res.get("boq") or []
+    tree, index = [], {}
+    items = []
+    for it in raw:
+        item = {"code": it.get("code"), "name": it.get("name"),
+                "feature": it.get("feature") or "", "unit": it.get("unit") or "",
+                "qty": it.get("qty"), "price": it.get("price"), "amount": it.get("amount"),
+                "row": it.get("row"), "section": it.get("section") or "",
+                "division": it.get("division") or "", "kind": it.get("kind"),
+                "code_ok": it.get("code_ok")}
+        items.append(item)
+        key = (item["section"], item["division"])
+        node = index.get(key)
+        if node is None:
+            node = {"section": item["section"] or "（未分段）",
+                    "division": item["division"] or "", "kind": item["kind"], "items": []}
+            index[key] = node
+            tree.append(node)
+        node["items"].append(item)
+
+    amt = [x["amount"] for x in items if x["amount"] is not None]
+    by_unit = {}
+    for x in items:
+        u = x["unit"] or "（无单位）"
+        by_unit[u] = by_unit.get(u, 0) + 1
+    sheets = []
+    for nm, rec in (res.get("sheets") or {}).items():
+        sheets.append({"name": nm, "type": rec.get("type"), "type_ex": rec.get("type_ex"),
+                       "header_row": rec.get("header_row"), "header_rows": rec.get("header_rows"),
+                       "cols": sorted(rec.get("cols") or {}), "n_rows": rec.get("n_rows")})
+    totals = {"items": len(items), "amount_present": len(amt),
+              "amount_missing": len(items) - len(amt),
+              # 一个合价都没有时 Σ 不给 0.00：那是"源件没填"，不是"金额为零"
+              "sum_amount": round(sum(amt), 2) if amt else None,
+              "qty_missing": sum(1 for x in items if x["qty"] is None),
+              "by_unit": by_unit}
+    warnings = []
+    if items and not amt:
+        warnings.append("源件的「综合单价/合价」两列为空（招标清单常这样导出）："
+                        "页面只显示工程量，合价一律写「未填」，不当 0 参与任何合计。")
+    bad = [x for x in items if x.get("code_ok") is False]
+    if bad:
+        warnings.append("有 %d 条编码不符合 12 位国标/补充码格式（例：%s）。"
+                        % (len(bad), bad[0]["code"]))
+    if not items:
+        warnings.append("没解析到清单行：确认这份表是「分部分项工程量清单表」，"
+                        "而不是汇总表/审核报告；表页类型见上方 sheets。")
+    return {"sheets": sheets, "tree": tree, "items": items, "totals": totals,
+            "warnings": warnings, "checks": res.get("checks") or {}}
+
+
+@app.post("/api/open/gbq")
+def open_gbq(body: dict):
+    """打开广联达工程文件（只读预览，不写工程库）。
+
+    body: {name, data_b64} → 返回 {ok, file, grid, sheets, tree, items, totals, warnings, checks}
+    GBQ4 .xls 按 BIFF8 直读（tools\\import_\\gbq_xls.py），再复用 engine/boq_xlsx.parse()。
+    """
+    import base64
+    name = os.path.basename((body.get("name") or "").strip())
+    if not name:
+        raise HTTPException(400, "文件名不能为空")
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in OPEN_EXT:
+        return JSONResponse(status_code=400, content=_err_body(
+            "E_BAD_EXT", "只支持 .xls（广联达 GBQ4 导出件）或 .xlsx（广联达导出报表）。",
+            "在广联达里「导出 → Excel 报表」，选 Excel 格式后再传；CSV 请走「导入清单」。"))
+    raw_b64 = body.get("data_b64") or ""
+    if not raw_b64:
+        raise HTTPException(400, "文件内容为空")
+    try:
+        data = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(400, "文件内容不是合法的 base64")
+    if len(data) > IMPORT_MAX_BYTES:
+        raise HTTPException(400, "文件超过 %d MB，先在广联达里拆小再传"
+                            % (IMPORT_MAX_BYTES // (1024 * 1024)))
+    if len(data) < 16:
+        raise HTTPException(400, "文件太小（%d 字节），看起来不是广联达导出件" % len(data))
+
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", name)[:60] or ("open" + ext)
+    stage = os.path.join(IMPORT_TMP, "open_%s_%s" % (ts, safe))
+    os.makedirs(stage, exist_ok=True)
+    src = os.path.join(stage, safe)
+    with open(src, "wb") as f:
+        f.write(data)
+    try:
+        res, grid = _parse_opened(src, ext)
+    except Exception as e:
+        _audit("open-gbq", name, "FAIL", "%s: %s" % (type(e).__name__, e))
+        return JSONResponse(status_code=400, content=_err_body(
+            "E_GBQ_UNREADABLE", "打不开这个文件：%s" % _clean(e, 160),
+            "确认它是广联达「导出 Excel 报表」出来的件（.xls 应为 GBQ4 的 BIFF8，.xlsx 为导出报表）；"
+            "损坏或被别的软件改过的件读不出。"))
+    tree = _gbq_tree(res)
+    out = {"ok": True, "file": {"name": name, "bytes": len(data), "fmt": ext},
+           "grid": grid, "note": "只读预览：不写工程库；要落成工程请走「导入清单」。"}
+    out.update(tree)
+    _audit("open-gbq", name, "OK", "fmt=%s items=%d sheets=%d"
+           % (ext, tree["totals"]["items"], len(tree["sheets"])))
+    import shutil as _sh
+    _sh.rmtree(stage, ignore_errors=True)
+    return out
 
 
 # ---------------- 首屏引导 / 新建项目 / 诊断包 ----------------

@@ -2,7 +2,7 @@
 """Web P6.3 编辑接口自测：组价/换算/撤销/重放/日志 + registry + coverage2004。
 
 **2026-11-11 起改为在副本上跑**：把真实工程 `白改黑-合盛路` 整目录复制到
-`out\_selftest\edit_<时间戳>`，所有写操作只落在副本，跑完删副本；
+`out\\_selftest\\edit_<时间戳>`，所有写操作只落在副本，跑完删副本；
 最后一条断言核对**原件 project.db 的 sha256 一字未改**——真实工程库再也不被自测写脏。
 
 先起服务：
@@ -109,6 +109,16 @@ def main():
         log1["total"] == n0 + 1 and log1["rows"][0]["action"] == "set-composition",
         str(log1["rows"][0]))
     chk("操作人=web-test", log1["rows"][0]["operator"] == "web-test", str(log1["rows"][0]["operator"]))
+
+    # 输入错不能变成 500/栈：含量非数字、逗号当分隔符，都必须 rc=1 + 可读中文原因
+    for _label, _comps in (("含量非数字", "A1-1:abc"), ("逗号当分隔符", "A1-1:2,D1-14:1")):
+        pb = post("/api/edit/composition", {"dir": DIR, "code": "040203006001",
+                                            "comps": _comps, "operator": "web-test"})
+        _txt = (pb.get("output") or "") + json.dumps(pb, ensure_ascii=False)
+        chk("输入错（%s）→ rc=1 + 中文原因，无 Python 栈" % _label,
+            pb.get("rc") == 1 and "不是数字" in (pb.get("output") or "")
+            and "Traceback" not in _txt and "InvalidOperation" not in _txt,
+            str(pb)[:180])
 
     p2 = post("/api/edit/conv", {"dir": DIR, "code": "040203006001", "quota": "1-21",
                                  "series": "江西2017序列定额", "book": "房屋建筑",

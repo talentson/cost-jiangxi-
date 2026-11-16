@@ -1,4 +1,4 @@
-﻿# 快速上手（quickstart）
+# 快速上手（quickstart）
 
 > 文件名：`quickstart.md`（Chief 消息里写作 `quicksickstart.md`，以此文件为准）。
 > 目标：5 分钟从零跑到「出报表 + 出电子标书」，并跑一次回归。
@@ -27,11 +27,16 @@ $cli='D:\dsh\计价软件\tools\cli.py'
 
 ```
 DEMO items=10 subitems=11 conversions=6
-DEMO total_2013=140092.10 total_2024=140054.42
+DEMO total_2013=? total_2024=?        ← 演示工程无 project_summary 汇总行，按契约不出总造价
 DEMO caliber_2013=可用 caliber_2024=待核实
-DEMO reports=4 xml_bytes=26851 xml_schema=PASS
-DEMO_RESULT=PASS          ← 退出码 0
+DEMO reports=4 xml_bytes=… xml_schema=PASS
+DEMO_RESULT=PASS                     ← 退出码 0
 ```
+
+> **注意：演示工程的 total 现在是 `?`（缺源·不出数），不是某个具体金额。** 组内契约（2026-11-16）
+> 规定「总造价必须有 `project_summary` 汇总行支撑」，演示工程里没有这张表，因此引擎只写
+> `fee_result.total=NULL` 并印 `FEE_RESULT=TOTAL_UNVERIFIED`，不再用内置常量凑数。
+> 想看到真实总造价，用带汇总行的工程（例如 `out\projects\real\白改黑-合盛路`）。
 
 它会在 `out\demo_run_<时间戳>\` 建临时项目，跑 init → import-csv → **confirm-tax** → fee(2024/2013) → report → export-xml。
 

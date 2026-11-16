@@ -88,7 +88,7 @@ rows = list(con.execute(SQL)); con.close()
 FIELDS = ["period", "rows", "unusable", "unusable_pct", "hard_error_rows",
           "unit_missing_rows", "unit_wrong_rows", "seq_shift_rows",
           "city_unknown_rows", "no_reason_rows", "hard_pct", "hard_pct_ex_note",
-          "note_misread_rows", "inferred_unit_rows", "pool_rows",
+          "note_misread_rows", "inferred_unit_rows", "pool_rows", "pool_usable",
           "pool_unusable", "pool_pct", "status",
           "price_parse_err_rows", "source_print_err_rows",
           "note_misread_excl_rows",   # 互斥口径（H5 且不含其他硬错误），闭合用这一列
@@ -115,12 +115,15 @@ for (period, n, un, hard, um, uw, sq, cu, nm, nr, pp, sp, nmat, hard_all, note_r
                 "note_misread_excl_rows": nm,
                 # 非材料（口径性不可用，不是"无原因"）；2026-11-14 新增
                 "non_material_rows": nmat,
-                # 池级沿用 2026-11-12 定稿值（176/166/10 → 5.682），**不在本脚本重算**：
-                # 现库按 city='景德镇' 复算为 216 行 / 不可用 22（差 40 行 / 12 行），原因待核，
-                # 见 事实表 §2.7「待核」条；此处若跟着库走，会把对外引用的池级数悄悄改掉。
-                "pool_rows": ("176" if period == "2021-06" else ""),
-                "pool_unusable": ("10" if period == "2021-06" else ""),
-                "pool_pct": ("5.682" if period == "2021-06" else ""),
+                # 池级：直接用上面 SQL 已算出的 pr/pu/pun（2026-11-16 修）。
+                # 旧版在这里用字面量 176/10/5.682 把算好的值覆盖掉，注释理由是
+                # 「跟着库走会把对外引用的池级数悄悄改掉」——那是 11-12 时点的顾虑，
+                # 事实表 §2.4 现行为 216/194/22（10.185%），该理由已不成立。
+                # 值已在变量里却被字面量盖掉，是比"从别处抄一份"更严重的错法。
+                "pool_rows": (str(pr) if period == "2021-06" else ""),
+                "pool_usable": (str(pu) if period == "2021-06" else ""),
+                "pool_unusable": (str(pun) if period == "2021-06" else ""),
+                "pool_pct": (("%.3f" % (pun / pr * 100)) if period == "2021-06" and pr else ""),
                 "status": ("VERIFIED_WITH_QUARANTINE" if ex_note <= 0.5 else
                            "VERIFIED_WITH_QUARANTINE_LIMITED" if ex_note <= 1.0 else "PENDING"),
                 "price_parse_err_rows": pp, "source_print_err_rows": sp})
@@ -151,7 +154,9 @@ for r in out:
     o = old.get(r["period"])
     if not o:
         diff.append((r["period"], "新增期", "", "")); continue
-    for k in FIELDS[:18]:
+    # 按列名比对，不按切片位置（2026-11-16）：FIELDS[:18] 这种写法加一列就错位，
+    # 而且错得很安静——第一次重出时报"差异 0 处"，其实池级已经从 176 变成 216。
+    for k in [c for c in FIELDS if c in o]:
         a, b = str(o[k]), str(r[k])
         if k in ("unusable_pct", "hard_pct", "hard_pct_ex_note"):
             try:

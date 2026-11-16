@@ -20,7 +20,18 @@ from tools.model.project import BillItem, Project, Section, Unit
 
 # 清单编码：9 位/12 位数字，或补充清单（如 04B001）
 CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
-HEADER_KEYS = ("项目编码", "项目名称", "计量单位", "工程量", "综合单价", "综合合价")
+HEADER_KEYS = ("项目编码", "项目名称", "项目特征描述", "计量单位", "工程量", "综合单价", "综合合价")
+# 同义列名（GBQ4 导出的 BIFF8 件写「编码 / 名称 / 单位 / 合价」，广联达报表写全称）。
+# 只放宽“找列”这一步，分节与编码判定仍是同一份实现。
+HEADER_ALIASES = {
+    "项目编码": ("项目编码", "编码", "清单编码"),
+    "项目名称": ("项目名称", "名称", "清单名称"),
+    "项目特征描述": ("项目特征描述", "项目特征", "特征描述"),
+    "计量单位": ("计量单位", "单位"),
+    "工程量": ("工程量", "数量"),
+    "综合单价": ("综合单价", "单价"),
+    "综合合价": ("综合合价", "合价", "金额"),
+}
 
 
 def _dec(value) -> Decimal:
@@ -49,13 +60,25 @@ def _find_bill_sheet(wb):
     return None
 
 
+def rows_of_sheet(ws) -> list[tuple]:
+    """worksheet → 行列表（纯数据，供 gbq-xls 等非 openpyxl 来源复用同一表头/分节逻辑）。"""
+    return [tuple(r) for r in ws.iter_rows(values_only=True)]
+
+
 def _header_map(ws) -> tuple[int, dict[str, int]]:
     """扫描前 8 行找表头，返回（数据起始行, 列名→列号）。"""
-    rows = list(ws.iter_rows(min_row=1, max_row=min(8, ws.max_row), values_only=True))
+    return _header_map_rows(rows_of_sheet(ws))
+
+
+def _header_map_rows(rows: list[tuple]) -> tuple[int, dict[str, int]]:
+    """行列表版表头定位（两路共用：openpyxl worksheet / GBQ4 BIFF8 行）。"""
+    rows = rows[:8]
     header_row = None
     for i, row in enumerate(rows):
         texts = ["" if v is None else str(v) for v in row]
-        if "项目编码" in texts and "项目名称" in texts:
+        codes = [t for t in texts if t in HEADER_ALIASES["项目编码"]]
+        names = [t for t in texts if t in HEADER_ALIASES["项目名称"]]
+        if codes and names:
             header_row = i
             break
     if header_row is None:
@@ -68,18 +91,29 @@ def _header_map(ws) -> tuple[int, dict[str, int]]:
                 continue
             name = str(value).replace("\n", "").replace(" ", "").strip()
             for key in HEADER_KEYS:
-                if name == key and key not in colmap:
+                if key in colmap:
+                    continue
+                if name == key or name in HEADER_ALIASES.get(key, ()):
                     colmap[key] = idx
     return header_row + 1, colmap
 
 
 def read_bill_table(ws) -> list[Section]:
-    """读表-08 → Section 列表（分部行开新节，清单行挂 BillItem）。"""
-    start, colmap = _header_map(ws)
+    """读表-08 → Section 列表（worksheet 入口，保持向后兼容）。"""
+    return read_bill_rows(rows_of_sheet(ws))
+
+
+def read_bill_rows(rows: list[tuple]) -> list[Section]:
+    """读表-08 行列表 → Section 列表（分部行开新节，清单行挂 BillItem）。
+
+    **唯一实现**：openpyxl worksheet 与 GBQ4 .xls（gbq_xls.to_rows）都走这里，
+    两条链不许各写一份分节/编码判定。
+    """
+    start, colmap = _header_map_rows(rows)
     sections: list[Section] = []
     current = Section(name="（未分部）")
     sections.append(current)
-    for row in ws.iter_rows(min_row=start + 1, values_only=True):
+    for row in rows[start:]:
         code = _cell(row, colmap.get("项目编码"))
         name = _cell(row, colmap.get("项目名称"))
         if CODE_RE.match(code):

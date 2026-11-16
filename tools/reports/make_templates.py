@@ -132,7 +132,7 @@ def _t01_keys(cal):
                 "同源文件", "编制依据"]
 
 
-def _foot(cal, key, heads):
+def _foot(cal, key, heads, blocks=None):
     c = CP.CALIBERS[cal]
     lines = list(c["declarations"])
     # 表尾固定句（如 表-05 的三句）紧跟声明，顺序不得调换
@@ -144,16 +144,26 @@ def _foot(cal, key, heads):
         lines.append("金额规则：九册费率与计量单位待核实，金额列一律填「待核实」，"
                      "无价材料填「待询价」不进合计；本表只出结构，不得作为审定依据"
                      "（不出审定件）。")
-    lines.append("同源口径：本模板表头 %d 列取自 tools\\reports\\caliber_profile.py"
-                 "（HEADERS[%s]['%s']），改表头先改口径包再重跑 "
-                 "tools\\reports\\make_templates.py。" % (len(heads), cal, key))
+    if blocks:
+        lines.append("同源口径：本模板按国标分段 %d 段生成，段名与段内列头取自 "
+                     "tools\\reports\\std_tables.py（%s 口径），不在口径包里复制列头；"
+                     "改国标表样先改 std_tables 再重跑 tools\\reports\\make_templates.py。"
+                     % (len(blocks), cal))
+    else:
+        lines.append("同源口径：本模板表头 %d 列取自 tools\\reports\\caliber_profile.py"
+                     "（HEADERS[%s]['%s']），改表头先改口径包再重跑 "
+                     "tools\\reports\\make_templates.py。" % (len(heads), cal, key))
     return lines
 
 
 # ------------------------------------------------------------------ 单份模板
 def build_one(sess, cal, key):
     heads = CP.headers_of(cal, key)
-    ncols = len(heads) if heads else 4
+    blocks = CP.blocks_of(cal, key)
+    if blocks:
+        ncols = max(len(b["heads"][0]) for b in blocks)
+    else:
+        ncols = len(heads) if heads else 4
     landscape = next(t[3] for t in CP.TABLES if t[0] == key)
     sheet_name = next(t[2] for t in CP.TABLES if t[0] == key)
 
@@ -161,7 +171,7 @@ def build_one(sess, cal, key):
                                             (lo_uno.prop("Hidden", True),))
     sh = doc.getSheets().getByIndex(0)
     sh.Name = sheet_name
-    widths = CP.widths_of(key, ncols)
+    widths = CP.widths_of(key, ncols, cal)
     for i, w in enumerate(widths):
         sh.getColumns().getByIndex(i).Width = w
     try:
@@ -199,7 +209,46 @@ def build_one(sess, cal, key):
         _fit_row(sh, r, _row_height([line], [sum(widths)], base=620, per_line=340))
         r += 1
 
-    if heads:
+    if blocks:
+        # 国标分段骨架（表-09 四段）：段标题 + 段内两级表头 + 空数据行，不装任何数。
+        # 段名与列头全部来自 std_tables（经 CP.blocks_of），此处只排版。
+        for b in blocks:
+            if b.get("title"):
+                _merge(sh, 0, r, ncols - 1, r)
+                c = _cell(sh, 0, r)
+                c.String = b["title"]
+                _style(c, bold=True, size=9, align=0, borders=True, bg=0xF2F2F2)
+                r += 1
+            hrows = b["heads"]
+            for hi, hrow in enumerate(hrows):
+                i = 0
+                while i < len(hrow):
+                    h = hrow[i]
+                    span = 1
+                    if h not in (None, ""):
+                        while (i + span < len(hrow)) and (hrow[i + span] in (None, "")):
+                            span += 1
+                    if h in (None, ""):
+                        c = _cell(sh, i, r)
+                        c.String = ""
+                        _style(c, size=8.5, borders=True)
+                        if hi > 0:            # 第二行为空 → 与上一行同列纵向合并
+                            _merge(sh, i, r - 1, i, r)
+                        i += 1
+                        continue
+                    c = _cell(sh, i, r)
+                    c.String = h
+                    _style(c, bold=True, bg=0xE8EEF7, align=1, borders=True, wrap=True)
+                    if span > 1:              # 单价（元）/合价（元）这类跨列组头
+                        _merge(sh, i, r, i + span - 1, r)
+                    i += span
+                _fit_row(sh, r, _row_height([x or "" for x in hrow], widths))
+                r += 1
+            for _ in range(int(b.get("rows") or 1)):
+                for i in range(len(b["heads"][0])):
+                    _style(_cell(sh, i, r), size=8.5, borders=True)
+                r += 1
+    elif heads:
         for i, h in enumerate(heads):
             c = _cell(sh, i, r)
             c.String = h
@@ -234,7 +283,7 @@ def build_one(sess, cal, key):
         _style(n, size=8, align=0, wrap=True)
         r += 2
 
-    for line in _foot(cal, key, heads):
+    for line in _foot(cal, key, heads, blocks):
         _merge(sh, 0, r, ncols - 1, r)
         c = _cell(sh, 0, r)
         c.String = line

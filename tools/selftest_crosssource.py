@@ -21,7 +21,7 @@ PERIOD, CITY = "2021-06", "景德镇"
 PROJ = os.path.join(WS, "out", "projects", "real", "白改黑-合盛路")
 OUTDIR = os.path.join(PROJ, "out")
 GATE = os.path.join(WS, "out", "信息价", "_gate", "表05_合盛路_五个数.json")
-REPORT = os.path.join(WS, "out", "reports", "表05_合盛路_五个数_20261111.md")
+REPORT = os.path.join(WS, "out", "reports", "表05_合盛路_五个数.md")
 
 res = []
 
@@ -46,13 +46,23 @@ def main():
         n_ok == rl["市本级命中"] + rl["全省参考"],
         "%d == %d + %d" % (n_ok, rl["市本级命中"], rl["全省参考"]))
 
-    # 2 未覆盖（NO_PI）== 需计价 − 命中 − 其他状态（待择价/品种/单位/无市本级）
-    HOLD = ("同规格多价·待择价", "品种待核实（同物异条）", "单位待核实（UNVERIFIED）",
-            "无市本级价", "体积/口径待核实")
+    # 2 未匹配 == 需计价 − 命中 − 已命中被闸拦下
+    # 2026-11-16 改：原词表混了「状态名」和「档名」（无市本级价是档名、不是行状态），
+    # 且三个状态名早已不再产生（同规格多价·待择价／品种待核实／单位待核实），
+    # 实测只剩「体积/口径待核实」2 行命中 → 58 = 74−11−2 = 61 假红。
+    # 现改为：词表只用 GMD 里的常量（唯一来源），并加一条「词表里每个名字本次都必须有行」，
+    # 名字过期即红——过期词表会把该拦的行漏掉，红才是对的。
+    HOLD = (GMD.UNIT_MISMATCH, "体积/口径待核实", GMD.SCOPE_BLOCK_STATUS)
     n_hold = len([r for r in plan["rows"] if r["status"] in HOLD])
-    chk("② 未覆盖 == 需计价 − 命中 − 其他状态（待择价/品种/单位/无市本级）",
+    stale = [s for s in HOLD
+             if not any(r["status"] == s for r in plan["rows"])]
+    chk("② 未匹配 == 需计价 − 命中 − 已命中被闸拦下",
         plan["未匹配行"] == plan["需计价行"] - n_ok - n_hold,
-        "%d = %d − %d − %d" % (plan["未匹配行"], plan["需计价行"], n_ok, n_hold))
+        "%d = %d − %d − %d（闸拦 %d 档：%s）"
+        % (plan["未匹配行"], plan["需计价行"], n_ok, n_hold, len(HOLD),
+           "、".join(HOLD)))
+    chk("②b 闸拦词表无过期名（每个名字本次都有行）", not stale,
+        "过期：%s" % ("、".join(stale) if stale else "无"))
 
     # 3 五档合计 == 需计价 − 命中
     chk("③ 五档合计 == 需计价 − 命中",

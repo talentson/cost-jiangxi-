@@ -40,7 +40,8 @@ lo_uno = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lo_uno)
 
 import calc_boq_poc as engine  # noqa: E402
-import caliber_profile as CP   # noqa: E402（表-05 抬头/表尾的单一事实源）
+import caliber_profile as CP
+import proj_summary as _PS   # noqa: E402（表-05 抬头/表尾的单一事实源）
 
 TEMPLATE_DIR = os.path.join(HERE, "template")
 OUT_DIR = os.path.join(WS, "out", "reports")
@@ -111,9 +112,12 @@ def collect():
     mat_rows.sort(key=lambda r: -r["diff_amount"])
 
     # 表-11 总价措施（2013 口径三项，基数 = 定额人工费 + 单价措施人工）
+    # B1／B／O 一律取 project_summary（proj_summary 是唯一实现）；取不到 → None（缺源），
+    # 基数、措施合计、总造价随之不出数——不写 0，也不回落演示常量。
     r = engine.R["2013"]
-    B1 = money(engine.MEASURE_2013["单价措施人工"])
-    base = A1 if A1 else D(0)
+    B1 = _PS.item("B1")
+    B = _PS.item("B")
+    O = _PS.item("O")
     # 重新统计 A1（人工费合计）与 A2
     a1 = D(0)
     a2 = D(0)
@@ -121,22 +125,23 @@ def collect():
         for s in it["subs"]:
             a1 += D(s["up"]["人工费"]) * s["qty"]
             a2 += D(s["up"]["机械费"]) * s["qty"]
-    base = money(a1 + B1)
+    base = None if B1 is None else money(a1 + B1)
     measures = [
         {"name": "安全文明环保费", "rate": D(r["安全文明环保"]), "base": base},
         {"name": "临时设施费", "rate": D(r["临时设施"]), "base": base},
         {"name": "其他总价措施费", "rate": D(r["其他总价措施"]), "base": base},
     ]
     for m in measures:
-        m["amount"] = money(m["base"] * m["rate"] / 100)
-    measures_total = money(sum((m["amount"] for m in measures), D(0)))
-
-    total = money(A + D(engine.MEASURE_2013["单价措施费"]) + measures_total +
-                  money(sum((D(v) for _, v in engine.OTHER_ITEMS), D(0))) + D(0))
+        m["amount"] = None if base is None else money(m["base"] * m["rate"] / 100)
+    measures_total = (None if base is None
+                      else money(sum((m["amount"] for m in measures), D(0))))
+    total = (None if None in (B, O, measures_total)
+             else money(A + B + measures_total + O))
     return {"items": items, "materials": mat_rows, "measures": measures,
             "A": A, "A1": money(a1), "A2": money(a2), "B1": B1,
-            "B": money(engine.MEASURE_2013["单价措施费"]),
+            "B": B, "O": O,
             "measures_total": measures_total, "total_partial": total,
+            "缺源": [k for k, v in (("B", B), ("B1", B1), ("O", O)) if v is None],
             "analyses": analyses}
 
 
@@ -466,8 +471,10 @@ def fill_08(sess, tpl, data):
                    align=(1 if c in (0, 3) else (3 if c >= 4 else None)))
         row += 1
     # 单价措施行
+    _b = data.get("B")
     vals = ["", "011701001001", "单价措施项目（脚手架等）", "项", 1.0,
-            float(data["B"]), float(data["B"])]
+            ("缺源·不出数" if _b is None else float(_b)),
+            ("缺源·不出数" if _b is None else float(_b))]
     for c, v in enumerate(vals):
         cell = sh.getCellByPosition(c, row)
         if isinstance(v, str):
@@ -485,7 +492,10 @@ def fill_08(sess, tpl, data):
     except Exception:
         pass
     a.String = "合计"
-    g.setValue(float(data["A"] + data["B"]))
+    if data.get("B") is None:
+        g.String = "缺源·不出数"        # 单价措施无汇总行 → 合计不成立，不写 A+0
+    else:
+        g.setValue(float(data["A"] + data["B"]))
     g.NumberFormat = _fmt(doc, "#,##0.00")
     for cell in (a, g):
         _style(cell, bold=True, bg=0xF5F5F5, borders=True, align=3)
@@ -522,7 +532,11 @@ def fill_11(sess, tpl, data):
     sh = doc.getSheets().getByIndex(0)
     row = 3
     for i, m in enumerate(data["measures"]):
-        vals = [i + 1, m["name"], float(m["base"]), float(m["rate"]), float(m["amount"])]
+        _blank = "缺源·不出数"
+        vals = [i + 1, m["name"],
+                (float(m["base"]) if m["base"] is not None else _blank),
+                float(m["rate"]),
+                (float(m["amount"]) if m["amount"] is not None else _blank)]
         for c, v in enumerate(vals):
             cell = sh.getCellByPosition(c, row)
             if isinstance(v, str):
@@ -537,7 +551,10 @@ def fill_11(sess, tpl, data):
     b = sh.getCellByPosition(1, row)
     e = sh.getCellByPosition(4, row)
     a.String, b.String = "合计", "总价措施费合计"
-    e.setValue(float(data["measures_total"]))
+    if data.get("measures_total") is None:
+        e.String = "缺源·不出数"        # 基数缺（无单价措施人工汇总行）→ 不出数
+    else:
+        e.setValue(float(data["measures_total"]))
     e.NumberFormat = _fmt(doc, "#,##0.00")
     for cell in (a, b, e):
         _style(cell, bold=True, bg=0xF5F5F5, borders=True)

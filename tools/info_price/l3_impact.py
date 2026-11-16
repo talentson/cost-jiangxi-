@@ -1,8 +1,8 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """L3 分县市表 影响面（只读）：
   ① 2021 八期扫 L3 页（有 OCR blocks 的页用几何+表头判定；无 blocks 的页用库内签名标「疑似」）
   ② p123 库内 28 行 × 等于第几列（1/2/3/4）
-产物：_gate\L3_分县市表_影响面.md、_gate\p123_列对应.csv
+产物：_gate\\L3_分县市表_影响面.md、_gate\\p123_列对应.csv
 """
 import csv, json, os, re, sys
 from collections import Counter, defaultdict
@@ -136,6 +136,6 @@ md += ["", "## 三、定性", "",
        "", "## 四、改法（待用户拍板，本轮不改库）", "",
        "不是补单位，而是**按县市拆行 + 恢复城市归属**：一行材料拆成 4 行、`city` 分别写四县区、"
        "`price_scope='COUNTY_县区'`；同时把 `spec` 里的单位还原到 `unit`。",
-       "影响面：p123 一页 28 行 → 约 104 行；牵动行数、`unusable`、`CITY_UNKNOWN`、以及池级口径（市本级 176/166/10 不含县区，暂不受影响）。"]
+       "影响面：p123 一页 28 行 → 约 104 行；牵动行数、`unusable`、`CITY_UNKNOWN`、以及池级口径（市本级池不含县区，暂不受影响；现行三数见事实表 §2.4，旧值 176/166/10 已作废）。"]
 open(os.path.join(GATE, "L3_分县市表_影响面.md"), "w", encoding="utf-8").write("\n".join(md) + "\n")
 print("-> _gate/L3_分县市表_影响面.md、p123_列对应.csv")

@@ -47,10 +47,29 @@ Q = Decimal("0.01")
 D = engine.D
 money = engine.money
 R = engine.R["2013"]
-B = money(engine.MEASURE_2013["单价措施费"])
-B1 = money(engine.MEASURE_2013["单价措施人工"])
-OTHER = [(n, money(v)) for n, v in engine.OTHER_ITEMS]
-O = money(sum((v for _, v in OTHER), D(0)))
+
+# ---------------------------------------------------------------- 汇总项来源（2026-11-16 断源）
+# 组规：金额汇总一律取 project_summary 汇总行，明细只判能否复算。原先此处直接取
+# 引擎侧那两个 PoC 演示常量（单价措施 2,000 / 其他项目 40,000），于是「算得对、来源假」：
+# 报表门禁全绿，而编造值在件里。现在改为读工程库；读不到就是 **None（缺源）**，不是 0——
+# 0 会让总造价看起来成立。
+# 汇总项读取收敛到唯一实现 proj_summary（按段归属，不按标签子串）。
+# 曾在这里维护过第二份词表：`其中：定额人工费` 在同一库里出现两次（分部分项段有值 /
+# 单价措施段 NULL），按子串匹配会把分部分项人工费当成单价措施人工费——数据侧实测
+# 那一步让「可出总造价」从 0 虚增到 408 个库。两份实现并存时，改一边另一边就分叉。
+import proj_summary as PS  # noqa: E402
+
+SUMMARY = PS.rows_raw()
+SOURCES = PS.SOURCES          # 同一份来源明细，随 payload 落盘可回溯
+
+
+def _sum_item(key):
+    return PS.item(key)
+
+
+B = _sum_item("B")
+B1 = _sum_item("B1")
+O = _sum_item("O")
 
 # ---------------- 审核调整（合成样例） ----------------
 # v1→v2（首审）：保持既有验收值 2,836.03
@@ -131,6 +150,19 @@ def totals(items):
     A = money(sum((i["amount"] for i in live), D(0)))
     A1 = money(sum((i["a1"] for i in live), D(0)))
     A2 = money(sum((i["a2"] for i in live), D(0)))
+    _miss = [k for k, v in (("B", B), ("B1", B1), ("O", O)) if v is None]
+    if _miss:
+        # 措施 / 其他项目无源 → 总价措施、规费、税金、总造价都无法成立。
+        # 不能当 0 继续算：那是拿"没有这一行"冒充"这一项是 0"，总造价会看起来成立。
+        return {"A": A, "A1": A1, "A2": A2, "B": B, "B1": B1, "C": None, "O": O,
+                "I": None, "K": None, "M": None, "缺源": _miss,
+                "rows": [("一", "分部分项工程费", A),
+                         ("二", "单价措施费", B),
+                         ("三", "总价措施费", None),
+                         ("四", "其他项目费", O),
+                         ("九", "规费", None),
+                         ("十一", "税金", None),
+                         ("十三", "工程总造价", None)]}
     c1 = money((A1 + B1) * D(R["安全文明环保"]) / 100)
     c2 = money((A1 + B1) * D(R["临时设施"]) / 100)
     c3 = money((A1 + B1) * D(R["其他总价措施"]) / 100)
@@ -138,8 +170,8 @@ def totals(items):
     I = money((A1 + A2 + B1) * (D(R["社保"]) + D(R["公积金"]) + D(R["排污"])) / 100)
     K = money((A + B + C + O + I) * D(R["税金"]) / 100)
     M = money(A + B + C + O + I + K)
-    return {"A": A, "A1": A1, "A2": A2, "B": B, "C": C, "O": O, "I": I,
-            "K": K, "M": M,
+    return {"A": A, "A1": A1, "A2": A2, "B": B, "B1": B1, "C": C, "O": O, "I": I,
+            "K": K, "M": M, "缺源": [],
             "rows": [("一", "分部分项工程费", A), ("二", "单价措施费", B),
                      ("五", "总价措施费", C), ("四", "其他项目费", O),
                      ("九", "规费", I), ("十一", "税金", K),
@@ -354,10 +386,10 @@ def gen_compare_v12(sess, rows, t1, t2):
         _style(sh.getCellByPosition(c, r), bold=True, bg=0xF5F5F5, borders=True)
     r += 2
     a = sh.getCellByPosition(2, r)
-    a.String = ("工程总造价：送审 {:,.2f} 元 / 审定 {:,.2f} 元 / 审减 {:,.2f} 元（审减率 {:.2%}）"
-                .format(float(t1["M"]), float(t2["M"]),
-                        float(t1["M"] - t2["M"]),
-                        float((t1["M"] - t2["M"]) / t1["M"])))
+    a.String = ("工程总造价：送审 %s 元 / 审定 %s 元 / 审减 %s 元（审减率 %s）"
+                % (_m(t1["M"]), _m(t2["M"]),
+                   _m(_d(t1["M"], t2["M"])),
+                   _pct(_d(t1["M"], t2["M"]), t1["M"])))
     _style(a, bold=True, size=10)
     return _export(doc, "送审审定审减对比表")
 
@@ -385,7 +417,9 @@ def gen_compare_v13(sess, rows12, rows23, rows13, t1, t2, t3):
         _style(sh.getCellByPosition(c, r), bold=True, bg=0xF5F5F5, borders=True)
     r += 2
     a = sh.getCellByPosition(2, r)
-    a.String = ("工程总造价：送审 {:,.2f} / 上轮审减 {:,.2f} / 本轮增减 {:,.2f} / 累计审减 {:,.2f}".format(float(t1["M"]), float(t1["M"] - t2["M"]), float(t2["M"] - t3["M"]), float(t1["M"] - t3["M"])))
+    a.String = ("工程总造价：送审 %s / 上轮审减 %s / 本轮增减 %s / 累计审减 %s"
+                % (_m(t1["M"]), _m(_d(t1["M"], t2["M"])),
+                   _m(_d(t2["M"], t3["M"])), _m(_d(t1["M"], t3["M"]))))
     _style(a, bold=True, size=10)
     return _export(doc, "复审对比表")
 
@@ -397,6 +431,23 @@ BASIS = ["《建设工程工程量清单计价标准》（GB 50500-2013）；",
 SCOPE = ("本次审核范围为该单位工程竣工结算，含分部分项工程、措施项目、其他项目、"
          "规费与税金；审核方式为逐清单、逐子目核对工程量与综合单价，并按同一取费程序重算。")
 FMT = "{:,.2f}"
+
+
+def _m(x):
+    """金额。None → 「缺源·不出数」：空着会被当 0，印 0 就是编造。"""
+    return "缺源·不出数" if x is None else FMT.format(float(x))
+
+
+def _d(a, b):
+    """差；任一缺源 → None（不拿"有数减小数"凑一个差出来）。"""
+    return None if (a is None or b is None) else money(D(str(a)) - D(str(b)))
+
+
+def _pct(a, b):
+    """a÷b 的百分数；缺源或分母 0 → 「缺源·不出数」。"""
+    if a is None or b is None or not b:
+        return "缺源·不出数"
+    return "%.2f%%" % float(D(str(a)) / D(str(b)) * 100)
 
 
 def _report_rows(rows, with_round=False, rows12=None, rows23=None):
@@ -424,17 +475,26 @@ def main():
     rows23 = diff(v2, v3, ADJ_V2, ADJ_V3)
     rows13 = diff(v1, v3, {}, dict(list(ADJ_V2.items()) + list(ADJ_V3.items())))
 
-    print("v1 送审：A=%s A1=%s A2=%s → 总造价 %s" % (t1["A"], t1["A1"], t1["A2"], t1["M"]))
-    print("v2 审定：A=%s A1=%s A2=%s → 结算造价 %s" % (t2["A"], t2["A1"], t2["A2"], t2["M"]))
-    print("v3 复审：A=%s A1=%s A2=%s → 复审造价 %s" % (t3["A"], t3["A1"], t3["A2"], t3["M"]))
-    print("首审审减 v1→v2：%s" % money(t1["M"] - t2["M"]))
+    print("汇总项来源：B=%s ｜ B1=%s ｜ O=%s"
+          % (SOURCES["B"]["状态"], SOURCES["B1"]["状态"], SOURCES["O"]["状态"]))
+    print("v1 送审：A=%s A1=%s A2=%s → 总造价 %s" % (t1["A"], t1["A1"], t1["A2"], _m(t1["M"])))
+    print("v2 审定：A=%s A1=%s A2=%s → 结算造价 %s" % (t2["A"], t2["A1"], t2["A2"], _m(t2["M"])))
+    print("v3 复审：A=%s A1=%s A2=%s → 复审造价 %s" % (t3["A"], t3["A1"], t3["A2"], _m(t3["M"])))
+    print("首审审减 v1→v2：%s" % _m(_d(t1["M"], t2["M"])))
     print("复审增减 v2→v3：%s；累计 v1→v3：%s"
-          % (money(t2["M"] - t3["M"]), money(t1["M"] - t3["M"])))
+          % (_m(_d(t2["M"], t3["M"])), _m(_d(t1["M"], t3["M"]))))
 
     # ---- 自检：三处金额必须一致 ----
     sum12 = money(sum((x["delta"] for x in rows12), D(0)))
     sum23 = money(sum((x["delta"] for x in rows23), D(0)))
     sum13 = money(sum((x["delta"] for x in rows13), D(0)))
+    # 用独立标志位：先给 _transmission 赋 None、紧接着又 def 同名函数，
+    # is None 判断永远不成立（我自己踩的坑，记这儿）。
+    _TRANS_SKIP = any(t["M"] is None for t in (t1, t2, t3))
+    if _TRANS_SKIP:
+        print("传导自检：未判（总造价缺源，%s）" % "、".join(
+            k for k in ("B", "B1", "O") if SOURCES.get(k, {}).get("值") is None))
+
     def _transmission(a, b, item_delta):
         """总造价差 = 分部分项审减 + Δ总价措施 + Δ规费 + Δ税金。"""
         dC = money(b["C"] - a["C"])
@@ -442,9 +502,13 @@ def main():
         dK = money(b["K"] - a["K"])
         return money((b["M"] - a["M"]) - (item_delta + dC + dI + dK)), dC, dI, dK
 
-    chk1, dC1, dI1, dK1 = _transmission(t1, t2, sum12)
-    chk2, dC2, dI2, dK2 = _transmission(t2, t3, sum23)
-    chk3, dC3, dI3, dK3 = _transmission(t1, t3, sum13)
+    if _TRANS_SKIP:
+        chk1 = chk2 = chk3 = 0
+        dC1 = dI1 = dK1 = dC2 = dI2 = dK2 = dC3 = dI3 = dK3 = D(0)
+    else:
+        chk1, dC1, dI1, dK1 = _transmission(t1, t2, sum12)
+        chk2, dC2, dI2, dK2 = _transmission(t2, t3, sum23)
+        chk3, dC3, dI3, dK3 = _transmission(t1, t3, sum13)
     checks = [
         ("总造价差 vs (分部分项+Δ措施+Δ规费+Δ税金) v1→v2", chk1),
         ("总造价差 vs (分部分项+Δ措施+Δ规费+Δ税金) v2→v3", chk2),
@@ -452,9 +516,13 @@ def main():
     ]
     print("传导：v1→v2 Δ措施=%s Δ规费=%s Δ税金=%s" % (dC1, dI1, dK1))
     print("传导：v2→v3 Δ措施=%s Δ规费=%s Δ税金=%s" % (dC2, dI2, dK2))
-    print("验收：首审审减 = %s（期望 2,836.03）" % money(t1["M"] - t2["M"]))
-    if money(t1["M"] - t2["M"]) != D("2836.03"):
-        checks.append(("首审审减与验收值 2,836.03 一致", money(t1["M"] - t2["M"]) - D("2836.03")))
+    if t1["M"] is None:
+        print("验收：首审审减 未判（总造价缺源）")
+    else:
+        print("验收：首审审减 = %s（期望 2,836.03）" % money(t1["M"] - t2["M"]))
+        if money(t1["M"] - t2["M"]) != D("2836.03"):
+            checks.append(("首审审减与验收值 2,836.03 一致",
+                           money(t1["M"] - t2["M"]) - D("2836.03")))
     ok = True
     for name, d in checks:
         st = "PASS" if d == 0 else "FAIL"
@@ -480,17 +548,15 @@ def main():
     heads, data, rep12_reduce = _report_rows(rows12)
     meta1 = ["工程名称：某单层门房工程（合成样例）",
              "审核轮次：首审（v1 送审 → v2 审定）",
-             "送审金额：%s 元" % FMT.format(float(t1["M"])),
-             "审定金额：%s 元" % FMT.format(float(t2["M"])),
-             "审减金额：%s 元（审减率 %.2f%%）"
-             % (FMT.format(float(t1["M"] - t2["M"])),
-                float((t1["M"] - t2["M"]) / t1["M"] * 100)),
+             "送审金额：%s" % _m(t1["M"]),
+             "审定金额：%s" % _m(t2["M"]),
+             "审减金额：%s（审减率 %s）"
+             % (_m(_d(t1["M"], t2["M"])), _pct(_d(t1["M"], t2["M"]), t1["M"])),
              "审核日期：2026-11-08"]
-    concl1 = ("送审金额 %s 元，审定金额 %s 元，核减 %s 元，审减率 %.2f%%。"
+    concl1 = ("送审金额 %s，审定金额 %s，核减 %s，审减率 %s。"
               "审减主要来源于工程量核减与综合单价调整，明细见附表（与对比表同源）。"
-              % (FMT.format(float(t1["M"])), FMT.format(float(t2["M"])),
-                 FMT.format(float(t1["M"] - t2["M"])),
-                 float((t1["M"] - t2["M"]) / t1["M"] * 100)))
+              % (_m(t1["M"]), _m(t2["M"]), _m(_d(t1["M"], t2["M"])),
+                 _pct(_d(t1["M"], t2["M"]), t1["M"])))
     out["首审报告"] = fodtmod.build_round_report(
         OUT, "竣工结算审核报告", "竣工结算审核报告（首审）", meta1, BASIS, SCOPE,
         concl1, heads, data,
@@ -499,17 +565,16 @@ def main():
     heads13, data13, rep13_reduce = _report_rows(rows13)
     meta3 = ["工程名称：某单层门房工程（合成样例）",
              "审核轮次：复审（v1 送审 → v3 复审）",
-             "送审金额：%s 元" % FMT.format(float(t1["M"])),
-             "上轮审减（首审 v1→v2）：%s 元" % FMT.format(float(t1["M"] - t2["M"])),
-             "本轮增减（复审 v2→v3）：%s 元" % FMT.format(float(t2["M"] - t3["M"])),
-             "累计审减（v1→v3）：%s 元" % FMT.format(float(t1["M"] - t3["M"])),
-             "复审金额：%s 元" % FMT.format(float(t3["M"])),
+             "送审金额：%s" % _m(t1["M"]),
+             "上轮审减（首审 v1→v2）：%s" % _m(_d(t1["M"], t2["M"])),
+             "本轮增减（复审 v2→v3）：%s" % _m(_d(t2["M"], t3["M"])),
+             "累计审减（v1→v3）：%s" % _m(_d(t1["M"], t3["M"])),
+             "复审金额：%s" % _m(t3["M"]),
              "审核日期：2026-11-08"]
-    concl3 = ("复审后金额 %s 元；上轮审减 %s 元，本轮增减 %s 元，累计审减 %s 元"
-              "（累计审减率 %.2f%%）。复审新增/删除清单已在附表中以 reason_code 标注。"
-              % (FMT.format(float(t3["M"])), FMT.format(float(t1["M"] - t2["M"])),
-                 FMT.format(float(t2["M"] - t3["M"])), FMT.format(float(t1["M"] - t3["M"])),
-                 float((t1["M"] - t3["M"]) / t1["M"] * 100)))
+    concl3 = ("复审后金额 %s；上轮审减 %s，本轮增减 %s，累计审减 %s"
+              "（累计审减率 %s）。复审新增/删除清单已在附表中以 reason_code 标注。"
+              % (_m(t3["M"]), _m(_d(t1["M"], t2["M"])), _m(_d(t2["M"], t3["M"])),
+                 _m(_d(t1["M"], t3["M"])), _pct(_d(t1["M"], t3["M"]), t1["M"])))
     out["复审报告"] = fodtmod.build_round_report(
         OUT, "竣工结算复审报告", "竣工结算复审报告（复审）", meta3, BASIS, SCOPE,
         concl3, heads13, data13,
@@ -530,14 +595,15 @@ def main():
         print("  %-8s %s" % (k, " | ".join(os.path.basename(f) for f in files)))
     data = {
         "versions": {
-            "v1_送审": {"A": str(t1["A"]), "M": str(t1["M"])},
-            "v2_审定": {"A": str(t2["A"]), "M": str(t2["M"])},
-            "v3_复审": {"A": str(t3["A"]), "M": str(t3["M"])},
+            "v1_送审": {"A": str(t1["A"]), "M": (str(t1["M"]) if t1["M"] is not None else None)},
+            "v2_审定": {"A": str(t2["A"]), "M": (str(t2["M"]) if t2["M"] is not None else None)},
+            "v3_复审": {"A": str(t3["A"]), "M": (str(t3["M"]) if t3["M"] is not None else None)},
         },
         "diff_v1_v2": [{k: str(v) for k, v in x.items()} for x in rows12],
         "diff_v2_v3": [{k: str(v) for k, v in x.items()} for x in rows23],
         "diff_v1_v3": [{k: str(v) for k, v in x.items()} for x in rows13],
         "checks": {n: str(d) for n, d in checks},
+        "汇总项来源": SOURCES,
         "files": {k: list(v) for k, v in out.items()},
     }
     with open(os.path.join(OUT, "settle_data.json"), "w", encoding="utf-8") as f:

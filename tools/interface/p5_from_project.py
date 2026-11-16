@@ -484,6 +484,51 @@ def _export_direct(proj_row, d, out_dir):
     return 0 if good else 1
 
 
+def read_summary(proj_dir):
+    """从 project.db 的 project_summary 取 O/B/B1（组规：汇总金额只取汇总行）。
+
+    返回 (summary, 是否有源)。无该表或无行 → 各项 0 + sources 标无源，且 has=False。
+    """
+    db = os.path.join(proj_dir, "project.db")
+    summary = {"O": "0", "B": "0", "B1": "0", "other": [],
+               "sources": {"其他项目": "无源", "单价措施": "无源", "单价措施人工额": "无源"}}
+    if not os.path.exists(db):
+        return summary, False
+    con = sqlite3.connect(db)
+    con.row_factory = sqlite3.Row
+    try:
+        tabs = [r[0] for r in con.execute("select name from sqlite_master where type='table'")]
+        if "project_summary" not in tabs:
+            return summary, False
+        rows = [(str(r["label"] or ""), r["amount"]) for r in
+                con.execute("select label,amount from project_summary order by id")]
+    finally:
+        con.close()
+    if not rows:
+        return summary, False
+
+    def _pick(*needles):
+        for lab, amt in rows:
+            if all(n in lab for n in needles) and amt is not None:
+                return str(amt), lab
+        return None, None
+
+    o, o_lab = _pick("其他项目")
+    b, b_lab = _pick("单价措施")
+    b1, b1_lab = _pick("单价措施", "人工")
+    if o is not None:
+        summary["O"] = o
+        summary["sources"]["其他项目"] = "有源"
+        summary["other"] = [(o_lab, o)]
+    if b is not None:
+        summary["B"] = b
+        summary["sources"]["单价措施"] = "有源"
+    if b1 is not None:
+        summary["B1"] = b1
+        summary["sources"]["单价措施人工额"] = "有源"
+    return summary, True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
@@ -535,8 +580,17 @@ def main():
         print("WARN 未组价清单（不导出，请先 add-quota）：%s" % ",".join(missing))
     rows = engine_rows(priced, regime)
 
+    # 组规：总造价必须能追到 project_summary。无汇总行 → 缺源即拒出，绝不凭演示常量凑数。
+    summary, has_src = read_summary(a.dir)
+    if not has_src:
+        print("ERROR 缺源即拒出：project.db 无 project_summary 汇总行，"
+              "总造价无从追溯（不出总造价、不导电子标书）；"
+              "本批只能作缺源试算件", file=sys.stderr)
+        print("TOTAL_UNVERIFIED 缺源·不出数；O/B/B1 均未取到汇总行", file=sys.stderr)
+        raise SystemExit(2)
+
     tag = "2017简易" if regime == "2013j" else "2017一般"
-    root, meta = P5.build(tag, regime, items=rows, features={})
+    root, meta = P5.build(tag, regime, items=rows, features={}, summary=summary)
     # 项目信息覆盖
     bi = root.find(".//工程描述/基本信息")
     if bi is not None:

@@ -92,7 +92,7 @@ def fill_sum_price(el, vals, text, suffix="合价"):
     el.set("人工费价差", m2(vals.get("人工费调整", 0)))
 
 
-def build(tag, regime, items=None, features=None):
+def build(tag, regime, items=None, features=None, summary=None):
     gen = base.Gen(XSD_V35)
     root = gen.build()
     if items is None:
@@ -106,7 +106,15 @@ def build(tag, regime, items=None, features=None):
                                for i in items for s in i["组价"]), C.D(0)))
         A2 = C.money(sum((C.D(s["构成"]["机械费"]) * C.D(s["子目工程量"])
                            for i in items for s in i["组价"]), C.D(0)))
-    res = C.summarize(regime, A, A1, A1_adj, A2)
+    # O/B/B1 一律由调用方传入（读 project_summary）；取不到就是 0 + 缺源。
+    # 不得回落到 calc_boq_poc 的演示常量（单价措施费/其他项目明细）——2026-11-16 断源。
+    summ = summary or {}
+    _sources = summ.get("sources") or {"其他项目": "无源", "单价措施": "无源",
+                                       "单价措施人工额": "无源"}
+    res = C.summarize(regime, A, A1, A1_adj, A2,
+                      O=C.money(C.D(str(summ.get("O", 0)))),
+                      B=C.money(C.D(str(summ.get("B", 0)))),
+                      other=summ.get("other") or [], sources=_sources)
     r = C.R[regime]
     A, B, CC, O, I, K, M = (res["A"], res["B"], res["C"], res["O"],
                             res["I"], res["K"], res["total"])
@@ -226,7 +234,7 @@ def build(tag, regime, items=None, features=None):
         fill_sum_price(kid(e, "综合合价"), {}, amount)
         measure_rows.append({"编码": code, "类型": ptype, "名称": name, "金额": m2(amount)})
 
-    b1 = C.money(C.MEASURE_2013["单价措施人工"])
+    b1 = C.money(C.D(str((summary or {}).get("B1", 0))))   # 单价措施人工：无源=0
     add_measure("CS-01", "单价", "单价措施费（2013 口径 B）", "直接费", 0, 0, B)
     add_measure("CS-02", "总价", "安全文明环保措施费（2013 口径合并项）", "人工费",
                 D(A1) + b1, r["安全文明环保"], C.money((A1 + b1) * D(r["安全文明环保"]) / 100))

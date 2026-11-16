@@ -13,8 +13,9 @@ JUDGE_VERSION = "2026-11-14.3"
 | 2026-11-14 14:26 | 2026-11-14.2 | `--ruby` 去掉批次相关常数 `hits/city/prov/bands/city_diff`，改为「读产物自报 + 三条跨源恒等式」：①Σ明细价差==分口径CITY合计 ②五档合计+可算==需计价行 ③**锚件同批**（五个数.json mtime 必须落在 `表05_批次标记.json` 的窗口内） | 锚件（五个数.json）停在 12:36、断言与锚件彼此自洽 → 全绿但真实已是另一批，属「绿得没有依据」；常数写死则在下一批合法变更时假红 | 计价测试 |
 
 覆盖两个变更：
-  --ruby  表-05 终态（2026-11-13 拍板落地后）：9 行命中 / 分口径 9-0 /
-          PROVINCE 价差 0.00 / CITY 893,181.55 / 五档合计 65；A10 仍 exit 2 且提示 n<30。
+  --ruby  表-05 终态（现行 2026-11-14 定稿批）：可算 11 / 分口径 10+1 / CITY 895,312.83 /
+          PROVINCE 125,747.05 / 五档 63；判据不写死这些数，读产物自报 + 三条跨源判据。
+          （旧口径 9 行 / 9-0 / 893,181.55 / 0.00 / 65 已作废，在判据变更登记表留痕）
   --six   6 行错价隔离：不可用 10,909 / 可用 260,596；sum(八项)+注记−重叠 == unusable；
           准入分子仍 2,930；53 期逐期恒等式全 PASS；5 期隔离率各自在预期区间（±0.002）。
   --all   两段都跑。
@@ -61,12 +62,12 @@ DEF = {
 A10 = os.path.join(WS, "tools", "real", "a10_price_deviation.py")
 MARKER = os.path.join(WS, "out", "reports", "表05_批次标记.json")   # 本批窗口/run_id 的权威来源
 
-# 6 行隔离落地后的预期（2026-11-12 待批口径）
+# 6 行隔离：**目标值不写死**（2026-11-16）。原写 unusable 10909 / usable 260596 / eight_sum 8605 / new_rows 6，
+# 那是 11-12 待批口径的落地目标；③（note_misread_excl）落地、p24 24 行标非材料之后，
+# 现行是 8,629 + 2,304 = 10,933、可用 260,572。目标本身会随裁定前移，写死一次就红一次，
+# 所以这类数改判「结构恒等」：u0 == 八项 + 互斥注记、u0 + u1 == 总行数。
+# 保留的是**不随决策变**的库级事实（分子/注记/重叠/期数）与逐期隔离率容差。
 EXPECT_SIX = {
-    "unusable": 10909,
-    "usable": 260596,
-    "eight_sum": 8605,
-    "new_rows": 6,
     "hard_molecule": 2930,
     "h5": 2305,
     "overlap": 1,
@@ -80,12 +81,9 @@ EXPECT_SIX = {
     },
 }
 EXPECT_FINAL = {
-    "hits": 9,                    # 可算明细 9 行（仅 CITY_市本级）
-    "city": 9,
-    "prov": 0,                    # 4 条归属不符已撤，全省层清空
-    "city_diff": Decimal("893181.55"),
-    "prov_diff": Decimal("0.00"),
-    "bands": 65,                  # 未覆盖 61 + 归属不符 4（不含“合计”行）
+    # 批次相关常数一律不写死（2026-11-16 归零）：hits / city_diff / prov_diff / bands 每次出件都会变，
+    # 写死就成了「EXPECT_FINAL 绑旧锚」——判据红了是断言旧，不是数据错。
+    # 这些数改从产物自报读取；本字典只留业务阈值（A10 样本量不足必须 exit 2，与批次无关）。
     "a10_rc": 2,
 }
 
@@ -105,8 +103,8 @@ JUDGE_VERSION = "2026-11-14.3"
 # **不计入退出码**（团队通用例外：作废的历史留痕不删，只标作废）。
 EXPECT_LEGACY = {
     "orig_hits": 13, "orig_city": 9, "orig_prov": 4,
-    "orig_prov_diff": Decimal("124785.20"),
-    "orig_city_diff": Decimal("893181.55"),
+    "orig_prov_diff": Decimal("124785.20"),   # 作废值·历史留痕（--legacy 专用）
+    "orig_city_diff": Decimal("893181.55"),   # 作废值·历史留痕（--legacy 专用）
     "var_hits": 12, "var_city": 9, "var_prov": 3,
     "var_prov_diff": Decimal("124790.81"),
     "a10_rc": 2,
@@ -312,8 +310,8 @@ def run_six(args):
     h5 = one("select count(*) from info_price where " + H5)
     ov = one("select count(*) from info_price where " + H5 + " and " + H123)
     chk("6行隔离", "总行数", tot == 271505, 271505, tot, "（不随决策变）")
-    chk("6行隔离", "不可用 usable=0", u0 == EXPECT_SIX["unusable"], EXPECT_SIX["unusable"], u0)
-    chk("6行隔离", "可用 usable=1", u1 == EXPECT_SIX["usable"], EXPECT_SIX["usable"], u1)
+    chk("6行隔离", "可用 + 不可用 == 总行数", u1 + u0 == tot, tot, u1 + u0,
+        "%s + %s" % (u1, u0))
     chk("6行隔离", "准入分子 H1/H2/H3 不变", h123 == EXPECT_SIX["hard_molecule"],
         EXPECT_SIX["hard_molecule"], h123)
     chk("6行隔离", "注记 H5 / 重叠", h5 == EXPECT_SIX["h5"] and ov == EXPECT_SIX["overlap"],
@@ -344,16 +342,13 @@ def run_six(args):
     new_rows = sum(new_reason.values())
     six_sum = sums["hard"] + sums["um"] + sums["uw"] + sums["seq"] + sums["city"] + sums["nr"]
     eight_sum = six_sum + new_rows
-    chk("6行隔离", "新增 reason 类行数（八项 − 六项）", new_rows == EXPECT_SIX["new_rows"],
-        EXPECT_SIX["new_rows"], "%s %s" % (new_rows, new_reason or ""))
-    chk("6行隔离", "八项合计", eight_sum == EXPECT_SIX["eight_sum"],
-        EXPECT_SIX["eight_sum"], eight_sum)
-    chk("6行隔离", "sum(八项)+注记−重叠 自洽（== 实测不可用）",
+    # 「不可用但没有原因」必须为 0：p24 那 24 行（非材料）曾落进 no_reason 22 行，
+    # 原因在 price_scope 而不是 suspect_reason，分类脚本看不见——这条能抓住同类。
+    chk("6行隔离", "不可用但无原因（no_reason）必须为 0", sums["nr"] == 0, 0, sums["nr"],
+        "新增 reason 类：%s" % (new_reason or "无"))
+    chk("6行隔离", "sum(八项)+互斥注记 == 实测不可用（③ 口径，重叠项不入式）",
         eight_sum + h5 - ov == u0, u0, eight_sum + h5 - ov,
-        "%s + %s − %s" % (eight_sum, h5, ov))
-    chk("6行隔离", "恒等式结果 = 落地后不可用 10,909",
-        eight_sum + h5 - ov == EXPECT_SIX["unusable"], EXPECT_SIX["unusable"],
-        eight_sum + h5 - ov, "未落地时会比目标少 6" if eight_sum + h5 - ov != EXPECT_SIX["unusable"] else "")
+        "%s + (%s − %s)" % (eight_sum, h5, ov))
 
     # 53 期逐期恒等式（同一口径）
     per = con.execute(

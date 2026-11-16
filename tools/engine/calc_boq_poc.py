@@ -144,6 +144,8 @@ FEATURE_RULES = [
      "note": "无对应标准换算/子目规则 → 需人工确认（显式提示，不静默）"},
 ]
 
+# ⚠ PoC 演示常量（2026-11-16）：**生产链路禁止引用**。summarize() 已改为必须显式传 O/B，
+# 引用本常量的调用方等于把编造金额写进真实工程。仅 __main__ 演示与历史对照可用。
 OTHER_ITEMS = [("暂列金额", "20000"), ("专业工程暂估价", "15000"),
                ("计日工", "3000"), ("总承包服务费", "1200"), ("其他项目", "800")]
 # 2013 第五行是招标代理费，2024 第五行是合同约定的其他项目；金额同用 800
@@ -382,14 +384,50 @@ def build(regime):
 
 
 # ---------------- 汇总（两套口径 × 一般/简易） ----------------
-def summarize(regime, A, A1, A1_adj, A2):
+def _assert_rows_sum(total, rows):
+    """Σ(组成行) 必须等于 total。加不出来的 total 一律拒绝（2026-11-16 事故后立）。"""
+    body = sum((D(v) for _c, n, v in rows if "总造价" not in str(n)), D(0))
+    if money(body) != money(total):
+        raise ValueError("Σ组成行 %s ≠ 总造价 %s：rows 与 total 不自洽，拒绝写库"
+                         % (money(body), money(total)))
+
+
+def summarize(regime, A, A1, A1_adj, A2, O=None, B=None, other=None, sources=None, B1=None):
+    """汇总取费。
+
+    **O（其他项目费）/ B（单价措施费）必须由调用方给出**：工程无源就传 0 并在 sources 里写
+    「无源」，本函数**不得**引用 OTHER_ITEMS / MEASURE_2013 —— 那两个是 PoC 演示常量，
+    2026-11-16 曾把 20,000+15,000+3,000+1,200+800=42,000 与 2,000 编进真实工程的 total。
+    返回前断言 Σ组成行 == total。
+    """
+    if O is None or B is None:
+        raise ValueError("summarize 必须显式给 O/B（其他项目费/单价措施费）；"
+                         "无源请传 0 并置 sources['x']='无源'，不得回落 PoC 常量")
     r = R[regime]
-    other = [(n, money(v)) for n, v in OTHER_ITEMS]
-    O = money(sum((v for _, v in other), D(0)))
-    zy_tax = dict(other)["专业工程暂估价"]
+    other = [(n, money(v)) for n, v in (other or [])]
+    O = money(O)
+    B = money(B)
+    zy_tax = money(dict(other).get("专业工程暂估价", 0))
+    # sources 的 value 只许是「有源 / 无源」——数值一律走参数（2026-11-16 硬约束）。
+    bad = [k for k, v in (sources or {}).items() if v not in ("有源", "无源")]
+    if bad:
+        raise ValueError("sources 只许装语义值（有源/无源），检到数值通道：%s" % bad)
+    缺源 = [k for k, v in (sources or {}).items() if v == "无源"]
+    if not other and "其他项目" not in 缺源:
+        缺源.append("其他项目明细（无源 → 0）")
     if regime.startswith("2013"):
-        B = money(MEASURE_2013["单价措施费"])
-        B1 = money(MEASURE_2013["单价措施人工"])
+        if B1 is None:
+            # 「单价措施人工费」行缺失 → 措施与规费的基数不成立 → C/I/K/M 不出数。
+            # 不能把 B1 当 0：单价措施费里必然含人工，当 0 会低估且缺源检测不触发。
+            缺源.append("单价措施人工（B1）")
+            rows = [("一", "分部分项工程费", str(A)), ("二", "单价措施费", str(B)),
+                    ("五", "总价措施费", None), ("四", "其他项目费（五类）", str(O)),
+                    ("九", "规费", None), ("十一", "税金(简易 3%+附加/一般 9%)", None),
+                    ("十三", "工程总造价", None)]
+            return {"rows": rows, "total": None, "A": A, "B": B, "C": None, "O": O,
+                    "I": None, "K": None, "other": other, "缺源": 缺源, "明细": None,
+                    "rows_sum": None, "B1": None}
+        B1 = money(B1)
         c1 = money((A1 + B1) * D(r["安全文明环保"]) / 100)
         c2 = money((A1 + B1) * D(r["临时设施"]) / 100)
         c3 = money((A1 + B1) * D(r["其他总价措施"]) / 100)
@@ -404,8 +442,27 @@ def summarize(regime, A, A1, A1_adj, A2):
                 ("五", "总价措施费", str(C)), ("四", "其他项目费（五类）", str(O)),
                 ("九", "规费", str(I)), ("十一", "税金(简易 3%+附加/一般 9%)", str(K)),
                 ("十三", "工程总造价", str(M))]
+        _assert_rows_sum(M, rows)
+        # 差额分解：让每个派生金额自己报「基数、费率、金额」，下游不必也不许重算第二份。
+        明细 = {
+            "C 总价措施费": {"基数": str(money(A1 + B1)),
+                          "基数构成": {"人工费 A1": str(money(A1)),
+                                     "单价措施人工 B1": str(money(B1))},
+                          "构成": {"安全文明环保": str(r["安全文明环保"]),
+                                 "临时设施": str(r["临时设施"]),
+                                 "其他总价措施": str(r["其他总价措施"])},
+                          "金额": str(C)},
+            "I 规费": {"基数": str(money(A1 + A2 + B1)),
+                      "基数构成": {"人工费 A1": str(money(A1)), "机械费 A2": str(money(A2)),
+                                 "单价措施人工 B1": str(money(B1))},
+                      "构成": {"社保": str(r["社保"]), "公积金": str(r["公积金"]),
+                             "排污": str(r["排污"])}, "金额": str(I)},
+            "K 税金": {"基数": str(money(A + B + C + O + I)), "费率": str(r["税金"]),
+                      "金额": str(K)},
+        }
         return {"rows": rows, "total": M, "A": A, "B": B, "C": C, "O": O, "I": I,
-                "K": K, "other": other}
+                "K": K, "other": other, "缺源": 缺源, "明细": 明细, "B1": str(B1),
+                "rows_sum": str(sum((D(v) for _c, n, v in rows if "总造价" not in n), D(0)))}
     m1 = money(A1 * D(r["安全生产"]) / 100)
     m2 = money(A1 * D(r["文明施工"]) / 100)
     m3 = money(A1 * D(r["环境保护"]) / 100)
@@ -418,8 +475,19 @@ def summarize(regime, A, A1, A1_adj, A2):
             ("3", "其他项目费合计（五类）", str(O)),
             ("4", "增值税(计税基数扣 3.2 专业暂估)", str(V)),
             ("5", "工程总造价", str(total))]
+    _assert_rows_sum(total, rows)
+    明细 = {
+        "2 措施项目费": {"基数": str(A1),
+                        "构成": {"安全生产": str(r["安全生产"]), "文明施工": str(r["文明施工"]),
+                               "环境保护": str(r["环境保护"]), "临时设施": str(r["临时设施"])},
+                        "金额": str(M2)},
+        "4 增值税": {"基数": str(taxable), "费率": str(r["增值税"]), "金额": str(V)},
+    }
     return {"rows": rows, "total": total, "A": A, "M": M2, "O": O, "V": V,
-            "m1": m1, "m2": m2, "m3": m3, "m4": m4, "taxable": taxable, "other": other}
+            "明细": 明细,
+            "m1": m1, "m2": m2, "m3": m3, "m4": m4, "taxable": taxable, "other": other,
+            "缺源": 缺源,
+            "rows_sum": str(sum((D(v) for _c, n, v in rows if "总造价" not in str(n)), D(0)))}
 
 
 def unbalanced(ref_items, quote_items):
@@ -445,8 +513,15 @@ def unbalanced(ref_items, quote_items):
 def main():
     combos = [("2017一般", "2013"), ("2017简易", "2013j"),
               ("2024一般", "2024"), ("2024简易", "2024j")]
-    result = {"换算口径": "std_conv_struct 7,366 条（规则内容有效）；sid 非定额子目 ID → conv_norm_link/覆盖率作废，不引用任何覆盖率数字；"
-                       "material_swap_pool 7,694 族/35,743 成员（563 族缺价）"}
+    result = {
+        # 本文件是 P2 验收样例，total 由 OTHER_ITEMS / MEASURE_2013 两个**演示常量**派生，
+        # 不对应任何真实工程的 project_summary。这两个键必须在文件头（扫描器按文件头 800
+        # 字符认定快照件），否则 140,092.10 / 140,054.42 会被判成对外件残留编造值。
+        "快照时间": __import__("time").strftime("%Y-%m-%d %H:%M:%S"),
+        "性质": ("PoC 演示件：金额由 OTHER_ITEMS / MEASURE_2013 演示常量派生，"
+               "无 project_summary 支撑；仅作历史对照，不得作为工程结论引用"),
+        "换算口径": "std_conv_struct 7,366 条（规则内容有效）；sid 非定额子目 ID → conv_norm_link/覆盖率作废，不引用任何覆盖率数字；"
+                    "material_swap_pool 7,694 族/35,743 成员（563 族缺价）"}
     base_ref = None
     print("=" * 112)
     print("【验收矩阵】10 条清单 / 三源六实例换算 / 四套计税")
@@ -454,7 +529,15 @@ def main():
         items, A, A1, A1_adj, A2, conv_report = build(regime)
         if BUILD_WARNINGS:
             print("  WARN " + "；".join(BUILD_WARNINGS))
-        res = summarize(regime, A, A1, A1_adj, A2)
+        # O/B/B1 必须显式给（summarize 2026-11-16 起的签名）。本 __main__ 是 PoC 演示，
+        # 用的是 OTHER_ITEMS / MEASURE_2013 这两个演示常量——生产链路一律不走这里。
+        _O = sum((D(v) for _n, v in OTHER_ITEMS), D(0))
+        _B = D(MEASURE_2013["单价措施费"])
+        _B1 = D(MEASURE_2013["单价措施人工"])
+        res = summarize(regime, A, A1, A1_adj, A2, O=_O, B=_B, B1=_B1,
+                        other=OTHER_ITEMS,
+                        sources={"其他项目": "有源", "单价措施": "有源",
+                                 "单价措施人工": "有源"})
         if tag == "2017一般":
             base_ref = items
             print("\n-- 项目特征驱动（命中 / 未命中，未命中显式提示）--")

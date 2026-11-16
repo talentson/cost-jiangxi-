@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.join(WS, "tools", "engine"))
 
 import calc_boq_poc as engine  # noqa: E402
 import direct_source  # noqa: E402
+import quota_lib  # noqa: E402
 
 D = engine.D
 money = engine.money
@@ -56,7 +57,8 @@ CREATE TABLE IF NOT EXISTS conversion_instance(
   id INTEGER PRIMARY KEY, item_id INTEGER, cv_id TEXT, quota_code TEXT,
   status TEXT DEFAULT 'active');
 CREATE TABLE IF NOT EXISTS fee_result(
-  id INTEGER PRIMARY KEY, regime TEXT, payload TEXT, total NUMERIC, created_at TEXT);
+  id INTEGER PRIMARY KEY, regime TEXT, payload TEXT, total NUMERIC, created_at TEXT,
+  last_log_id INTEGER);
 """
 
 TAX_UNCONFIRMED_MSG = (
@@ -72,7 +74,21 @@ def _ensure_schema(con):
     for col in ("tax_confirmed_by", "tax_confirmed_at", "tax_basis"):
         if col not in cols:
             con.execute("alter table project add column %s TEXT" % col)
+    # fee_result 记「写这一行时最新的编辑日志 id」：相邻两行 total 之差因此可精确归因到
+    # (log_before, log_after] 这段日志区间，而不是笼统的「两次取费之间的所有改动」。
+    fcols = {d[1] for d in con.execute("pragma table_info(fee_result)")}
+    if "last_log_id" not in fcols:
+        con.execute("alter table fee_result add column last_log_id INTEGER")
     con.commit()
+
+
+def _last_log_id(con):
+    """写 fee_result 时记下当时最新编辑日志 id；无日志表/无行 → None（不猜）。"""
+    try:
+        r = con.execute("select max(id) from operation_log").fetchone()
+        return r[0] if r and r[0] is not None else None
+    except sqlite3.OperationalError:
+        return None
 
 
 def require_tax_confirmed(con):
@@ -124,14 +140,27 @@ def cmd_init(a):
         con.execute("insert into project(name,boq_standard,tax_method,created_at)"
                     " values(?,?,?,datetime('now'))",
                     (a.name, a.boq, a.tax))
+    cls = getattr(a, "classification", "") or ""
+    if cls:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(project)")]
+        if "classification_id" not in cols:
+            con.execute("ALTER TABLE project ADD COLUMN classification_id TEXT")
+        con.execute("update project set classification_id=? where id=(select min(id) from project)",
+                    (cls,))
     con.commit()
     con.close()
-    print("OK init dir=%s name=%s boq=%s tax=%s" % (a.dir, a.name, a.boq, a.tax))
+    print("OK init dir=%s name=%s boq=%s tax=%s classification=%s"
+          % (a.dir, a.name, a.boq, a.tax, cls or "未登记"))
     return 0
 
 
 def _parse_comps(text):
-    """'DE01:0.01|DE11:0.01' → [(DE01,0.01),(DE11,0.01)]"""
+    """'DE01:0.01|DE11:0.01' → [(DE01,0.01),(DE11,0.01)]
+
+    含量必须是数字，在这里就挡：2026-11-16 实测传 'A6-29:2,A6-157:1'（逗号当分隔符）时，
+    content='2,A6-157:1' 一路带到 _engine_amount_ex 才抛 decimal.InvalidOperation，
+    界面表现为 HTTP 500 —— 输入错不该以栈的形式交出去。
+    """
     out = []
     for part in (text or "").split("|"):
         part = part.strip()
@@ -141,7 +170,16 @@ def _parse_comps(text):
             code, content = part.split(":", 1)
         else:
             code, content = part, "1"
-        out.append((code.strip(), content.strip()))
+        code, content = code.strip(), content.strip()
+        if not code:
+            raise SystemExit("组价格式错误：%r 缺定额编号（格式 定额:含量，多个用 | 分隔）" % part)
+        try:
+            Decimal(content)
+        except Exception:
+            hint = "（多个组价请用 | 分隔，不是逗号）" if ("," in content or "，" in content) else ""
+            raise SystemExit("组价格式错误：定额 %s 的含量 %r 不是数字%s"
+                             % (code, content, hint))
+        out.append((code, content))
     return out
 
 
@@ -153,11 +191,16 @@ def cmd_import(a):
             code = (r.get("编码") or "").strip()
             if not code:
                 continue
-            con.execute("insert or replace into boq_item(code,name,unit,qty) values(?,?,?,?)",
+            # 幂等：boq_item 的 code 没有唯一键，`insert or replace` 会追加一行而不是覆盖，
+            # 于是重复导入时子目与换算成倍累积（2026-11-16 实测：第二次导入 11→22）。
+            # 正确做法：先按 code 删旧清单及其从属行，再插入新的。
+            for old_row in con.execute("select id from boq_item where code=?", (code,)).fetchall():
+                con.execute("delete from boq_subitem where item_id=?", (old_row[0],))
+                con.execute("delete from conversion_instance where item_id=?", (old_row[0],))
+                con.execute("delete from boq_item where id=?", (old_row[0],))
+            con.execute("insert into boq_item(code,name,unit,qty) values(?,?,?,?)",
                         (code, r.get("名称", ""), r.get("单位", ""), r.get("工程量", "0")))
             item_id = con.execute("select id from boq_item where code=?", (code,)).fetchone()[0]
-            con.execute("delete from boq_subitem where item_id=?", (item_id,))
-            con.execute("delete from conversion_instance where item_id=?", (item_id,))
             n_item += 1
             for q, content in _parse_comps(r.get("组价")):
                 con.execute("insert into boq_subitem(item_id,quota_code,content) values(?,?,?)",
@@ -207,15 +250,80 @@ def _ensure_import_schema(con):
     """)
 
 
+def _parse_gbq_xls(path):
+    """GBQ4 导出 .xls → 与 engine/boq_xlsx.parse() 同形状的 r。
+
+    解析复用（不重写）：
+      tools/import_/gbq_xls.py     BIFF8 记录链 → cells → to_rows
+      tools/import_/gccp_xlsx.py   read_bill_rows（表头定位＋分节＋编码判定，唯一实现）
+    本函数只做「行列表 → boq 条目字典」这一层适配。
+    """
+    import importlib.util
+
+    def _load(name, rel):
+        spec = importlib.util.spec_from_file_location(name, os.path.join(WS, rel))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    if WS not in sys.path:          # gccp_xlsx 用 `from tools.model.project import ...`
+        sys.path.insert(0, WS)
+    gx = _load("gbq_xls", os.path.join("tools", "import_", "gbq_xls.py"))
+    cx = _load("gccp_xlsx", os.path.join("tools", "import_", "gccp_xlsx.py"))
+    cells = gx.read_xls(path)
+    rows, nr, nc = gx.to_rows(cells)
+    sections = cx.read_bill_rows(rows)
+
+    boq, total, bad_price, bad_code = [], 0, 0, 0
+    seq = 0
+    for sec in sections:
+        for b in sec.bills:
+            seq += 1
+            qty = b.qty
+            price = b.price
+            amount = b.amount
+            amount_calc = (qty * price) if (qty is not None and price is not None) else None
+            diff = None
+            if amount is not None and amount_calc is not None and (amount or amount_calc):
+                diff = amount - amount_calc
+            code_ok = bool(cx.CODE_RE.match(b.code or ""))
+            if not code_ok:
+                bad_code += 1
+            if not price:
+                bad_price += 1
+            total += amount or 0
+            def _f(v):
+                return None if v is None else float(v)
+
+            boq.append({"code": b.code, "name": b.name, "feature": b.feature,
+                        "unit": b.unit, "qty": _f(qty), "price": _f(price), "amount": _f(amount),
+                        "amount_calc": _f(amount_calc), "amount_diff": _f(diff),
+                        "code_ok": code_ok, "row": seq, "section": sec.name})
+    return {"sheets": {"表-08": {"type": "清单表", "header_row": 0,
+                                 "source": "gbq-xls", "rows": nr, "cols": nc}},
+            "boq": boq,
+            "checks": {"collect_sheets": ["表-08"], "bad_price_rows": bad_price,
+                       "bad_code_rows": bad_code, "total_ok": len(boq) - bad_code,
+                       "sum_amount": float(total)},
+            "summary": {"cells": len(cells), "rows": nr, "cols": nc,
+                        "sections": [s.name for s in sections]},
+            "aux": {}}
+
+
 def cmd_import_boq_xlsx(a):
     """导入广联达导出 Excel（清单表）→ project.db；三条硬校验 + 脏数据分类留痕。"""
     spec = importlib.util.spec_from_file_location(
         "boq_xlsx", os.path.join(WS, "tools", "engine", "boq_xlsx.py"))
     bx = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bx)
+    if not a.xlsx:
+        raise SystemExit("用法错：必须给 --xlsx 或 --file")
     if not os.path.exists(a.xlsx):
         raise SystemExit("文件不存在：%s" % a.xlsx)
-    r = bx.parse(a.xlsx)
+    if getattr(a, "fmt", "xlsx") == "gbq-xls":
+        r = _parse_gbq_xls(a.xlsx)
+    else:
+        r = bx.parse(a.xlsx)
     if not r["boq"]:
         print("IMPORT_BOQ_XLSX file=%s 未识别到清单表（sheets=%s）"
               % (os.path.basename(a.xlsx), ",".join("%s:%s" % (k, v["type"]) for k, v in r["sheets"].items())))
@@ -371,6 +479,10 @@ def cmd_convert(a):
     con.close()
     print("OK convert item=%s cv=%s（%s → %s）"
           % (row["code"], a.cv, cv["source"], cv["rule"]))
+    print("  本命令只落换算实例，不重算单价；单价与合价请用 fee 重算后再看")
+    _op_json(ok=True, action="convert", item=row["code"], cv=a.cv,
+             quota=cv["quota"], rule=cv["rule"], price_unchanged=True,
+             hint="单价未变属正常：convert 只写实例，fee 才重算")
     return 0
 
 
@@ -385,7 +497,7 @@ def _load(con):
                 " and quota_code=?", (r["id"], s["quota_code"]))]
             subs.append((s["quota_code"], str(s["content"]), cvs))
         keys = r.keys()
-        items.append({"code": r["code"], "name": r["name"], "unit": r["unit"],
+        items.append({"id": r["id"], "code": r["code"], "name": r["name"], "unit": r["unit"],
                       "qty": str(r["qty"]), "subs": subs,
                       "feature": r["feature"] if "feature" in keys else "",
                       "ref_price": (str(r["ref_price"]) if "ref_price" in keys
@@ -396,8 +508,76 @@ def _load(con):
     return items
 
 
+# project_summary 的段落头（按出现顺序切换当前段）。真实广联达导出件的固定结构：
+#   分部分项… → 措施项目合计 → 单价措施项目清单计价合计 → 总价措施项目清单计价合计
+#   → 其他项目清单计价合计 → 规费 → 税金 → 工程总造价
+SUMMARY_SECTIONS = (
+    ("分部分项", ("分部分项工程量清单计价合计", "分部分项工程费")),
+    ("措施", ("措施项目合计",)),
+    ("单价措施", ("单价措施项目清单计价合计", "单价措施项目费")),
+    ("总价措施", ("总价措施项目清单计价合计", "总价措施项目费")),
+    ("其他项目", ("其他项目清单计价合计", "其他项目费")),
+    ("规费", ("规费",)),
+    ("税金", ("税金",)),
+    ("总造价", ("工程总造价", "总造价")),
+)
+LABOR_ALIASES = ("其中：定额人工费", "单价措施人工费", "单价措施人工", "定额人工费")
+MACHINE_ALIASES = ("其中：定额机械费", "单价措施机械费", "定额机械费")
+
+
+def _summary_map(con):
+    """按**段归属**取汇总项（唯一实现）。
+
+    返回 {"B","B1","O","C","I","K","总造价","A"} 与 {"来源":{键:标签}, "段":{键:段名}}；
+    取不到的值是 None（缺源），不是 0。
+    为什么不按标签子串：真实件里「其中：定额人工费」在同一库出现两次（分部分项段有值、
+    单价措施段 NULL），子串匹配会抓到前者，把分部分项人工费当成单价措施人工费。
+    """
+    if "project_summary" not in _tables(con):
+        return {}, {}, {}
+    rows = [(r["id"], str(r["label"] or ""), r["amount"])
+            for r in con.execute("select id,label,amount from project_summary order by id")]
+    out, src, sect = {}, {}, {}
+    cur = None
+    for _id, label, amount in rows:
+        hit_head = None
+        for name, needles in SUMMARY_SECTIONS:
+            if any(n in label for n in needles):
+                hit_head = name
+                break
+        if hit_head:
+            cur = hit_head
+            if hit_head == "单价措施":
+                out.setdefault("B", amount); src.setdefault("B", label); sect.setdefault("B", cur)
+            elif hit_head == "总价措施":
+                out.setdefault("C", amount); src.setdefault("C", label); sect.setdefault("C", cur)
+            elif hit_head == "其他项目":
+                out.setdefault("O", amount); src.setdefault("O", label); sect.setdefault("O", cur)
+            elif hit_head == "规费":
+                out.setdefault("I", amount); src.setdefault("I", label); sect.setdefault("I", cur)
+            elif hit_head == "税金":
+                out.setdefault("K", amount); src.setdefault("K", label); sect.setdefault("K", cur)
+            elif hit_head == "总造价":
+                out.setdefault("总造价", amount); src.setdefault("总造价", label)
+            elif hit_head == "分部分项":
+                out.setdefault("A", amount); src.setdefault("A", label); sect.setdefault("A", cur)
+            continue
+        if cur == "单价措施" and any(a == label.strip() for a in LABOR_ALIASES):
+            out.setdefault("B1", amount); src.setdefault("B1", label); sect.setdefault("B1", cur)
+        elif cur == "单价措施" and any(a == label.strip() for a in MACHINE_ALIASES):
+            out.setdefault("B1_machine", amount); src.setdefault("B1_machine", label)
+    return out, src, sect
+
+
 def compute_fee(con, regime):
-    """取费主体（无副作用，不写库）。返回结构化结果，供 CLI / Web 共用。"""
+    """取费主体（无副作用，不写库）。返回结构化结果，供 CLI / Web 共用。
+
+    硬约束（2026-11-16）：**返回值里的 None 一律不许经过 str()**——`str(None)` 会得到
+    字符串 'None'，让“没有值”看起来像“有值”，下游每个调用方都得自己防。
+    统一用 _s()：None → None，其余 → str。
+    """
+    def _s(v):
+        return None if v is None else str(v)
     items = _load(con)
     unmatched = []          # 定额码不在引擎库的子目（不当 0 计入合计）
     missing = [i["code"] for i in items if not i["subs"]]
@@ -409,10 +589,30 @@ def compute_fee(con, regime):
         amount = D(0)
         subs = []
         for quota, content, cvs in it["subs"]:
-            cons, traces, checks, direct = engine.apply_conversions(quota, cvs, regime)
+            _cons_before = None
+            _demo_cvs = [c for c in (cvs or []) if c in engine.CONVERSIONS]
+            cons, traces, checks, direct = engine.apply_conversions(quota, _demo_cvs, regime)
             if checks.get("定额存在") == "MISS":
-                unmatched.append({"清单": it["code"], "子目": quota})
-                continue
+                # 内置样例库只有 11 个 DE 码；真实工程导入的定额码回落真实库（sjms_quota.quota，只读）。
+                # 只做取价适配，综合单价仍由 engine.unit_price 计算，管理费/利润口径不复制。
+                q_cons, q_checks = quota_lib.consumption(quota)
+                if q_cons is None:
+                    unmatched.append({"清单": it["code"], "子目": quota})
+                    continue
+                cons, checks = q_cons, q_checks
+                traces = [{"换算ID": "-", "源": "sjms_quota.quota", "类型": "真实定额库·基价法取价",
+                           "对象": quota, "定额名称": q_checks.get("定额名称"),
+                           "定额单位": q_checks.get("定额单位"),
+                           "规则": "基价=人工+材料+机械，按单位系数归一后由 unit_price 计取管理费/利润",
+                           "来源": "out\\sjms_quota.sqlite", "校验": "三行拆分合计=基价"}]
+                _cv_rows = _rule_convs(con, it.get("id"), quota)
+                _cons_before = [dict(c) for c in cons]      # 换算前快照（费用项拆分用）
+                _tr, _n_applied = _apply_rule_convs(cons, _cv_rows)
+                traces.extend(_tr)
+                if _cv_rows and not _n_applied:
+                    traces.append({"换算ID": "-", "源": "conversion_instance",
+                                   "类型": "换算未生效", "对象": quota,
+                                   "校验": "目标费用项不在该定额内，换算不适用（单价按原值）"})
             up = engine.unit_price(cons, regime)
             sub_qty = money(D(it["qty"]) * D(content))
             sub_amount = money(up["金额"] * sub_qty)
@@ -420,8 +620,17 @@ def compute_fee(con, regime):
             A1 += money(up["人工费"] * sub_qty)
             A1_adj += money(up["人工费调整"] * sub_qty)
             A2 += money(up["机械费"] * sub_qty)
+            _up0 = engine.unit_price(_cons_before, regime) if _cons_before is not None else up
+            _keys = (("人工", "人工费"), ("材料", "材料费"), ("机械", "机械费"),
+                     ("管理费", "管理费"), ("利润", "利润"), ("附加税", "附加税"))
+            _split = {k: {"before": str(_up0.get(kk, D(0))), "after": str(up.get(kk, D(0))),
+                          "delta": str(money(up.get(kk, D(0)) - _up0.get(kk, D(0))))}
+                      for k, kk in _keys}
             subs.append({"quota": quota, "content": str(content), "cvs": cvs,
                          "unit_price": str(up["金额"]), "amount": str(sub_amount),
+                         "cost_split": _split,
+                         "cost_split_sum_delta": str(money(sum(
+                             (up.get(kk, D(0)) - _up0.get(kk, D(0)) for _k, kk in _keys), D(0)))),
                          "consumption": [{"kind": c["kind"], "name": c["name"],
                                           "qty": str(c["qty"]), "price": str(c["price"])}
                                          for c in cons],
@@ -436,14 +645,55 @@ def compute_fee(con, regime):
         A += amt
         out_items.append(dict(it, subs=subs, unit_price=str(up_total), amount=str(amt)))
     A, A1, A2 = money(A), money(A1), money(A2)
-    res = engine.summarize(regime, A, A1, A1_adj, A2)
-    status = "待核实" if regime.startswith("2024") else "可用"
+    # O（其他项目费）/ B（单价措施费）只从库内取；无源即 0 并标「无源」。
+    # 禁止回落 calc_boq_poc.OTHER_ITEMS / MEASURE_2013 的演示常量（2026-11-16 P0）。
+    # 组规（2026-11-10 定，2026-11-16 复核）：汇总金额一律取 project_summary 汇总行，
+    # 明细表只判「能否复算」，不得替代汇总金额。界面实测 measure_item Σ=186,875.77，
+    # 与汇总差 71,054.12（恰为安全文明施工措施费）→ 明细重复计入，故不用明细。
+    tabs = _tables(con)
+
+    def _summary_row(*needles):
+        if "project_summary" not in tabs:
+            return None, "/".join(needles)
+        for r in con.execute("select label,amount from project_summary order by id"):
+            lab = str(r["label"] or "")
+            if all(n in lab for n in needles) and r["amount"] is not None:
+                return D(str(r["amount"])), lab
+        return None, "/".join(needles)
+
+    _m, _msrc, _msect = _summary_map(con)
+    o_val, o_lab = _m.get("O"), _msrc.get("O", "其他项目清单计价合计")
+    b_val, b_lab = _m.get("B"), _msrc.get("B", "单价措施项目清单计价合计")
+    b1_val, b1_lab = _m.get("B1"), _msrc.get("B1", "单价措施段·其中：定额人工费")
+    O = money(o_val if o_val is not None else D(0))
+    B = money(b_val if b_val is not None else D(0))
+    # sources 只装语义（有源/无源）；B1 的**数值**走独立参数，不许再塞进 sources
+    # （2026-11-16：上一版把 "单价措施人工额": "0" 塞进 sources，导致 B1 恒为 0、
+    #   且缺源检测永远不触发，58,919.68 因此被低估）。
+    sources = {"其他项目": "有源" if o_val is not None else "无源",
+               "单价措施": "有源" if b_val is not None else "无源",
+               "单价措施人工": "有源" if b1_val is not None else "无源"}
+    other_rows = [(o_lab, str(o_val))] if o_val is not None else []
+    res = engine.summarize(regime, A, A1, A1_adj, A2, O=O, B=B,
+                           other=other_rows, sources=sources,
+                           B1=b1_val if b1_val is not None else None)
+    calc_status = "试算（口径未参与判定）"      # status 不承担口径结论
+    status = calc_status
     has_priced = any(it["subs"] for it in out_items)
     return {"items": out_items, "missing": missing, "has_priced": has_priced,
             "unmatched_quota": unmatched,
-            "A": str(A), "A1": str(A1),
-            "A1_adj": str(A1_adj), "A2": str(A2),
-            "rows": [list(r) for r in res["rows"]], "total": str(res["total"]),
+            "O": _s(res.get("O")), "B": _s(res.get("B")),
+            "O_行": o_lab if o_val is not None else None,
+            "B_行": b_lab if b_val is not None else None,
+            "B1": _s(b1_val),
+            "B1_行": b1_lab if b1_val is not None else None,
+            "汇总段归属": _msect,
+            "缺源": res.get("缺源") or [], "rows_sum": res.get("rows_sum"),
+            "sources": sources, "明细": res.get("明细"),
+            "A": _s(A), "A1": _s(A1),
+            "A1_adj": _s(A1_adj), "A2": _s(A2),
+            "rows": [list(r) for r in res["rows"]],
+            "total": _s(res.get("total")),
             "status": status}
 
 
@@ -611,9 +861,10 @@ def direct_fee(con, out_dir):
               "不出总造价结论：%s" % payload["总造价状态"])
         return 2
     total = D(payload["total"])
-    con.execute("insert into fee_result(regime,payload,total,created_at)"
-                " values(?,?,?,datetime('now'))",
-                ("direct", json.dumps(payload, ensure_ascii=False), float(total)))
+    con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
+                " values(?,?,?,datetime('now'),?)",
+                ("direct", json.dumps(payload, ensure_ascii=False), float(total),
+                 _last_log_id(con)))
     con.commit()
     out_dir = os.path.join(out_dir, "out")
     os.makedirs(out_dir, exist_ok=True)
@@ -677,6 +928,50 @@ def direct_fee(con, out_dir):
     return 0
 
 
+def _caliber_table(con, regime):
+    """口径判定表：合同 → 招标/签约日期 → ClassificationID，逐级取第一个有证据的。
+
+    返回 (表, 是否判定成立)。**无证据即「未登记」，不得拿 --regime 的默认值当结论**。
+    """
+    proj = con.execute("select * from project limit 1").fetchone()
+    keys = proj.keys() if proj is not None else []
+
+    def _v(k):
+        return (proj[k] if (proj is not None and k in keys and proj[k] not in (None, "")) else "")
+
+    rows, hit = [], None
+    for lvl, name in ((1, "合同约定"), (2, "招标/签约日期"), (3, "ClassificationID")):
+        if lvl == 1:
+            ev = _v("caliber_contract") or _v("contract_no")
+        elif lvl == 2:
+            ev = _v("caliber_bid_date") or _v("bid_date") or _v("sign_date")
+        else:
+            ev = _v("classification_id")
+        rows.append({"级别": lvl, "依据": name,
+                     "证据": ev or "未登记（工程库内无该字段值）",
+                     "结论": ev or "未登记"})
+        if ev and hit is None:
+            hit = lvl
+    rows.append({"级别": "旁证", "依据": "源件元数据",
+                 "证据": "原 GBQ4 样本 Config.ini: Region=江西 / ClassificationID=JiangXi2004 / 模板=清单计价（数据侧实测）",
+                 "结论": "导出件 .xls 不含该元数据，只能作旁证，不能作为判定依据"})
+    rows.append({"级别": "本次试算", "依据": "--regime 入参",
+                 "证据": regime, "结论": "人工声明，非判定"})
+    rows.append({"级别": "结论", "依据": "三级判定",
+                 "证据": "" if hit else "三级均无登记值",
+                 "结论": ("口径已判定（第 %d 级）" % hit) if hit else "口径待核实"})
+    return rows, bool(hit)
+
+
+def _load_total_gate():
+    """加载 tools/qa/total_gate.py（防编造总造价门禁，测试侧维护，直接复用不复制）。"""
+    spec = importlib.util.spec_from_file_location(
+        "total_gate", os.path.join(WS, "tools", "qa", "total_gate.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -727,24 +1022,113 @@ def cmd_fee(a):
             for t in s["traces"]:
                 print("  换算 %-6s %-14s %-8s %s → %s"
                       % (t["换算ID"], it["code"], s["quota"], t.get("前", ""), t.get("后", "")))
-    print("CALIBER_STATUS=%s（2024 口径未放行，不得出审定口径）" % r["status"]
-          if regime.startswith("2024") else "CALIBER_STATUS=可用")
-    print("取费（%s）：A=%s A1=%s A1调整=%s A2=%s → 总造价=%s"
-          % (regime, r["A"], r["A1"], r["A1_adj"], r["A2"], r["total"]))
+    print("CALC_STATUS=%s ｜ 口径结论另列（两者不互相背书）" % r["status"])
+    caliber, judged = _caliber_table(con, regime)
+    print("  口径判定表：")
+    for c in caliber:
+        print("    %-4s %-16s %s → %s" % (c["级别"], c["依据"], c["证据"][:44], c["结论"]))
+    _src = r.get("sources") or {}
+    print("其他项目费=%s（%s）｜单价措施费=%s（%s）｜缺源：%s"
+          % (r["O"], _src.get("其他项目", "未知"),
+             r["B"], _src.get("单价措施", "未知"),
+             "、".join(dict.fromkeys(r["缺源"])) or "无"))
+    print("取费（%s 试算）：A=%s A1=%s A1调整=%s A2=%s"
+          % (regime, r["A"], r["A1"], r["A1_adj"], r["A2"]))
     for row in r["rows"]:
-        print("  %-4s %-32s %14s" % (row[0], row[1], row[2]))
+        if "总造价" in str(row[1]):
+            continue      # 口径未定时不印总造价，避免被当成结论
+        print("  %-4s %-32s %14s" % (row[0], row[1],
+              row[2] if row[2] is not None else "缺源·不出数"))
+    # subs 必须落进 payload：精确判据（换算前后单价差）要有可读对象，
+    # 不能靠“首次才打印”的 stdout 轨迹（2026-11-16 Chief 裁决）。
+    def _sub_json(sb):
+        return {"quota": sb.get("quota"), "content": sb.get("content"),
+                "cvs": sb.get("cvs"),
+                "unit_price": sb.get("unit_price"), "amount": sb.get("amount"),
+                "cost_split": sb.get("cost_split"),
+                "cost_split_sum_delta": sb.get("cost_split_sum_delta"),
+                "traces": sb.get("traces") or []}
+
     payload_items = [{"code": it["code"], "name": it["name"], "unit": it["unit"],
-                      "qty": it["qty"], "unit_price": it["unit_price"] or "0",
-                      "amount": it["amount"] or "0"} for it in r["items"]]
-    con.execute("insert into fee_result(regime,payload,total,created_at)"
-                " values(?,?,?,datetime('now'))",
-                (regime, json.dumps({"items": payload_items, "rows": r["rows"],
-                                     "A": r["A"], "A1": r["A1"], "A2": r["A2"],
-                                     "status": r["status"]}, ensure_ascii=False),
-                 r["total"]))
+                      "qty": it["qty"], "unit_price": it["unit_price"],
+                      "amount": it["amount"],
+                      "subs": [_sub_json(sb) for sb in (it.get("subs") or [])]}
+                     for it in r["items"]]
+    gate_rows = [{"费用代号": row[0], "名称": row[1], "金额": row[2],
+                  "source": "computed"} for row in r["rows"]]
+    # C/I/K 提到顶层（记录值，从 r["rows"] 直接取，不重算）：
+    # rows 在 quota 模式是匿名三元列表、在 direct 模式是 dict，下游各写一套解析就必然分叉。
+    # 顶层只给检索键，取不到 → None（不填 0）。
+    def _row_amt(code):
+        for row in r["rows"]:
+            if isinstance(row, dict):
+                if str(row.get("费用代号")) == code:
+                    return row.get("金额")
+            elif len(row) >= 3 and str(row[0]) == code:
+                return row[2]
+        return None
+
+    payload = {"items": payload_items, "rows": r["rows"],
+               "A": r["A"], "A1": r["A1"], "A2": r["A2"],
+               "O": r["O"], "B": r["B"], "缺源": r["缺源"],
+               "C": _row_amt("五"), "I": _row_amt("九"), "K": _row_amt("十一"),
+               "rows_sum": r["rows_sum"], "total": (str(r["total"]) if r["total"] is not None else None),
+               "status": r["status"],
+               "sources": r.get("sources") or {},
+               "B_行": r.get("B_行"), "O_行": r.get("O_行"),
+               "B1": r.get("B1"), "B1_行": r.get("B1_行"),
+               "口径判定": {
+                   "级别": next((c["级别"] for c in caliber
+                                 if str(c["级别"]) in ("1", "2", "3") and c["结论"] != "未登记"), None),
+                   "依据": next((c["证据"] for c in caliber
+                                 if str(c["级别"]) in ("1", "2", "3") and c["结论"] != "未登记"), None),
+                   "是否判定": judged,
+                   "性质": ("构建指定（init --classification 写入，未回核工程原件）" if judged
+                            else "无证据（三级均未登记）"),
+                   "不与 status 互证": "status 只表示试算口径下的计算结果，不是口径依据",
+               },
+               "差额分解": r.get("明细"),
+               "规费税金来源": ("规费/税金按取费公式计算（基数 A1/A2 × 费率表），不是 project_summary 照抄；"
+                             "O/B 取不到汇总行时记 0 + 缺源"),
+               "口径判定表": caliber, "口径已判定": judged,
+               "未组价清单": r["missing"],
+               "总造价状态": ("试算（口径已判定）" if judged else "未出（口径待核实）")}
+    # 防编造门禁：insert 之前判，FAIL 不写库（库函数不接线等于没有门禁）
+    gate = _load_total_gate().check({
+        "rows": gate_rows,
+        "下浮前总造价": r["rows_sum"],
+        "total": str(r["total"]) if judged else None,
+        "缺证清单": [{"名称": x} for x in r["缺源"]],
+        "O": r["O"], "B": r["B"],
+        "O_source": "computed", "B_source": "computed",
+    })
+    if gate["verdict"] != "PASS":
+        print("TOTAL_GATE=FAIL 拒绝写 fee_result：")
+        for f in gate["findings"]:
+            print("  %-26s %s" % (f["code"], f["msg"]))
+        con.close()
+        return 2
+    print("TOTAL_GATE=PASS（Σ明细=%s，total=%s）"
+          % (gate["复算"]["Σ明细"], gate["复算"]["total"]))
+    emit = bool(judged) and r["total"] is not None      # 出不出数，只在这一处判定
+    _tot = str(r["total"]) if emit else None
+    if _tot is not None and _tot.strip() in ("None", "null", ""):
+        raise SystemExit("内部错误：total 被字符串化成 %r，拒绝写库" % _tot)
+    con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
+                " values(?,?,?,datetime('now'),?)",
+                (regime, json.dumps(payload, ensure_ascii=False, default=str), _tot,
+                 _last_log_id(con)))
     con.commit()
     con.close()
-    print("OK fee regime=%s total=%s" % (regime, r["total"]))
+    if not emit:
+        why = ("口径待核实：三级判定均无登记值" if not judged
+               else "基数缺源：%s" % "、".join(dict.fromkeys(r["缺源"])))
+        print("FEE_RESULT=TOTAL_UNVERIFIED %s" % why)
+        print("  按组内契约不出总造价（fee_result.total=NULL）；表-04/XML 不得据此出件。")
+        if r["rows_sum"]:
+            print("  Σ组成行=%s（口径已判定且组成项齐时才采用）" % r["rows_sum"])
+        return 2
+    print("OK fee regime=%s total=%s（Σ组成行=%s）" % (regime, r["total"], r["rows_sum"]))
     return 0
 
 
@@ -768,6 +1152,12 @@ def cmd_report(a):
     con = _db(a.dir)
     require_tax_confirmed(con)          # 计税未确认：审定报表不出
     last = con.execute("select * from fee_result order by id desc limit 1").fetchone()
+    if last is not None and last["total"] is None:
+        # 契约：总造价缺源 → 缺源即拒出，不出报表（与 export-xml 同一口径）
+        print("ERROR 缺源即拒出：fee_result.total 为空（工程库无 project_summary 汇总行或基数缺源），"
+              "不出报表；本工程只能作缺源试算件", file=sys.stderr)
+        con.close()
+        return 2
     if not last:
         raise SystemExit("还没有取费结果（先 fee）")
     payload = json.loads(last["payload"])
@@ -992,11 +1382,18 @@ def cmd_status(a):
     if last:
         print("last_fee regime=%s total=%s" % (last["regime"], last["total"]))
     keys = proj.keys()
+
+    def _opt(k, dft="—"):
+        """可选列兜底：新工程 / 非真实工程没有这些列，缺列不等于错，但不能崩。"""
+        if k not in keys or proj[k] is None:
+            return dft
+        return proj[k]
+
     if "project_kind" in keys and proj["project_kind"] == "real":
         print("kind=real road=%s price_grade=%s caliber=%s"
-              % (proj["road"], proj["price_grade"], proj["caliber"]))
-        print("源：settle=%s" % (os.path.basename(proj["source_settle"] or "")))
-        print("    audit =%s" % (os.path.basename(proj["source_audit"] or "")))
+              % (_opt("road"), _opt("price_grade"), _opt("caliber")))
+        print("源：settle=%s" % (os.path.basename(_opt("source_settle", "")) or "—"))
+        print("    audit =%s" % (os.path.basename(_opt("source_audit", "")) or "—"))
     con = _db(a.dir)
     if "version_info" in _tables(con):
         for v in con.execute("select ver,label,total from version_info order by ver"):
@@ -1039,19 +1436,142 @@ def _ensure_edit_schema(con):
                       ("created_at", "TEXT")):
         if name not in cols:
             con.execute("ALTER TABLE conversion_instance ADD COLUMN %s %s" % (name, typ))
+    cols = [r[1] for r in con.execute("PRAGMA table_info(project)")]
+    for name, typ in (("price_grade", "TEXT"), ("caliber", "TEXT"), ("road", "TEXT"),
+                      ("project_kind", "TEXT"), ("classification_id", "TEXT")):
+        if name not in cols:
+            con.execute("ALTER TABLE project ADD COLUMN %s %s" % (name, typ))
     con.execute("""CREATE TABLE IF NOT EXISTS operation_log(
         id INTEGER PRIMARY KEY, ts TEXT, action TEXT, target TEXT, payload TEXT,
         result TEXT, operator TEXT)""")
     con.commit()
 
 
+def _op_json(**kw):
+    """机器可读单行：界面 W3 解析 op 结果用（人读输出保持原样）。"""
+    print("OP_JSON=" + json.dumps(kw, ensure_ascii=False, default=str))
+
+
 def _oplog(con, action, target, payload, result, operator=None):
-    con.execute("insert into operation_log(ts,action,target,payload,result,operator)"
+    """写操作日志，返回 log id（界面撤销要用它定位）。"""
+    cur = con.execute("insert into operation_log(ts,action,target,payload,result,operator)"
                 " values(datetime('now'),?,?,?,?,?)",
                 (action, target, json.dumps(payload, ensure_ascii=False)
                  if not isinstance(payload, str) else payload, result,
                  operator or os.environ.get("JXJIA_OPERATOR")
                  or os.environ.get("USERNAME") or "local"))
+    return cur.lastrowid
+
+
+def _rule_convs(con, item_id, quota, exclude_cv_id=None):
+    """取该 (清单, 定额) 上生效的 RULE 换算；已撤销的不算。"""
+    if "conversion_instance" not in _tables(con):
+        return []
+    cols = [r[1] for r in con.execute("PRAGMA table_info(conversion_instance)")]
+    need = ("rule_uid", "rule_desc", "target", "coef")
+    if not all(c in cols for c in need):
+        return []          # 编辑 schema 未建：这一行上没有可消费的换算
+    rows = con.execute(
+        "select id,rule_uid,rule_desc,target,coef from conversion_instance"
+        " where item_id=? and quota_code=? and status<>'revoked' order by id",
+        (item_id, quota)).fetchall()
+    out = []
+    for r in rows:
+        if exclude_cv_id is not None and r["id"] == exclude_cv_id:
+            continue
+        if r["target"] and r["coef"]:
+            out.append({"id": r["id"], "rule_uid": r["rule_uid"], "desc": r["rule_desc"],
+                        "target": r["target"], "coef": str(r["coef"])})
+    return out
+
+
+def _apply_rule_convs(cons, convs):
+    """换算系数乘到目标费用项（人工/材料/机械）。
+
+    目标项在定额里不存在时**明确写「不适用」**，不是静默按原值计价
+    （2026-11-16：上一版在真实库上完全不消费换算，用户点「用这条换算」单价不动）。
+    """
+    traces, applied = [], 0
+    for cv in convs:
+        hit = [c for c in cons if c["kind"] == cv["target"]]
+        if not hit:
+            traces.append({"换算ID": cv["id"], "源": "conversion_instance", "类型": "换算不适用",
+                           "对象": cv["target"],
+                           "校验": "该定额无 %s 项，换算不适用（不是静默按原值）" % cv["target"]})
+            continue
+        k = D(cv["coef"])
+        for c in hit:
+            before = c["price"]
+            c["price"] = money(c["price"] * k)
+            traces.append({"换算ID": cv["id"], "源": "conversion_instance", "类型": "系数换算",
+                           "对象": "%s %s" % (c["kind"], c["name"]),
+                           "前": str(before), "后": str(c["price"]), "系数": str(k),
+                           "规则": cv["desc"], "校验": "目标费用项 × 系数"})
+            applied += 1
+    return traces, applied
+
+
+def _engine_amount_ex(con, item_id, qty, comps, exclude_cv_id=None):
+    """清单金额（引擎重算口径）：清单量 × Σ(子目含量 × 子目综合单价)，含生效换算。
+
+    comps: [(quota_code, content), ...]；exclude_cv_id 用于算「换算前」。
+    任一子目取不到定额价 → None（不猜、不当 0）。
+    """
+    if qty in (None, "") or not comps:
+        return None
+    total = D(0)
+    for quota, content in comps:
+        cons, _chk = quota_lib.consumption(str(quota))
+        if cons is None:
+            return None
+        _tr, _n = _apply_rule_convs(cons, _rule_convs(con, item_id, str(quota), exclude_cv_id))
+        up = engine.unit_price(cons, "2013")
+        if not up or up.get("金额") is None:
+            return None                      # 取不到子目单价：不出金额，不当 0
+        total += up["金额"] * D(str(content))
+    try:
+        return {"unit_price": str(money(total)), "amount": str(money(total * D(str(qty))))}
+    except Exception:
+        return None
+
+
+def _impact(code, before, after, basis, source, note=None, reason_code=None):
+    """impact 块（schema 见组内裁决 2026-11-16）。
+
+    source 只许 recorded / unrecorded；取不到前后值时必须 source=unrecorded、
+    delta_amount=null，并打印一行说明为什么——不许用“重算两遍”顶替（那是推定值）。
+    """
+    d = {"scope": "boq_item", "code": code, "before": before, "after": after,
+         "delta_amount": None, "basis": basis, "source": source}
+    if source == "recorded":
+        if before is None or after is None:
+            # 自称 recorded 却缺一半，比 unrecorded 危险（2026-11-16 文书 #3）：
+            # 读者以为记全了，实际前后不齐。一律降级并给原因码。
+            d["source"] = "unrecorded"
+            d["reason_code"] = reason_code or ("NO_BASE" if before is None else "NO_AFTER")
+            d["note"] = note or ("改前金额取不到（%s）" % ("无改前组价/无基价"
+                                                          if before is None else "改后不成立"))
+        else:
+            try:
+                _delta = money(D(after["amount"]) - D(before["amount"]))
+                d["delta_amount"] = str(_delta)
+                if _delta == 0:
+                    # 真无变化 vs before 取晚了：只凭金额分不出，必须给码（2026-11-16 文书请求）
+                    d["reason_code"] = reason_code or "SAME_COMPOSITION"
+                    d["note"] = note or "本次改动与改前金额一致（真无变化，不是取不到 before）"
+            except Exception:
+                d["source"] = "unrecorded"
+                d["reason_code"] = "UNKNOWN"
+                d["note"] = "前后值存在但无法相减（类型异常）"
+    if note:
+        d["note"] = note
+    if d["source"] == "unrecorded":
+        # 机器可读的“为什么记不到”，枚举固定，避免文书靠中文关键词分档
+        d["reason_code"] = (reason_code
+                            or ("NO_AFTER" if after is None
+                                else "NO_BASE" if before is None else "UNKNOWN"))
+        print("  IMPACT_UNRECORDED %s：%s" % (code, d.get("note") or "取不到前后金额"))
+    return d
 
 
 def revoke_edit(con, kind, target_id=None, code=None):
@@ -1066,10 +1586,22 @@ def revoke_edit(con, kind, target_id=None, code=None):
         if not rows:
             return False, "没有可撤销的换算实例"
         r = rows[0]
+        # 先算 before（换算仍生效时的金额），再置 revoked 算 after —— 顺序反了会让 Δ 恒为 0
+        _item = con.execute("select id,code,qty from boq_item where id=?",
+                            (r["item_id"],)).fetchone()
+        _sub = con.execute("select content from boq_subitem where item_id=? and quota_code=?"
+                           " order by id limit 1", (r["item_id"], r["quota_code"])).fetchone()
+        _comps = [(r["quota_code"], _sub["content"])] if _sub else []
+        _imp = _impact(_item["code"] if _item else str(r["item_id"]),
+                       _engine_amount_ex(con, r["item_id"], _item["qty"] if _item else None, _comps)
+                       if _item else None,
+                       _engine_amount_ex(con, r["item_id"], _item["qty"] if _item else None,
+                                         _comps, exclude_cv_id=r["id"]) if _item else None,
+                       "engine_recalc（撤销该换算后重算）", "recorded")
         con.execute("update conversion_instance set status='revoked' where id=?", (r["id"],))
         _oplog(con, "revoke-conv", str(r["item_id"]),
                {"id": r["id"], "quota": r["quota_code"], "rule_uid": r["rule_uid"],
-                "coef": r["coef"]}, "revoked")
+                "coef": r["coef"], "impact": _imp}, "revoked")
         con.commit()
         return True, "撤销换算实例 #%s（%s，系数 %s）" % (r["id"], r["rule_desc"], r["coef"])
     if kind == "composition":
@@ -1082,8 +1614,17 @@ def revoke_edit(con, kind, target_id=None, code=None):
             (item["id"],))]
         if not before:
             return False, "该清单没有组价可撤销"
+        _qty = con.execute("select qty from boq_item where id=?", (item["id"],)).fetchone()["qty"]
+        _imp = _impact(item["code"],
+                       _engine_amount_ex(con, item["id"], _qty,
+                                         [(b["quota_code"], b["content"]) for b in before]),
+                       None,
+                       "engine_recalc（撤销后无子目，after 不成立）", "unrecorded",
+                       note="整条组价被删除：after 无子目可算，只记 before 供撤销前对照",
+                       reason_code="NO_AFTER")
         con.execute("delete from boq_subitem where item_id=?", (item["id"],))
-        _oplog(con, "revoke-composition", item["code"], {"before": before}, "deleted")
+        _oplog(con, "revoke-composition", item["code"],
+               {"before": before, "impact": _imp}, "deleted")
         con.commit()
         return True, "撤销清单 %s 的组价（原 %d 条）" % (item["code"], len(before))
     return False, "未知撤销类型：%s" % kind
@@ -1117,7 +1658,15 @@ def replay_edit(con, op_id):
                 unit_price,price_src,updated_at) values(?,?,?,?,?,?,datetime('now'))""",
                         (item["id"], quota, content, grade,
                          float(price) if price is not None else None, pr.get("lib", "")))
-        _oplog(con, "replay-composition", target, payload, "replayed from #%s" % op_id)
+        _qty = con.execute("select qty from boq_item where id=?", (item["id"],)).fetchone()["qty"]
+        _imp = _impact(target,
+                       _engine_amount_ex(con, item["id"], _qty,
+                                         [(x[0], x[1]) for x in payload.get("comps", [])]),
+                       _engine_amount_ex(con, item["id"], _qty,
+                                         [(q, c) for q, c in payload.get("comps", [])]),
+                       "engine_recalc（重放前后同一组参数，差额应为 0）", "recorded")
+        _oplog(con, "replay-composition", target,
+               dict(payload, impact=_imp), "replayed from #%s" % op_id)
         con.commit()
         return True, "重放组价 #%s → %s（%s）" % (op_id, target, comps)
     if action == "apply-conv":
@@ -1131,7 +1680,11 @@ def replay_edit(con, op_id):
                      payload.get("rule_uid", ""), payload.get("rule_uid", ""),
                      payload.get("target", ""), payload.get("coef", 0),
                      payload.get("basis", ""), "REPLAY"))
-        _oplog(con, "replay-conv", target, payload, "replayed from #%s" % op_id)
+        _imp = _impact(target, None, None, "n/a（换算未接入单价重算）", "unrecorded",
+                       note="重放换算同 apply-conv：仅落实例，金额影响待换算进入单价重算",
+                       reason_code="NOT_CONSUMED")
+        _oplog(con, "replay-conv", target, dict(payload, impact=_imp),
+               "replayed from #%s" % op_id)
         con.commit()
         return True, "重放换算 #%s → %s（%s）" % (op_id, target, payload.get("rule_uid", ""))
     return False, "该动作不支持重放：%s" % action
@@ -1141,6 +1694,7 @@ def cmd_revoke(a):
     con = _db(a.dir)
     ok, msg = revoke_edit(con, a.kind, a.id, a.code)
     con.close()
+    _op_json(ok=ok, action="revoke-edit", kind=a.kind, id=a.id, code=a.code, msg=msg)
     print(("OK " if ok else "FAIL ") + msg)
     return 0 if ok else 5
 
@@ -1246,11 +1800,14 @@ def cmd_price_grade(a):
 def cmd_set_composition(a):
     con = _db(a.dir)
     _ensure_edit_schema(con)
+    _ensure_import_schema(con)      # import-csv 工程没有 ref_price 列；该补列只增不删、幂等
     row = con.execute("select id,code,name from boq_item where code=? or code like ?",
                       (a.code, a.code + "%")).fetchone()
     if not row:
         raise SystemExit("清单不存在：%s" % a.code)
     comps = _parse_comps(a.comps)
+    before = [{"quota": r[0], "content": str(r[1])} for r in con.execute(
+        "select quota_code,content from boq_subitem where item_id=? order by id", (row["id"],))]
     con.execute("delete from boq_subitem where item_id=?", (row["id"],))
     item = con.execute("select ref_price from boq_item where id=?", (row["id"],)).fetchone()
     src_price = item["ref_price"] if item else None
@@ -1278,11 +1835,21 @@ def cmd_set_composition(a):
     allg = con.execute("select price_grade from boq_subitem").fetchall()
     proj_grade = "REAL" if any(g[0] == "REAL" for g in allg) else "PENDING"
     con.execute("update project set price_grade=? where id=(select min(id) from project)", (proj_grade,))
-    _oplog(con, "set-composition", row["code"],
-           {"comps": comps, "detail": detail},
+    _qty = con.execute("select qty from boq_item where id=?", (row["id"],)).fetchone()["qty"]
+    _imp = _impact(row["code"],
+                   _engine_amount_ex(con, row["id"], _qty,
+                                     [(b["quota"], b["content"]) for b in before]),
+                   _engine_amount_ex(con, row["id"], _qty, comps),
+                   "engine_recalc（quota_lib 基价 × 含量 × 清单量，与 compute_fee 同一口径）",
+                   "recorded")
+    log_id = _oplog(con, "set-composition", row["code"],
+           {"comps": comps, "detail": detail, "before": before, "impact": _imp},
            "REAL=%d SRC/PENDING=%d project_price_grade=%s" % (n_real, n_pending, proj_grade))
     con.commit()
     con.close()
+    _op_json(ok=True, action="set-composition", item=row["code"], item_id=row["id"],
+             before=before, after=comps, detail=detail, real=n_real,
+             pending=n_pending, project_price_grade=proj_grade, log_id=log_id)
     print("OK set-composition item=%s comps=%d REAL=%d SRC/PENDING=%d project_price_grade=%s"
           % (row["code"], len(comps), n_real, n_pending, proj_grade))
     if n_pending:
@@ -1309,6 +1876,9 @@ def cmd_apply_conv(a):
     if not res["count"]:
         print("NO_STD_CONV：%s" % res.get("note", "该定额无直连标准换算"))
         print("  （仍可手工换算，但须留 basis_file）")
+        _op_json(ok=False, action="apply-conv", item=row["code"], quota=a.quota,
+                 reason="NO_STD_CONV", note=res.get("note", ""))
+        con.close()
         return 4
     rule = None
     for r in res["rules"]:
@@ -1318,6 +1888,10 @@ def cmd_apply_conv(a):
     if rule is None:
         print("未找到 rule_uid=%s（可用：%s）"
               % (a.rule_uid, "; ".join(r["rule_uid"] for r in res["rules"])))
+        _op_json(ok=False, action="apply-conv", item=row["code"], quota=a.quota,
+                 reason="RULE_NOT_FOUND", rule_uid=a.rule_uid,
+                 available=[r["rule_uid"] for r in res["rules"]])
+        con.close()
         return 4
     basis = a.basis or ("conv:" + rule["rule_uid"])
     con.execute("""insert into conversion_instance(item_id,cv_id,quota_code,status,rule_uid,
@@ -1325,12 +1899,44 @@ def cmd_apply_conv(a):
         values(?,?,?,?,?,?,?,?,?,?,datetime('now'))""",
                 (row["id"], "RULE", a.quota, "draft（待单价重算）", rule["rule_uid"],
                  rule["desc"], rule["target"], float(rule["coef"] or 0), basis, "DIRECT"))
-    _oplog(con, "apply-conv", row["code"],
+    _sub = con.execute("select content from boq_subitem where item_id=? and quota_code=?"
+                       " order by id limit 1", (row["id"], a.quota)).fetchone()
+    _content = _sub["content"] if _sub else None
+    _qty = con.execute("select qty from boq_item where id=?", (row["id"],)).fetchone()["qty"]
+    _new_id = con.execute("select max(id) from conversion_instance where item_id=?",
+                          (row["id"],)).fetchone()[0]
+    _comps = [(a.quota, _content)] if _content is not None else []
+    _cons_chk, _ = quota_lib.consumption(str(a.quota))
+    _has_target = bool(_cons_chk) and any(c["kind"] == rule["target"] for c in _cons_chk)
+    _b = _engine_amount_ex(con, row["id"], _qty, _comps, exclude_cv_id=_new_id)
+    _a = _engine_amount_ex(con, row["id"], _qty, _comps)
+    if not _has_target:
+        _imp = _impact(row["code"], _b, _a,
+                       "n/a（该定额无目标费用项，换算不适用）", "unrecorded",
+                       note="该定额无 %s 项：换算不适用，单价按原值（不是记不到金额）"
+                            % rule["target"],
+                       reason_code="NO_X_ITEM")
+    elif _b is None or _a is None:
+        _imp = _impact(row["code"], _b, _a,
+                       "engine_recalc（缺基价，无法算前后）", "unrecorded",
+                       note="定额基价取不到：换算无法算前后金额",
+                       reason_code="NO_BASE")
+    else:
+        _imp = _impact(row["code"], _b, _a,
+                       "engine_recalc（换算系数 × 目标费用项后由 unit_price 计费）",
+                       "recorded")
+    log_id = _oplog(con, "apply-conv", row["code"],
            {"quota": a.quota, "rule_uid": rule["rule_uid"], "coef": rule["coef"],
-            "target": rule["target"], "basis": basis},
+            "target": rule["target"], "basis": basis, "impact": _imp},
            "draft（待单价重算）")
     con.commit()
     con.close()
+    _op_json(ok=True, action="apply-conv", item=row["code"], item_id=row["id"],
+             quota=a.quota, rule_uid=rule["rule_uid"], desc=rule["desc"],
+             target=rule["target"], coef=rule["coef"], basis=basis,
+             status="draft（待单价重算）", log_id=log_id,
+             impact=_imp, reason_code=_imp.get("reason_code"),
+             delta_amount=_imp.get("delta_amount"))
     print("OK apply-conv item=%s quota=%s rule=%s 系数=%s 状态=draft（待单价重算）"
           % (row["code"], a.quota, rule["desc"], rule["coef"]))
     return 0
@@ -1406,6 +2012,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init"); p.add_argument("--dir", required=True)
+    p.add_argument("--classification", default="",
+                   help="登记口径判定第 3 级证据（如 sjms-04/06、JiangXi2004）；不填=未登记")
     p.add_argument("--name", default="未命名工程")
     p.add_argument("--boq", default="2013", choices=["2013", "2024"])
     p.add_argument("--tax", default="一般", choices=["一般", "简易"])
@@ -1422,9 +2030,12 @@ def main():
     p = sub.add_parser("import-csv"); p.add_argument("--dir", required=True)
     p.add_argument("--csv", required=True); p.set_defaults(func=cmd_import)
 
-    p = sub.add_parser("import-boq-xlsx", help="导入广联达导出 Excel（清单表）")
+    p = sub.add_parser("import-boq-xlsx", help="导入广联达导出 Excel/GBQ4 导出件（清单表）")
     p.add_argument("--dir", required=True)
-    p.add_argument("--xlsx", required=True)
+    p.add_argument("--xlsx", dest="xlsx", help="源文件（.xlsx 或 GBQ4 导出的 .xls）")
+    p.add_argument("--file", dest="xlsx", help="--xlsx 的别名，便于按输入类型书写")
+    p.add_argument("--fmt", default="xlsx", choices=["xlsx", "gbq-xls"],
+                   help="xlsx=广联达报表；gbq-xls=GBQ4 导出的 BIFF8 .xls（零依赖自研解析）")
     p.set_defaults(func=cmd_import_boq_xlsx)
 
     p = sub.add_parser("add-quota"); p.add_argument("--dir", required=True)

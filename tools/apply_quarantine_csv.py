@@ -20,12 +20,43 @@ GATE = os.path.join(WS, "out", "信息价", "_gate")
 SRC = os.path.join(GATE, "逐期隔离与推断.csv")  # 18 列版（Chief 2026-11-12 09:49）
 DST = os.path.join(WS, "out", "信息价", "城市列位校验.json")
 
-# 2021-06 已核互斥分项（事实表 §2.4）与定稿总数，不得被覆盖
-FROZEN_2106 = {
-    "quarantined_rows": 655, "quarantined_pct": 9.942,
-    "hard_error_rows": 245, "unit_missing_rows": 271,
-    "unit_wrong_rows": 37, "seq_shift_rows": 4, "city_unknown_rows": 98,
-}
+# ── 恒等式项集：从唯一出口（gen_period_csv_20col.py）静态读取，不在这里存第二份 ──
+# 直接 import 会执行该模块顶层（它会整份重出 CSV 并写盘），所以只做 ast 解析。
+# 项集一旦增删，这里自动跟着变；读不到就报错退出，不猜。
+import ast
+
+IDENTITY_SRC = os.path.join(HERE, "info_price", "gen_period_csv_20col.py")
+_WANT = ("IDENTITY_FIELDS_EXCLUSIVE", "NON_MATERIAL_FIELD", "NOTE_EXCLUSIVE_FIELD")
+# 只执行「纯常量赋值」语句（右侧由常量拼成的 tuple/推导式），不碰 SQL、不碰写盘。
+_SAFE = ("IDENTITY_FIELDS", "IDENTITY_FIELDS_EXCLUSIVE",
+         "NON_MATERIAL_FIELD", "NOTE_EXCLUSIVE_FIELD")
+
+
+def _load_identity():
+    src = open(IDENTITY_SRC, encoding="utf-8").read()
+    tree = ast.parse(src)
+    ns = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        if not names or any(n not in _SAFE for n in names):
+            continue
+        seg = ast.get_source_segment(src, node)
+        if seg:
+            exec(compile(seg, IDENTITY_SRC, "exec"),
+                 {"__builtins__": {"tuple": tuple, "frozenset": frozenset,
+                                   "set": set, "sorted": sorted}}, ns)
+    miss = [k for k in _WANT if k not in ns]
+    if miss:
+        raise SystemExit("IDENTITY_SOURCE_MISSING %s（来源 %s）" % (miss, IDENTITY_SRC))
+    return ns
+
+
+_ID = _load_identity()
+EXCL_FIELDS = tuple(_ID["IDENTITY_FIELDS_EXCLUSIVE"])   # 8 项互斥主桶
+NON_MATERIAL_FIELD = _ID["NON_MATERIAL_FIELD"]          # 非材料（单列披露）
+NOTE_EXCLUSIVE_FIELD = _ID["NOTE_EXCLUSIVE_FIELD"]      # H5 且不并存（单列披露）
 
 
 def num(v):
@@ -83,7 +114,7 @@ for r in rows:
         "inferred_unit_rows": num(r.get("inferred_unit_rows")),
         "pool_rows": num(r.get("pool_rows")),
         "pool_unusable": num(r.get("pool_unusable")),
-        "source": "逐期隔离参数.csv（v4，2026-11-12）",
+        "source": "%s（库算，2026-11-16 刷新）" % os.path.basename(SRC),
     }
     if st == "PENDING":
         e["reason_code"] = "HARD_ERROR_RATE_3_8PCT"
@@ -93,41 +124,60 @@ for r in rows:
                                 e["quarantined_rows"], e["quarantined_pct"] or 0))
     if p == "2021-06":
         prev = oldp.get(p) or {}
-        # 中间态不追：CSV 当前值只留痕，定稿数一律沿用上一版 JSON（等 Chief 给终值再改）
-        _trace = {k: e.get(k) for k in ("hard_error_rows", "hard_pct_ex_note",
-                                        "quarantined_rows", "quarantined_pct",
-                                        "note_misread_rows", "inferred_unit_rows", "pool_unusable")}
-        if prev.get("hard_error_rows") is not None:
-            for k in ("quarantined_rows", "quarantined_pct", "unit_missing_rows",
-                      "unit_wrong_rows", "seq_shift_rows", "city_unknown_rows",
-                      "inferred_unit_rows"):
-                if prev.get(k) is not None:
-                    e[k] = prev[k]
-        e["csv_trace"] = _trace
-        e.update(FROZEN_2106)
+        # 2026-11-16 改（X-2）：删掉原来的「定稿数一律沿用上一版 JSON」。
+        # 那一行让本文件成为数值的第二份来源：CSV/库改了、JSON 照旧，
+        # 655 行 / seq_shift 4 就是这样被锁死的。数值一律按 CSV 落（CSV 源自库复算），
+        # 只有人工核定过的叙事字段从上一版继承。
+        for k in EXCL_FIELDS:
+            e[k] = num(r.get(k))
+        e[NON_MATERIAL_FIELD] = num(r.get(NON_MATERIAL_FIELD))
+        e[NOTE_EXCLUSIVE_FIELD] = num(r.get(NOTE_EXCLUSIVE_FIELD))
+        s = sum(e[k] for k in EXCL_FIELDS)
+        e["parts_sum"] = s
+        tot = s + (e[NON_MATERIAL_FIELD] or 0) + (e[NOTE_EXCLUSIVE_FIELD] or 0)
+        if tot != e["quarantined_rows"]:
+            raise AssertionError(
+                "2021-06 闭合失败：Σ8互斥 %d + 非材料 %s + 注记互斥 %s = %d ≠ 隔离 %s"
+                % (s, e[NON_MATERIAL_FIELD], e[NOTE_EXCLUSIVE_FIELD], tot,
+                   e["quarantined_rows"]))
+        e["csv_trace"] = {k: e.get(k) for k in
+                          ("hard_error_rows", "hard_pct_ex_note", "quarantined_rows",
+                           "quarantined_pct", "note_misread_rows", "inferred_unit_rows",
+                           "pool_rows", "pool_usable", "pool_unusable",
+                           NON_MATERIAL_FIELD, NOTE_EXCLUSIVE_FIELD)}
         e["frozen"] = True
         e["checked_at"] = prev.get("checked_at") or "2026-11-12"
         e["sample"] = prev.get("sample") or "10 行抽检，9 行一致（1 条定位歧义）"
-        e["note"] = prev.get("note") or "2021-06 定稿冻结（隔离 661 行）"
-        pr = e.get("pool_rows") or 176
-        # CSV 的 pool_unusable 列在 18 列版里填的是「可用行数」（2021-06 填 166），
-        # 以 pool_pct 反算不可用行数为准；原值记 csv_pool_unusable 供审计对照。
-        _ppct = float(r.get("pool_pct") or 0)
-        pu = int(round(pr * _ppct / 100.0)) if pr else (e.get("pool_unusable") or 0)
-        e["csv_pool_unusable"] = num(r.get("pool_unusable"))
-        e["pool_unusable"] = pu
+        # 叙事字段不含数：旧版本这里写了「已隔离硬错误/注记误取 252 行（3.825%）」，
+        # 与本节点字段（隔离 679 / 硬错误 245 / 注记互斥 0）对不上，且无法回算，
+        # 按「同一数字只存一处」改为指向字段名，不再复述数值。
+        e["note"] = ("2021-06 城市列位已核（抽检 9/10，1 条定位歧义）；未处置硬错误 0，"
+                     "处置完成 ≠ 准入通过（准入见 status）。隔离行数与分项见本节点 "
+                     "quarantined_rows / parts_sum 与逐项字段，出处见 csv_trace；"
+                     "相关材料按无价处理。单位系推断（unit_src=推断·同名唯一 / "
+                     "INFERRED_PENDING）不算隔离也不算已核，取价按 unit_norm 并在产物标注。")
+        for k in ("scope_strict", "scope_strict_note", "scope_strict_withdrawn",
+                  "province_hits", "unit_note"):
+            if k in prev:
+                e[k] = prev[k]      # 人工核对过的判定文字/判定结论，数值一律不从这里继承
+        # 池级：三列全部取 CSV（源自库复算），不再用 pool_pct 反算、不再兜底 176。
+        pr = num(r.get("pool_rows"))
+        pu_ok = num(r.get("pool_usable"))
+        pu = num(r.get("pool_unusable"))
+        if None in (pr, pu_ok, pu):
+            raise AssertionError("2021-06 池级三列缺失：pool_rows=%r pool_usable=%r "
+                                 "pool_unusable=%r" % (r.get("pool_rows"),
+                                                       r.get("pool_usable"),
+                                                       r.get("pool_unusable")))
+        if pu_ok + pu != pr:
+            raise AssertionError("2021-06 池级不闭合：可用 %d + 不可用 %d ≠ %d"
+                                 % (pu_ok, pu, pr))
+        e["pool_rows"], e["pool_usable"], e["pool_unusable"] = pr, pu_ok, pu
+        e["pool_pct"] = round(pu / pr * 100, 3)
+        e["csv_pool_unusable"] = pu      # 现与 pool_unusable 同值，留作逐版对照
         e["pool_release"] = True
-        e["pool_release_scope"] = ("CITY_市本级 %d 行 / 可用 %d / 不可用 %d"
-                                   % (pr, pr - pu, pu))
-        # 互斥分项断言（仅冻结期有分项）
-        s = sum(e[k] for k in ("hard_error_rows", "unit_missing_rows", "unit_wrong_rows",
-                               "seq_shift_rows", "city_unknown_rows"))
-        # 隔离总数按 Chief 定稿 661；分项和 655，差 6 行是「源表无单位」经白名单转可用，
-        # 不属隔离但也不再算硬错误——差额单列留痕，不凑数、不静默。
-        e["parts_sum"] = s
-        if s != e["quarantined_rows"]:
-            raise AssertionError("2021-06 分项之和 %d ≠ quarantined_rows %d（互斥口径须相等）"
-                                 % (s, e["quarantined_rows"]))
+        e["pool_release_scope"] = ("CITY_市本级 %d 行 / 可用 %d / 不可用 %d（%.3f%%）"
+                                   % (pr, pu_ok, pu, pu / pr * 100))
     periods[p] = e
 
 out = dict(old)
@@ -137,7 +187,8 @@ out["_登记说明"] = (
     "2021 八期 PENDING（3.07%–3.73%），2023–26 VERIFIED_WITH_QUARANTINE。"
     "处置完成（未处置硬错误 0）≠ 准入通过。2021-06 另给 pool_release=true（池级放行），"
     "出表时表头并列「期级 PENDING / 池级已核」。")
-out["_来源"] = "out\\信息价\\_gate\\逐期隔离参数.csv（v4）+ 事实表 §2.2/§2.4"
+out["_来源"] = ("out\\信息价\\_gate\\逐期隔离与推断.csv（23 列，库算 2026-11-16）"
+                " + 00-协作协议与口径事实表.md §2.2/§2.4")
 json.dump(out, open(DST, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 n_p = len([1 for e in periods.values() if e["status"] == "PENDING"])

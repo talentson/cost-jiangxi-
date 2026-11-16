@@ -96,11 +96,16 @@ def fill_sum_price(el, vals, text):
 LIN = "建筑工程"
 
 
-def build(xsd_path, tag, regime, combos_meta):
+def build(xsd_path, tag, regime, combos_meta, summary=None):
     gen = base.Gen(xsd_path)
     root = gen.build()
     items, A, A1, A1_adj, A2, conv = C.build(regime)
-    res = C.summarize(regime, A, A1, A1_adj, A2)
+    res = C.summarize(regime, A, A1, A1_adj, A2,
+                      O=C.money(C.D(str(_summ.get("O", 0)))),
+                      B=C.money(C.D(str(_summ.get("B", 0)))),
+                      other=_summ.get("other") or [],
+                      sources=_summ.get("sources") or {"其他项目": "无源", "单价措施": "无源",
+                                                       "单价措施人工额": "无源"})
     r = C.R[regime]
     is2013 = tag.startswith("2017")
 
@@ -240,17 +245,19 @@ def build(xsd_path, tag, regime, combos_meta):
             set_text(kid(e, n), "0")
         measure_rows.append({"类别": cat, "名称": name, "金额": m2(amount)})
 
+    _summ = summary or {}
+    b1 = C.money(C.D(str(_summ.get("B1", 0))))     # 单价措施人工：无源=0，不再读常量
     if is2013:
         add_measure("其他", "CS-01", "单价措施费（2013 口径 B）", 0, 0, res["B"], "金额组价")
         add_measure("其他", "CS-02", "安全文明环保措施费（2013 口径合并项）",
-                    D(A1) + D(C.MEASURE_2013["单价措施人工"]), r["安全文明环保"],
-                    C.money((A1 + C.money(C.MEASURE_2013["单价措施人工"])) * D(r["安全文明环保"]) / 100))
+                    D(A1) + b1, r["安全文明环保"],
+                    C.money((A1 + b1) * D(r["安全文明环保"]) / 100))
         add_measure("临时设施费", "CS-03", "临时设施费",
-                    D(A1) + D(C.MEASURE_2013["单价措施人工"]), r["临时设施"],
-                    C.money((A1 + C.money(C.MEASURE_2013["单价措施人工"])) * D(r["临时设施"]) / 100))
+                    D(A1) + b1, r["临时设施"],
+                    C.money((A1 + b1) * D(r["临时设施"]) / 100))
         add_measure("其他", "CS-04", "其他总价措施费",
-                    D(A1) + D(C.MEASURE_2013["单价措施人工"]), r["其他总价措施"],
-                    C.money((A1 + C.money(C.MEASURE_2013["单价措施人工"])) * D(r["其他总价措施"]) / 100))
+                    D(A1) + b1, r["其他总价措施"],
+                    C.money((A1 + b1) * D(r["其他总价措施"]) / 100))
         measure_total = res["C"]
         safe_amount = D(0)
     else:

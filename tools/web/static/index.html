@@ -116,6 +116,10 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
       </select>
       <button class="act" id="btn-recalc">重算（只读，不落库）</button>
       <button class="act" id="btn-import" title="上传清单 CSV / 广联达导出 xlsx，导入到新建工程（或当前空工程）">导入清单…</button>
+      <button class="act" id="btn-open-gbq" title="直接打开广联达 GBQ4 导出件 .xls（BIFF8 直读）或导出报表 .xlsx，只读预览工程树">打开广联达件…</button>
+      <input type="text" id="dir-open" placeholder="工程目录（含 project.db）" style="width:250px"
+             title="打开任意位置的工程目录：不在下拉列表里的工程（例如验收夹具）用它">
+      <button class="gh" id="btn-open-dir" title="按路径打开工程（只读）">打开目录…</button>
       <span class="small" id="proj-note"></span>
     </div>
     <div id="proj-warn"></div>
@@ -254,8 +258,9 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
       <h2>⑥ 表-05 严格档（已生效）<span class="tag y" style="margin-left:6px">用户已拍板·生效</span></h2>
       <div class="small">
         <div>· <b>2021-06 无有效全省参考价</b>：原 4 条经溯源分别为<b>南昌 2、九江 1、萍乡 1</b>，已全部撤出。</div>
-        <div>· 命中率<b>只挂这一套</b>：<b>9/74 = 12.162%</b>（仅 CITY 市本级）｜全省参考 <b>PROVINCE 0.00</b>（原 4 条已撤出，不出数）
-          ｜未匹配 <b>61</b> 条（另有 4 条单位跨量纲单列）｜五档合计 <b>65 = 61 + 4 = 74 − 9</b>｜市本级 9 条与 893,181.55 不变。</div>
+        <div>· 命中率<b>只挂这一套</b>（数值取自本批锚件，不写死）：<b id="ip-rate">—</b>
+          ｜价差 <b id="ip-gap">—</b>｜未匹配 <b id="ip-unmatched">—</b> 条｜五档合计 <b id="ip-tiers">—</b></div>
+        <div id="ip-batch" class="small"></div>
         <div>· 作废口径（撤圆钉前那套，含旧全省价差）<b>一律不引用</b>：本页与对外件只出现上面这一套，出现第二套即为缺陷。</div>
       </div>
     </div>
@@ -316,6 +321,23 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
       <span class="small" id="imp-state"></span>
     </div>
     <div id="imp-result" class="small"></div>
+  </div>
+</div>
+
+<!-- 打开广联达工程文件（只读预览，不写库） -->
+<div class="ovl" id="gbq-panel">
+  <div class="modal" style="width:min(1000px,96vw)">
+    <h2>打开广联达工程文件</h2>
+    <div class="small">支持 <span class="mono">.xls</span>（广联达 GBQ4 导出件，按 BIFF8 记录链直读，零外部依赖）与
+      <span class="mono">.xlsx</span>（广联达导出报表）。<b>只读预览</b>：不写工程库；要落成工程请走「导入清单」。
+      源件的综合单价/合价列为空时（招标清单常这样导出），页面写<b>「未填」</b>，不当 0 计入任何合计。</div>
+    <div class="row" style="margin-top:10px">
+      <input type="file" id="gbq-file" accept=".xls,.xlsx">
+      <button class="act" id="gbq-go">打开</button>
+      <button class="gh" id="gbq-close">关闭</button>
+      <span class="small" id="gbq-state"></span>
+    </div>
+    <div id="gbq-result" class="small"></div>
   </div>
 </div>
 
@@ -565,9 +587,251 @@ function renderItems(){
     <div class="item" data-code="${it.code}">
       <div class="c">${it.code}</div>
       <div class="n">${it.name}</div>
-      <div class="m">${it.unit} · ${it.qty} · ${it.subs.length? `${it.subs.length} 子目`:"<span style='color:#c0392b'>未组价</span>"}${it.import_status && it.import_status!=="OK" ? ` · <span class="tag q">${it.import_status}</span>`:""}${it.ref_price?` · 参考单价 ${fmt(it.ref_price)}`:""}</div>
+      <div class="m">${it.unit} · ${it.qty} · ${it.subs.length
+        ? `<span class="tag ok">已组价·有源</span> ${it.subs.length} 子目`
+        : `<span class="tag q">未组价·缺源</span>`}${it.import_status && it.import_status!=="OK" ? ` · <span class="tag q">${it.import_status}</span>`:""}${it.ref_price?` · 参考单价 ${fmt(it.ref_price)}`:""}
+        <button class="gh item-quota" data-code="${it.code}" title="W2 编制闭环入口（骨架，尚未接入：不写库）">挂定额…</button></div>
     </div>`).join("");
   document.querySelectorAll("#items .item").forEach(el=>el.onclick=()=>selectItem(el.dataset.code));
+  document.querySelectorAll("#items .item-quota").forEach(el=>el.onclick=(ev)=>{
+    ev.stopPropagation(); showQuotaEntry(el.dataset.code); });
+}
+
+/* W3 编制闭环：挂定额 → 选换算 → 改含量，三步都走 operation_log 且可撤销。
+   写操作一律经 /api/edit/*（后端转 CLI set-composition / apply-conv / revoke-edit），页面自己不写库；
+   真实源表工程只读——不在这里改组价，免得和源表对账打架。 */
+let QE_CODE = "";
+let QE_PICK = null;   // {code, series, book}：选定额时记住它属于哪个册，换算要靠册名唯一定位
+function showQuotaEntry(code){
+  QE_CODE = code || "";
+  document.querySelectorAll("#items .item").forEach(el=>el.classList.toggle("on", el.dataset.code===QE_CODE));
+  qeRefresh();
+}
+async function qeRefresh(){
+  const it = ITEMS.find(x=>x.code===QE_CODE) || {};
+  const ro = !!(META && META.project && META.project.kind === "real");
+  let st = {}, hist = {rows:[]};
+  try{ st = await j("/api/edit/state?code=" + encodeURIComponent(QE_CODE)); }catch(e){ st = {comps:[], convs:[]}; }
+  try{ hist = await j("/api/edit/history?limit=8"); }catch(e){ hist = {rows:[]}; }
+  const comps = st.comps || [], convs = st.convs || [];
+  const compRows = comps.map(c=>`<tr>
+      <td class="mono">${esc(c.quota_code||"")}</td>
+      <td class="num"><input type="text" class="qe-cont" data-q="${esc(c.quota_code||"")}"
+            value="${esc(String(c.content==null?"":c.content))}" style="width:76px" ${ro?"disabled":""}></td>
+      <td><span class="tag ${c.price_grade==="REAL"?"ok":"q"}">${esc(c.price_grade||"—")}</span></td>
+      <td class="num mono">${c.unit_price==null?"<span style='color:var(--warn)'>无价</span>":fmt(c.unit_price)}</td>
+      <td class="small">${esc(c.price_src||"")}</td></tr>`).join("");
+  // 撤销前先看到「会变动多少」：金额只从 operation_log.payload.impact 读（Chief 2026-11-16 方案 A）。
+  // 没有 impact → 明确标 legacy；impact.source=unrecorded → 标未记录。**不用重算两遍顶替**。
+  const impactOf = (h) => {
+    const im = (h.payload_obj || {}).impact || null;
+    if(!im) return {txt:`<span class="small" style="color:var(--warn)">legacy·无金额记录</span>`, tip:"该日志早于 impact 字段"};
+    if(im.source === "unrecorded" || im.delta_amount == null)
+      return {txt:`<span class="small" style="color:var(--warn)">未记录（unrecorded）</span>`,
+              tip:String(im.reason || "取不到前后值")};
+    const v = Number(im.delta_amount);
+    const sign = v > 0 ? "+" : (v < 0 ? "" : "");
+    return {txt:`<span class="tag ${v>0?"q":"ok"}" title="basis=${esc(im.basis||"")}">
+      ${sign}${fmt(v)} 元</span>`, tip:`${im.basis||""}｜before ${im.before&&im.before.amount} → after ${im.after&&im.after.amount}`};
+  };
+  const histRows = (hist.rows||[]).map(h=>{
+    const im = impactOf(h);
+    return `<tr><td class="num">${h.id}</td>
+      <td class="small">${esc(h.action||"")}</td><td class="mono small">${esc(h.target||"")}</td>
+      <td class="small">${esc((h.ts||"").slice(5,19))}</td>
+      <td class="num" title="${esc(im.tip)}">${im.txt}</td>
+      <td><button class="gh qe-revoke" data-kind="${h.action==="apply-conv"?"conv":"composition"}"
+            data-id="${h.id}" data-code="${esc(h.target||"")}"
+            title="撤销这条会变动：${esc(im.tip)}">撤销</button></td></tr>`;
+  }).join("");
+  const convRows = convs.map(c=>`<tr><td class="mono">${esc(c.quota_code||"")}</td>
+      <td class="small">${esc(c.rule_desc||c.rule_uid||"")}</td>
+      <td class="num">${c.coef==null?"—":esc(String(c.coef))}</td>
+      <td class="small">${esc(c.status||"")}</td>
+      <td><button class="gh qe-revoke" data-kind="conv" data-id="${c.id}">撤销</button></td></tr>`).join("");
+  $("#detail").innerHTML = `
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><b>${esc(it.code||QE_CODE)}</b> <span class="small">${esc(it.name||"")} · ${esc(it.unit||"")} · ${esc(it.qty||"")}</span></div>
+      <div class="small">组价：${comps.length?comps.length+" 条子目":`<span class="tag q">未组价·缺源</span>`}</div>
+    </div>
+    ${ro?`<div class="warnbox" style="margin-top:6px">真实源表工程只读：不在页面改组价与换算（会破坏与源表的对账）。</div>`:""}
+    <div class="small" style="margin-top:8px"><b>① 当前子目</b>（含量可改，改完点「保存含量」，写 operation_log）</div>
+    <table style="margin-top:4px"><thead><tr><th>定额号</th><th>含量</th><th>单价等级</th><th>单价</th><th>依据</th></tr></thead>
+      <tbody>${compRows || `<tr><td colspan="5" class="small">还没有子目：用下面「② 挂定额」检索后挂上</td></tr>`}</tbody></table>
+    <div class="row" style="margin-top:6px">${ro?"":`<button class="act" id="qe-save">保存含量</button>`}
+      <span class="small" id="qe-msg"></span></div>
+
+    <div class="small" style="margin-top:10px"><b>② 挂定额</b>（检索定额库 → 选一条 → 填含量 → 挂上；替换本条清单的全部子目）</div>
+    <div class="row" style="margin-top:4px">
+      <input type="text" id="qe-q" placeholder="定额编号或名称关键字，如 9-14 / 防水" style="width:240px" ${ro?"disabled":""}>
+      <button class="gh" id="qe-search" ${ro?"disabled":""}>检索</button>
+    </div>
+    <div id="qe-results" class="small"></div>
+
+    <div class="small" style="margin-top:10px"><b>③ 标准换算</b>（选一条规则 → 落 rule_uid + 依据，写 operation_log）</div>
+    <div class="row" style="margin-top:4px">
+      <button class="gh" id="qe-conv-search" ${ro?"disabled":""}>查换算</button>
+      <input type="text" id="qe-basis" placeholder="依据（如 赣建价〔2013〕5 号）" style="width:260px" ${ro?"disabled":""}>
+    </div>
+    <div id="qe-rules" class="small">先挂一条子目，再点「查换算」。</div>
+
+    <div class="small" style="margin-top:10px"><b>④ 撤销历史</b>（operation_log，撤销本身也留痕；「金额影响」取自 impact）</div>
+    <table style="margin-top:4px"><thead><tr><th>#</th><th>动作</th><th>目标</th><th>时间</th><th>金额影响</th><th></th></tr></thead>
+      <tbody>${histRows || `<tr><td colspan="6" class="small">暂无编辑动作</td></tr>`}</tbody></table>
+    ${convRows?`<div class="small" style="margin-top:6px">已生效换算
+      <table style="margin-top:4px"><thead><tr><th>定额</th><th>规则</th><th>系数</th><th>状态</th><th></th></tr></thead>
+      <tbody>${convRows}</tbody></table></div>`:""}`;
+  if(!ro){
+    $("#qe-search").onclick = ()=> withBusy($("#qe-search"), qeSearch);
+    $("#qe-save").onclick = ()=> withBusy($("#qe-save"), ()=> qeAttach(true));
+    $("#qe-conv-search").onclick = ()=> withBusy($("#qe-conv-search"), qeConvSearch);
+  }
+  document.querySelectorAll("#detail .qe-revoke").forEach(
+    b=>b.onclick=()=> withBusy(b, ()=> qeRevoke(b.dataset.kind, b.dataset.id, b.dataset.code)));
+}
+async function qeSearch(){
+  const q = ($("#qe-q").value||"").trim();
+  if(!q) throw uiErr({code:"E_EMPTY_Q", message:"先填定额编号或名称关键字", hint:"例：9-14 或 防水"});
+  const r = await j("/api/quota/search?q=" + encodeURIComponent(q) + "&limit=20");
+  if(!r.count){ $("#qe-results").innerHTML = `<div class="warnbox">定额库里没检索到「${esc(q)}」</div>`; return; }
+  $("#qe-results").innerHTML = `<table style="margin-top:4px"><thead><tr><th>编号</th><th>名称</th><th>序列 / 册</th><th></th></tr></thead><tbody>${
+    r.rows.map(x=>`<tr><td class="mono">${esc(x.code)}</td><td>${esc(x.name)}</td>
+      <td class="small">${esc(x.series||"")} / ${esc((x.book||"").slice(0,18))}</td>
+      <td><button class="gh qe-pick" data-code="${esc(x.code)}" data-series="${esc(x.series||"")}"
+            data-book="${esc(x.book||"")}">选它</button></td></tr>`).join("")}</tbody></table>`;
+  document.querySelectorAll("#qe-results .qe-pick").forEach(b=>b.onclick=()=>{
+    // 记住这条定额属于哪个「序列/册」：不同册有同编号定额，换算与取价都靠册名唯一定位
+    QE_PICK = {code: b.dataset.code, series: b.dataset.series || "", book: b.dataset.book || ""};
+    $("#qe-pickbar") && $("#qe-pickbar").remove();
+    $("#qe-results").insertAdjacentHTML("beforeend",
+      `<div class="row" id="qe-pickbar" style="margin-top:6px"><b class="mono">${esc(b.dataset.code)}</b>
+       <span class="small">${esc(b.dataset.series||"")} / ${esc((b.dataset.book||"").slice(0,20))}</span>
+       含量 <input type="text" id="qe-content" value="1" style="width:70px" title="含量（按清单单位折算）">
+       <button class="act" id="qe-attach">挂上（替换全部子目）</button></div>`);
+    $("#qe-attach").onclick = ()=> withBusy($("#qe-attach"), ()=> qeAttach(false, b.dataset.code));
+  });
+}
+async function qeAttach(isSave, pickedCode){
+  let pairs;
+  if(isSave){
+    pairs = [];
+    document.querySelectorAll("#detail .qe-cont").forEach(inp=>
+      pairs.push(inp.dataset.q + ":" + (inp.value||"0")));
+    if(!pairs.length) throw uiErr({code:"E_NO_COMP", message:"当前没有子目可保存", hint:"先用「② 挂定额」挂一条"});
+  }else{
+    if(!pickedCode) throw uiErr({code:"E_NO_QUOTA", message:"先在检索结果里点「选它」", hint:"点某条定额右边的按钮"});
+    pairs = [pickedCode + ":" + (($("#qe-content")||{}).value || "1")];
+  }
+  const r = await j("/api/edit/composition", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({dir: DIR, code: QE_CODE, comps: pairs.join("|"), operator: "web"})});
+  if(r.rc !== 0){
+    const why = (op.reason ? (op.reason + (op.note?("｜"+op.note):"")) : "")
+      || (r.output||"").trim().split("\n").pop()
+      || (typeof r.rc === "string" ? r.rc : "rc=" + r.rc);
+    showErr(uiErr({code:"E_EDIT_FAIL", message:"编辑未生效：" + why,
+      hint:"含量必须是数字；多个组价用 | 分隔（不是逗号）。改完可直接重试，未生效的改动没有写库。"}));
+    return;
+  }
+  await loadProject(); await qeRefresh();
+  const m = $("#qe-msg"); if(m) m.textContent = "已写入（可撤销）";
+}
+async function qeConvSearch(){
+  const com = document.querySelector("#detail .qe-cont");
+  if(!com) throw uiErr({code:"E_NO_COMP", message:"先挂一条子目，再查换算", hint:"「② 挂定额」挂上后再来"});
+  const q = com.dataset.q;
+  // 换算必须带「序列/册」：同编号定额在多册里都有，不带册名会 NO_STD_CONV（册名无法唯一确定）
+  let qs = "/api/quota?code=" + encodeURIComponent(q);
+  if(QE_PICK && QE_PICK.code === q){
+    if(QE_PICK.series) qs += "&series=" + encodeURIComponent(QE_PICK.series);
+    if(QE_PICK.book) qs += "&book=" + encodeURIComponent(QE_PICK.book);
+  }
+  const r = await j(qs);
+  const rules = r.rules || [];
+  const split = r.price_split || null;
+  const EFF = {ok:["可换算","ok"], no_base:["无基价·换算不会生效","q"],
+               no_target_item:["缺目标费用项·换算不适用","q"], no_rule:["无标准换算规则","q"]};
+  const effOf = (e) => EFF[e] || [e||"—", "q"];
+  const splitTxt = split
+    ? `基价 ${split.base||"—"} ｜ 人工 ${split.labor||"—"} ｜ 材料 ${split.material||"—"} ｜ 机械 ${split.machine||"—"}`
+    : "取不到该定额的费用项拆分（换算不会改变单价）";
+  if(!rules.length){
+    $("#qe-rules").innerHTML = `<div class="warnbox">定额 <span class="mono">${esc(q)}</span> 没有可用标准换算规则
+      （${esc(r.series||"")}${r.note?"："+esc(r.note):""}）。可改含量，或先用「② 挂定额」重新选一条带册名的定额。</div>`;
+    return;
+  }
+  $("#qe-rules").innerHTML = `<div class="small" style="margin:2px 0">${esc(splitTxt)}</div>
+    <table style="margin-top:4px"><thead><tr><th>规则</th><th>说明</th><th>系数</th><th>能否生效</th><th></th></tr></thead><tbody>${
+    rules.slice(0,20).map((x,i)=>{
+      const [txt, cls] = effOf(x.effect || r.conv_effect);
+      return `<tr><td class="mono">${esc(x.rule_uid||i)}</td>
+      <td>${esc(x.rule_desc||x.desc||"")}</td><td class="num">${esc(String(x.coef==null?"":x.coef))}</td>
+      <td><span class="tag ${cls}">${esc(txt)}</span></td>
+      <td><button class="gh qe-rule" data-uid="${esc(x.rule_uid||"")}">用这条</button></td></tr>`;
+    }).join("")}</tbody></table>
+    ${(r.conv_effect && r.conv_effect !== "ok")?`<div class="warnbox" style="margin-top:4px">
+      ⚠ 这条定额当前<b>换算不会改变单价</b>（${esc(effOf(r.conv_effect)[0])}）。
+      原因是「规则表」与「基价拆分」两套库的覆盖面不同：抽样 3,000 个可换算编号里只有约 24% 两边都齐。
+      可以先登记（台账留痕），但金额要以有基价的定额为准。</div>`:""}`;
+  document.querySelectorAll("#qe-rules .qe-rule").forEach(b=>b.onclick=()=> withBusy(b, async ()=>{
+    const beforePrice = (ITEMS.find(x=>x.code===QE_CODE) || {}).unit_price;
+    const r2 = await j("/api/edit/conv", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({dir: DIR, code: QE_CODE, quota: q, rule_uid: b.dataset.uid,
+                            basis: ($("#qe-basis")||{}).value || "", operator: "web",
+                            series: (QE_PICK && QE_PICK.code === q) ? QE_PICK.series : "",
+                            book: (QE_PICK && QE_PICK.code === q) ? QE_PICK.book : ""})});
+    const op = r2.op || {};
+    const im = op.impact || {};
+    const bU = (im.before && im.before.unit_price) != null ? im.before.unit_price : beforePrice;
+    if(r2.rc !== 0){
+      showErr(uiErr({code:"E_CONV_FAIL",
+        message:"换算未成功：" + (op.reason || (r2.output||"").slice(-300)) + (op.note?("｜"+op.note):""),
+        hint:"「该子目无直连标准换算」＝这条定额本身没有标准换算规则，可改含量或换一条定额；"
+             + "「册名无法唯一确定」＝先重新选一条带册名的定额。"}));
+      return;   // 失败不刷新
+    }
+    await loadProject();          // 让 engine 重算，页面才能看到单价是否变了
+    const afterPrice = (ITEMS.find(x=>x.code===QE_CODE) || {}).unit_price;
+    const aU = (im.after && im.after.unit_price) != null ? im.after.unit_price : afterPrice;
+    await qeRefresh();
+    if(bU != null && aU != null && String(bU) !== String(aU)){
+      showOk(`换算已生效：目标 ${op.target||""} ×${op.coef||""}（${op.desc||""}）`
+             + `；综合单价 ${fmt(bU)} → ${fmt(aU)}`);
+    }else{
+      // 「未生效」有四种成因，用户该做的事各不相同，不能都叫一句“没生效”
+      const rc = op.reason_code || im.reason_code || "";
+      const WHY = {
+        DEFERRED_FEE: {t:"已登记，重算后生效",
+          d:"换算是实例，单价由 fee 重算时消费；点右上「重算」即可看到新单价。",
+          warn:false},
+        NO_BASE: {t:"该子目无定额基价，换算算不出金额",
+          d:"这条定额取不到基价（REAL 基价缺失），换算系数无处可乘；请换一条有基价的定额，或先补基价。",
+          warn:true},
+        NO_X_ITEM: {t:"该定额没有这个费用项，换算不适用",
+          d:"换算目标是「人工/材料/机械」其一，而这条定额没有该项——不是记不到金额，是本来就不适用。",
+          warn:true},
+        NOT_CONSUMED: {t:"该路径不消费换算",
+          d:"当前命令只写换算实例、不重算单价；金额请用 fee 重算。",
+          warn:true}
+      }[rc];
+      if(WHY){
+        const txt = `${WHY.t}：目标 ${op.target||""} ×${op.coef||""}（${op.desc||""}）`
+          + `｜reason_code=${rc}。${WHY.d}`;
+        WHY.warn ? showErr(uiErr({code:"E_CONV_" + rc, message:txt,
+                                  hint:"这类「未生效」不是操作失败，原因见上。"}))
+                 : showOk(txt);
+      }else{
+        showOk(`换算已登记：目标 ${op.target||""} ×${op.coef||""}（${op.desc||""}），状态 ${op.status||"—"}。`
+               + `综合单价暂未变化（${bU==null?"无":fmt(bU)}），点右上「重算」后以重算值为准。`);
+      }
+    }
+  }));
+}
+async function qeRevoke(kind, id, code){
+  const r = await j("/api/edit/revoke", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({dir: DIR, kind: kind, id: id, code: code || QE_CODE, operator: "web"})});
+  if(r.rc !== 0) showErr(uiErr({code:"E_REVOKE_FAIL", message:"撤销未生效：" + (r.output||"").slice(-300),
+    hint:"看 out\\web_edit_audit.log"}));
+  await loadProject(); await qeRefresh();
 }
 function selectItem(code){
   document.querySelectorAll("#items .item").forEach(el=>el.classList.toggle("on", el.dataset.code===code));
@@ -627,11 +891,39 @@ ${d["源表总造价"]?`<div class="warnbox">表-04 总造价 ${fmt(d["源表总
   if(r.direct && r.direct.error){
     s += `<div class="warnbox">直价计费失败：${r.direct.error}</div>`;
   }
+  // 费用行的「来源」状态：缺源/有源要看得见，不能只有一个「未填」。
+  // 取值一律来自 API 的 sources / 缺源（引擎按 project_summary 判定），页面不自己猜。
+  const SRC = r.sources || {};
+  // 引擎偶尔把 None 序列化成字符串 "None"（2026-11-16 实测：2013 total、2024 B）。
+  // 页面统一按「缺源」处理，绝不把 "None" 当金额印出来。
+  const noneish = (v) => v === null || v === undefined || v === "" || v === "None";
+  const srcOf = (name) => {
+    if(String(name).startsWith("单价措施")) return SRC["单价措施"] || "—";
+    if(String(name).startsWith("其他项目")) return SRC["其他项目"] || "—";
+    if(String(name).startsWith("分部分项")) return (r.missing||[]).length ? "部分缺源" : "有源";
+    return "计算";
+  };
+  // 来源字段只许装语义（有源/无源）。装进数值就是「语义字段被当数值通道」，页面要显形，不能静默当成正常。
+  const srcTag = (s) => {
+    const ok = (s === "有源" || s === "计算" || s === "部分缺源" || s === "无源");
+    return `<span class="tag ${s==="有源"?"ok":(ok?"":"q")}"${ok?"":` title="来源字段出现非语义值「${esc(String(s))}」——口径异常"`}>${
+      ok ? esc(s) : "来源异常"}</span>`;
+  };
+  const badSrc = Object.entries(SRC).filter(([k,v]) => v !== "有源" && v !== "无源");
+  const miss = r.缺源 || [];
   $("#summary").innerHTML = s +
+    (badSrc.length ? `<div class="warnbox">来源字段异常：<b>${badSrc.map(([k,v])=>`${esc(k)}=${esc(String(v))}`).join("、")}</b>
+      —— <span class="mono">sources</span> 只许装「有源/无源」，出现数值说明语义字段被当成了数值通道；
+      本项目相关金额<b>不作数</b>，以来源修复后为准。</div>` : ``) +
+    (miss.length ? `<div class="warnbox">缺源项：<b>${miss.join("、")}</b> —— 工程库无对应 <span class="mono">project_summary</span> 汇总行，
+      按契约这两项记 0 且<b>不出总造价</b>（不是「金额为零」）。</div>` : ``) +
     r.rows.map(row=>`<div class="row" style="justify-content:space-between;margin:2px 0">
-      <span class="small">${row[0]} ${row[1]}</span><span class="mono">${fmt(row[2])}</span></div>`).join("") +
+      <span class="small">${row[0]} ${row[1]}</span>
+      <span><span class="mono" style="margin-right:8px">${noneish(row[2]) ? '<span style="color:var(--warn)">缺源</span>' : fmt(row[2])}</span>${srcTag(srcOf(row[1]))}</span></div>`).join("") +
     `<hr style="border:none;border-top:1px solid var(--line);margin:8px 0">
-     <div class="small">总造价</div><div class="total">${r.total===null?"—（未组价，不可取费）":fmt(r.total)}</div>
+     <div class="small">总造价</div><div class="total">${noneish(r.total)
+       ? `<span style="color:var(--warn)">缺源·不出数</span>`
+       : fmt(r.total)}</div>
      <div class="small" style="margin-top:6px">A=${fmt(r.A)}　A1=${fmt(r.A1)}　A1调整=${fmt(r.A1_adj)}　A2=${fmt(r.A2)}</div>
      ${r.missing.length?`<div class="warnbox">未组价清单（跳过，不猜）：${r.missing.join("、")}</div>`:``}`;
 }
@@ -1039,6 +1331,25 @@ async function loadInfoPrice(){
   ipRenderOver();
   ipRenderPeriods();
   const f = s.fixed_2021_06 || {};
+  // ⑥ 卡上的数字一律来自本批锚件（同一 run_id），不在 HTML 里写死
+  const _gap = f.price_gap || {};
+  const _set = (id, txt) => { const el = document.getElementById(id); if (el) el.innerHTML = txt; };
+  _set("ip-rate", f.total_rows == null ? "—"
+    : `${fmtInt(f.total_rows)}/${fmtInt(f.need_rows)} = ${Number(f.match_rate||0).toFixed(3)}%（市本级 ${fmtInt(f.city_hit)} + 全省 ${fmtInt(f.province_hit)}）`);
+  _set("ip-gap", `市本级 <span class="mono">${esc(_gap["CITY_市本级"] ?? "—")}</span> / 全省 <span class="mono">${esc(_gap["PROVINCE_全省"] ?? "—")}</span>`);
+  _set("ip-unmatched", fmtInt(f.unmatched_rows));
+  _set("ip-tiers", f.five_tier_total == null ? "—" : `${fmtInt(f.five_tier_total)}（可算 ${fmtInt(f.five_tier_calc)}）`);
+  const _bc = f.batch_consistency || {};
+  $("#ip-batch").innerHTML = f.incomplete
+    ? `<div class="warnbox">未完成：${esc(f.note || "锚件缺失")}</div>`
+    : (_bc.consistent === false
+        ? `<div class="warnbox">⚠ 同批校验失败：本页出现两个批次来源，不可互相引用 —— ${esc((_bc.distinct_run_ids||[]).join(" / "))}｜sha8 ${esc((_bc.distinct_sha8||[]).join(" / "))}</div>`
+        : (_bc.consistent === true
+            ? `<span class="tag y">同批：run_id ${esc((_bc.distinct_run_ids||[]).join(" / "))}｜sha8 ${esc((_bc.distinct_sha8||[]).join(" / "))}</span>`
+              + (_bc.pool && _bc.pool.shown != null
+                 ? ` <span class="tag y" title="${esc(_bc.pool.predicate||"")}">池级 ${fmtInt(_bc.pool.shown)}/${fmtInt(_bc.pool.shown-_bc.pool.shown_unusable)}/${fmtInt(_bc.pool.shown_unusable)} = ${Number(_bc.pool.shown_pct).toFixed(3)}%（库复算）</span>`
+                 : " <span class=\"tag\" style=\"background:#fdd\">池级 INCOMPLETE</span>")
+            : ""));
   $("#ip-fixed").innerHTML = f.available ? `
     <table><thead><tr><th>期级准入档</th><th>期级硬错误率</th><th>期级隔离</th>
       <th>池（市本级命中行）</th><th>池内可用</th><th>池内不可用</th>
@@ -1047,14 +1358,17 @@ async function loadInfoPrice(){
         <td>${ipTierTag(f.status, "", f.status)}</td>
         <td class="num"><b>${f.hard_error_rows||"—"} / ${fmtInt(f.period_rows)} = ${f.hard_pct===null||f.hard_pct===undefined?"—":Number(f.hard_pct).toFixed(3)+"%"}</b></td>
         <td class="num">${fmtInt(f.period_unusable)}（${Number(f.period_unusable_pct).toFixed(3)}%）</td>
-        <td class="num"><b>${fmtInt(f.pool)}</b></td>
+        <td class="num"><b>${fmtInt(f.pool)}</b>${f.pool_source?'<span class="small" title="'+esc(f.pool_predicate||"")+'">（库复算）</span>':""}</td>
         <td class="num"><b>${fmtInt(f.in_pool)}</b></td>
         <td class="num" style="color:var(--warn)"><b>${fmtInt(f.pool_unusable)}</b>${f.pool_pct!=null?`（池内 ${Number(f.pool_pct).toFixed(3)}%）`:""}</td>
         <td class="num"><b>${fmtInt(f.total_rows)}</b>（市本级 ${fmtInt(f.city_hit)} + 全省 ${fmtInt(f.province_hit)}${
           Number(f.province_hit) === 0 ? '·该期无有效全省价' : ''}）</td>
         <td class="num"><b>${f.match_rate===null||f.match_rate===undefined?"—":f.match_rate+"%"}</b></td>
       </tr></tbody></table>
-    ${f.pool_warn?`<div class="warnbox" style="margin-top:8px">⚠ 池级列值待核：${esc(f.pool_warn)}</div>`:""}
+    ${f.pool_warn?`<div class="warnbox" style="margin-top:8px">⚠ 池级：${esc(f.pool_warn)}</div>`:""}
+    ${(_bc.pool && _bc.pool.consistent === false)?`<div class="warnbox" style="margin-top:8px">
+      ⚠ 池级同批校验失败：页面显示 ${fmtInt(_bc.pool.shown)} 行，库复算 ${esc(_bc.pool.db_recomputed||"未完成")}；
+      以库复算为准，显示值不可引用。</div>`:""}
     <div class="warnbox" style="margin-top:8px">A10：<b>${esc(f.a10)}</b><br><span class="small">${esc(f.a10_detail||"")}</span></div>
     <div class="small" style="margin-top:6px">需计价 ${fmtInt(f.need_rows)} 行 · 命中 <b>${fmtInt(f.total_rows)}</b> · 未覆盖 <b>${fmtInt(f.unmatched_rows)}</b>${
       f.five_tier_total != null ? `（五档合计 ${fmtInt(f.five_tier_total)}）` : ""}
@@ -1241,6 +1555,16 @@ async function selectDir(d){
   if($("#m-stat").textContent) loadMaterials($("#m-q").value || "商品砼");
 }
 $("#btn-welcome").onclick = openWelcome;
+/* 按路径打开工程：下拉列表只列 out\projects 下的工程，验收夹具之类不在列表里，
+   否则「刷新页面复核」这一步根本没法做。只读打开，不写库。 */
+$("#btn-open-dir").onclick = ()=> withBusy($("#btn-open-dir"), async ()=>{
+  const p = ($("#dir-open").value || "").trim();
+  if(!p) throw uiErr({code:"E_NO_DIR", message:"先填一个工程目录（目录里要有 project.db）",
+    hint:"例如 D:\\dsh\\计价软件\\out\\_验收\\W2_合成夹具"});
+  await selectDir(p);
+  showOk("已打开：" + p);
+});
+
 $("#btn-import").onclick = ()=>{
   $("#imp-result").innerHTML = "";
   $("#imp-state").textContent = "";
@@ -1286,6 +1610,61 @@ $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
     $("#impdlg").classList.remove("on");
     showOk("已打开导入的工程：" + (p.name||""));
   });
+});
+
+/* ---- 打开广联达工程文件（只读预览，不写库）---- */
+const gbqMoney = v => (v==null || v==="") ? '<span class="small" style="color:var(--warn)">未填</span>'
+  : Number(v).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const gbqQty = v => (v==null || v==="") ? '<span class="small" style="color:var(--warn)">未填</span>'
+  : Number(v).toLocaleString("zh-CN",{maximumFractionDigits:3});
+$("#btn-open-gbq").onclick = ()=>{ $("#gbq-result").innerHTML=""; $("#gbq-state").textContent="";
+  $("#gbq-panel").classList.add("on"); };
+$("#gbq-close").onclick = ()=> $("#gbq-panel").classList.remove("on");
+$("#gbq-go").onclick = ()=> withBusy($("#gbq-go"), async ()=>{
+  const f = $("#gbq-file").files[0];
+  if(!f) throw uiErr({code:"E_NO_FILE", message:"先选一个 .xls 或 .xlsx 文件", hint:"点「选择文件」再点打开"});
+  if(f.size > 20*1024*1024) throw uiErr({code:"E_TOO_BIG",
+    message:`文件 ${(f.size/1048576).toFixed(1)} MB，超过 20 MB 上限`, hint:"在广联达里按分部导出成几份再传"});
+  $("#gbq-state").textContent = "读取中…";
+  const b64 = await new Promise((res, rej)=>{
+    const r = new FileReader();
+    r.onload = ()=> res(String(r.result).split(",")[1] || "");
+    r.onerror = ()=> rej(uiErr({code:"E_READ", message:"读这个文件失败", hint:"换个文件，或在广联达里重新导出"}));
+    r.readAsDataURL(f);
+  });
+  const r = await j("/api/open/gbq", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({name:f.name, data_b64:b64})});
+  const t = r.totals || {};
+  const warn = (r.warnings||[]).map(w=>`<div class="warnbox" style="margin:6px 0">⚠ ${esc(w)}</div>`).join("");
+  const sheets = (r.sheets||[]).map(s=>`<tr><td>${esc(s.name)}</td>
+      <td><span class="tag y">${esc(s.type||"")}</span></td><td>${esc(s.type_ex||"")}</td>
+      <td class="num">${s.header_row==null?"—":s.header_row}</td>
+      <td class="num">${s.n_rows==null?"—":s.n_rows}</td>
+      <td class="mono small">${esc((s.cols||[]).join(" / "))}</td></tr>`).join("");
+  const rows = (r.tree||[]).map(node=>`
+    <tr><td colspan="6" style="background:#f3f6fb"><b>${esc(node.section)}</b>${
+      node.division?` · ${esc(node.division)}`:""} <span class="small">（${node.items.length} 条${
+      node.kind?` · ${esc(node.kind)}`:""}）</span></td></tr>
+    ${node.items.map(x=>`<tr><td class="mono">${esc(x.code)}</td><td>${esc(x.name)}</td>
+      <td class="small">${esc(x.feature||"")}</td><td>${esc(x.unit||"")}</td>
+      <td class="num">${gbqQty(x.qty)}</td><td class="num">${gbqMoney(x.amount)}</td></tr>`).join("")}`).join("");
+  const sumTxt = t.sum_amount==null
+    ? '<span style="color:var(--warn)">未填（源件无金额列）</span>'
+    : Number(t.sum_amount).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+  $("#gbq-state").textContent = "已打开";
+  $("#gbq-result").innerHTML = `
+    <div class="okbox">文件 <b>${esc((r.file||{}).name||"")}</b>（${esc(((r.file||{}).fmt||"").slice(1))}，
+      ${(((r.file||{}).bytes||0)/1024).toFixed(1)} KB）· 清单 <b>${t.items||0}</b> 条
+      · 合价 已填 ${t.amount_present||0} / 未填 ${t.amount_missing||0}
+      · Σ合价 <b>${sumTxt}</b>${t.qty_missing?` · 工程量未填 ${t.qty_missing} 条`:""}</div>
+    ${warn}
+    <table style="margin-top:6px"><thead><tr><th>表页</th><th>类型</th><th>细分</th>
+      <th>表头行</th><th>条数</th><th>取到的列</th></tr></thead><tbody>${sheets}</tbody></table>
+    <div style="overflow:auto;max-height:46vh;margin-top:8px"><table><thead><tr>
+      <th>编码</th><th>名称</th><th>项目特征</th><th>单位</th><th>工程量</th><th>合价</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="small" style="margin-top:6px">按单位分布：${
+      Object.entries(t.by_unit||{}).map(([u,n])=>`${esc(u)} ${n}`).join(" ｜ ")}</div>`;
 });
 
 $("#w-close").onclick = closeWelcome;

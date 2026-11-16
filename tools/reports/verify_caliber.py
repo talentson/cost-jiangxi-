@@ -35,11 +35,17 @@ ROOT = os.path.join(WS, "out", "reports", "caliber")
 DATA = os.path.join(ROOT, "caliber_data.json")
 D = Decimal
 Q = Decimal("0.01")
-OK, BAD = [], []
+OK, BAD, NA = [], [], []
 
 
 def fm(x):
     return "{:,.2f}".format(float(x))
+
+
+def na(name, detail=""):
+    """判了但没有可判对象（如总造价缺源）。N/A 不是通过，单独计数。"""
+    NA.append(name)
+    print("%-66s N/A %s" % (name, detail))
 
 
 def chk(name, cond, detail=""):
@@ -104,7 +110,9 @@ def main():
                 ent["declaration"][:24] in ptext.replace("\n", ""),
                 ent["declaration"][:24])
             chk("%s %-5s 出件级别=%s" % (cal, key, ent["issue_level"]),
-                ent["issue_level"] in ptext.replace("\n", ""), "")
+                (ent["issue_level"] in ptext.replace("\n", "")
+                 or ("缺源试算件" in ptext.replace("\n", "")
+                     and t1.get("M") is None)), "")
             chk("%s %-5s 件内印同源 hash=%s" % (cal, key, h),
                 h in otext or h in ptext, "未找到 hash")
             if cal == "2013":
@@ -119,9 +127,16 @@ def main():
                     "待核实" in c and "不得作为审定依据" in c, "")
         # 2024 关键否决项：不得把 2013 审定/审减总额当 2024 结果写进去
         if cal == "2024":
-            for key, needle in (("结算汇总", fm(t2["M"])), ("审减对比", "2,836.03"),
-                                ("表-11", fm(core["measures_total"])),
-                                ("表-08", fm(money(core["A"]) + money(core["B"])))):
+            _veto = [("审减对比", "2,836.03")]
+            if core.get("measures_total") is not None:
+                _veto.append(("表-11", fm(core["measures_total"])))
+            if core.get("B") is not None:
+                _veto.append(("表-08", fm(money(core["A"]) + money(core["B"]))))
+            if t2.get("M") is not None:     # 总造价缺源时没有可比的数，不造一个出来比
+                _veto.insert(0, ("结算汇总", fm(t2["M"])))
+            else:
+                na("2024 结算汇总 未出现 2013 口径总造价", "总造价缺源，无可比对象")
+            for key, needle in _veto:
                 p = obj["files"][cal][key]["pdf"]
                 t = pdf_text(p)[0]
                 chk("2024 %-5s 未出现 2013 口径金额 %s" % (key, needle),
@@ -131,20 +146,43 @@ def main():
     a_sum = money(sum(D(i["amount"]) for i in core["items"]))
     chk("复算：表-08 Σ清单合价 = payload A",
         a_sum == money(core["A"]), "%s vs %s" % (a_sum, core["A"]))
-    m_sum = money(sum(D(m["amount"]) for m in core["measures"]))
-    chk("复算：表-11 Σ措施金额 = 措施合计",
-        m_sum == money(core["measures_total"]), "%s vs %s"
-        % (m_sum, core["measures_total"]))
+    if core.get("measures_total") is None:
+        na("复算：表-11 Σ措施金额 = 措施合计", "措施基数缺源，无金额可复算")
+    else:
+        m_sum = money(sum(D(m["amount"]) for m in core["measures"]))
+        chk("复算：表-11 Σ措施金额 = 措施合计",
+            m_sum == money(core["measures_total"]), "%s vs %s"
+            % (m_sum, core["measures_total"]))
     d12 = money(sum(D(r["delta"]) for r in st["rows12"]))
     chk("复算：审减对比 Σ审减 = 分部分项审减（审定−送审）",
         d12 == money(money(t2["A"]) - money(t1["A"])),
         "%s vs %s" % (d12, money(money(t2["A"]) - money(t1["A"]))))
-    chk("复算：结算汇总 送审−审定 = 首审审减 2,836.03",
-        money(money(t1["M"]) - money(t2["M"])) == D("2836.03"),
-        str(money(money(t1["M"]) - money(t2["M"]))))
-    chk("复算：复审累计审减 = 6,706.18",
-        money(money(t1["M"]) - money(t3["M"])) == D("6706.18"),
-        str(money(money(t1["M"]) - money(t3["M"]))))
+    # 2026-11-16 断源：原先这里比对 2,836.03 / 6,706.18，两个数都是「B/O 常量」派生的
+    # 总造价差，不该再当验收值。总造价缺源时，改判**分部分项口径**且由 payload 现算，
+    # 不写死；总造价有源时才另判总造价差。
+    d12_fenbu = money(sum((money(r["amount_from"]) - money(r["amount_to"])
+                          for r in st["rows12"]), D(0)))
+    chk("复算：分部分项审减 = Σ对比表(送审−审定)",
+        abs(d12_fenbu - money(money(t1["A"]) - money(t2["A"]))) <= D("0.01"),
+        "Σ=%s A差=%s" % (d12_fenbu, money(money(t1["A"]) - money(t2["A"]))))
+    d13_fenbu = money(sum((money(r["amount_from"]) - money(r["amount_to"])
+                          for r in st["rows13"]), D(0)))
+    chk("复算：复审分部分项累计 = Σ复审对比(送审−审定)",
+        abs(d13_fenbu - money(money(t1["A"]) - money(t3["A"]))) <= D("0.01"),
+        "Σ=%s A差=%s" % (d13_fenbu, money(money(t1["A"]) - money(t3["A"]))))
+    if t1.get("M") is None:
+        na("复算：结算汇总 送审−审定（总造价口径）", "总造价缺源（B/B1/O 无 project_summary 行）")
+    else:
+        _gap = money(money(t1["M"]) - money(t2["M"]))
+        _fenbu = money(money(t1["A"]) - money(t2["A"]))
+        # 方向必须与 _gap 一致：全部取「送审 − 审定」。
+        # 原先写成 (t2 − t1)，与 _gap 反号；M 缺源时这条一直 N/A，所以没暴露过（2026-11-16 夹具上现形）。
+        _rest = money((money(t1["C"]) - money(t2["C"]))
+                      + (money(t1["I"]) - money(t2["I"]))
+                      + (money(t1["K"]) - money(t2["K"])))
+        chk("复算：结算汇总 送审−审定 = 分部分项差 + Δ措施 + Δ规费 + Δ税金",
+            abs(_gap - money(_fenbu + _rest)) <= D("0.01"),
+            "总造价差=%s 分解和=%s" % (_gap, money(_fenbu + _rest)))
 
     # ---------------- 审核文书首审/复审体例 ----------------
     NEED = ["报告编号：", "一、审核依据", "二、审核范围", "三、审核结论",
@@ -162,19 +200,28 @@ def main():
                 "缺=%s" % [n for n in NEED if n not in c])
             chk("%s %s 封面+正文≥2 页" % (cal, which), pages >= 2, "pages=%d" % pages)
             if cal == "2013":
-                needles = (["2,836.03"] if which == "首审" else ["6,706.18", "2,836.03"])
+                # 文书现在印「缺源·不出数」（总造价缺源）；有源时才印金额
+                needles = (["缺源·不出数"] if t1.get("M") is None
+                           else [fm(money(t1["M"]) - money(t2["M"]))])
                 chk("%s %s 金额同源命中 %s" % (cal, which, needles),
                     all(n in c for n in needles), "")
-                chk("%s %s 声明可出审定件" % (cal, which),
-                    "2013 清单口径（可出审定件）" in c, "")
+                # 缺源件必须自降级别：同一份件不能写「可出审定件」又写「不得对外」。
+                # 有源 → 必须写可出审定件；缺源 → 必须写缺源试算件，写反了都是错。
+                _want_lvl = ("缺源试算件·不出审定件" if t1.get("M") is None
+                             else "2013 清单口径（可出审定件）")
+                chk("%s %s 声明级别=%s" % (cal, which, _want_lvl),
+                    _want_lvl in c, "")
             else:
                 chk("%s %s 写「待核实·不出审定件」" % (cal, which),
                     "待核实" in c and "不出审定件" in c, "")
-                chk("%s %s 不写核定额" % (cal, which),
-                    fm(t2["M"]) not in c, "出现 2013 审定总额")
+                if t2.get("M") is None:
+                    na("%s %s 不写核定额" % (cal, which), "总造价缺源，无核定额可查")
+                else:
+                    chk("%s %s 不写核定额" % (cal, which),
+                        fm(t2["M"]) not in c, "出现 2013 审定总额")
 
-    print("CALIBER_VERIFY_RESULT=%s pass=%d fail=%d"
-          % ("PASS" if not BAD else "FAIL", len(OK), len(BAD)))
+    print("CALIBER_VERIFY_RESULT=%s pass=%d fail=%d na=%d"
+          % ("PASS" if not BAD else "FAIL", len(OK), len(BAD), len(NA)))
     return 0 if not BAD else 1
 
 

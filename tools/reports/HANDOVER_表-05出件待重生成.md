@@ -1,5 +1,11 @@
 # 交接说明：表-05 出件待按新抬头重生成（模板侧已完成，出件侧归引擎）
 
+> **2026-11-16 17:43:49 已收口，本文只作留痕，不要再按它派工。**
+> 收口方式：新增 `tools\reports\fill_t05_header.py`（唯一填数器，四源现读），
+> `gen_caliber_reports.write_table` 对 `表-05` 走它、`verify_templates.py` 改为比填数器现值。
+> 实测：`TEMPLATE_VERIFY_RESULT=PASS pass=210 fail=0 warn=0`（原 pass=200 warn=3）。
+> 口径：抬头缺源不降出件级别，见 `06-使用与界面.md` §18。
+
 日期：2026-11-12　出方：计价文书　收方：计价引擎
 
 ## 1. 这条 warn 是什么
@@ -39,8 +45,8 @@ $py='D:\工作\audit\.venv\Scripts\python.exe'; $env:PYTHONUTF8='1'
 ## 4. 出件侧不要做的事
 
 - **不要手改出件 ODS/PDF**：金额与文本必须来自引擎同一次产出的 `caliber_data.json`。
-- **不要为消除 warn 改模板**：模板已定稿（抬头 6 行 + 表尾 3 句，第 6 行「未覆盖 57 + 单位跨量纲 4 单列、
-  五档合计 61」与事实表 2.4 一致）。
+- **不要为消除 warn 改模板**：模板已定稿（抬头 6 行 + 表尾 3 句，第 6 行「未匹配 58 + 5 条已命中被闸拦下单列、
+  五档合计 63」与事实表 2.4 一致）。
 - 重出时不要 kill 别人的 soffice：`gen_caliber_reports.py` 已用「每轮独立 profile + `kill_existing=False`」。
 
 ## 5. 模板侧现状（无需再动）

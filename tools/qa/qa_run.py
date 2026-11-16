@@ -189,6 +189,145 @@ BASE_COUNTS = [
 ]
 
 
+def _qa_precheck():
+    """同目录模块的稳妥导入（qa_run 可能被任意 cwd 调起）。"""
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    import qa_precheck as _m
+    return _m
+
+
+@item("L1-00", "L1 数据层", "源码树可编译（预检：防读到半截文件造成假红）")
+def l1_00(ctx):
+    """有人正在写 .py 时，别人跑测试会读到半截文件报 SyntaxError，30 秒后又全绿。
+
+    那种红长得跟真缺陷一样。所以先编译一遍：有语法错 → UNVER「源码树正在修改中，本轮不判」。
+    """
+    try:
+        return _qa_precheck().precompile_tree()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "预检模块不可用：%s" % e, "cmd": "import qa_precheck", "obs": {}}
+
+
+@item("L1-00b", "L1 数据层", "关键库完整性（page_count>0 且 sqlite_master 非空）")
+def l1_00b(ctx):
+    """文件在、库是空的 —— 同一个库两次读到空（表消失 / 0 页），只看命令返回会当它建好了。
+
+    判据：page_count > 0 且 sqlite_master 非空，否则一律 UNVER（未验），不得 PASS。
+    """
+    try:
+        return _qa_precheck().db_integrity_all()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "预检模块不可用：%s" % e, "cmd": "import qa_precheck", "obs": {}}
+
+
+@item("L1-00c", "L1 数据层", "SQLite URI 特殊字符（# ? % 空格：不转义会静默读错库）")
+def l1_00c(ctx):
+    """`#` 是 URI 的 fragment 分隔符：`file:///…/闭环_19#钢梯/project.db` 会被截成 `…/闭环_19`，
+    读到**另一个库**且不报错，只表现为 page_count=0 / 表数不对。改用 Path.as_uri() 转义。
+
+    本判据做交叉：①未转义的 `?mode=ro` 调用点 ②磁盘上真实含特殊字符的库。
+    只有 ② 非空时 ① 才是真风险——所以不成批改 195 处，只改指向这些库的调用。
+    """
+    try:
+        return _qa_precheck().scan_uri_calls()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "预检模块不可用：%s" % e, "cmd": "import qa_precheck", "obs": {}}
+
+
+@item("L1-00d", "L1 数据层", "演示常量不得出现在活代码（MEASURE_2013 / OTHER_ITEMS）")
+def l1_00d(ctx):
+    """一天查出七处「同一个数有两个来源」，根因都是生成器里留着演示常量。
+
+    只有静态判据能拦住「第六处」——靠人找已经找到第四轮。
+    允许：calc_boq_poc.py（定义与说明）、_bak_/fix_/_pre_ 备份脚本、tests/ 夹具、判据载体自身。
+    """
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    try:
+        import const_source_gate as _g
+        hits, allowed, n = _g.scan()
+        meta = _g.meta_check()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "判据模块不可用：%s" % e, "cmd": "import const_source_gate", "obs": {}}
+    if hits:
+        by_file = {}
+        for h in hits:
+            by_file.setdefault(h["file"], []).append(h["line"])
+        return {"status": "FAIL",
+                "detail": "活代码引用演示常量 %d 处（%s）"
+                          % (len(hits), "；".join("%s:%s" % (f, v[0]) for f, v in list(by_file.items())[:4])),
+                "cmd": "python tools\\qa\\const_source_gate.py",
+                "obs": {"hits": hits, "allowed": len(allowed), "files": n, "meta": meta}}
+    # 元判据：别人不得自建第二份口径（make_release.py 曾整行子串匹配，把注释判红）
+    if meta["status"] == "FAIL":
+        return {"status": "FAIL",
+                "detail": "元判据红：%s" % meta["detail"],
+                "cmd": "const_source_gate.meta_check()",
+                "obs": {"meta": meta, "allowed": len(allowed)}}
+    return {"status": "PASS",
+            "detail": "活代码无演示常量引用（扫描 %d 个 .py，允许位置 %d 处）；元判据 %s"
+                      % (n, len(allowed), meta["detail"]),
+            "cmd": "python tools\\qa\\const_source_gate.py ｜ const_source_gate.meta_check()",
+            "obs": {"allowed": allowed[:10], "meta": meta}}
+
+
+@item("L1-00e", "L1 数据层", "合成夹具唯一性（全树只许 1 份 synthetic_fixture）")
+def l1_00e(ctx):
+    """今天已吃七次「同一个数两个来源」的亏，**证据本身也不能有两份**。
+
+    两份合成夹具数值不同，各自都能得出「恢复已验证」，而结论互相矛盾。
+    判据：恰好 1 份且在 out\\_验收\\ 下；>1 判红；0 份判 UNVER（无对象，不是通过）。
+    """
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    try:
+        import fixture_gate as _f
+        return _f.check()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "判据模块不可用：%s" % e,
+                "cmd": "import fixture_gate", "obs": {}}
+
+
+@item("L1-00f", "L1 数据层", "sources 值域（只许「有源/无源」，存量也扫）", slow=True)
+def l1_00f(ctx):
+    """`sources` 只装语义、不装数值。
+
+    现场：`"单价措施人工额": "0"` 让 B1 恒为 0、缺源检测永不触发，
+    而它写的是 0，看起来最干净——常量扫描与总量门禁都抓不到。
+    这条扫**存量** fee_result.payload（不只是新代码路径），因为已写进库的还在。
+    """
+    import sys as _sys
+    d = os.path.dirname(os.path.abspath(__file__))
+    if d not in _sys.path:
+        _sys.path.insert(0, d)
+    try:
+        import scan_sources_vocab as _s
+        bad, seen, n_db = _s.scan()
+    except Exception as e:                      # noqa: BLE001
+        return {"status": "UNVER", "detail": "判据模块不可用：%s" % e,
+                "cmd": "import scan_sources_vocab", "obs": {}}
+    if bad:
+        by_db = {}
+        for b in bad:
+            by_db[b["db"]] = by_db.get(b["db"], 0) + 1
+        return {"status": "FAIL",
+                "detail": "存量 payload 中 sources 值域违规 %d 行（%d 个库有 fee_result / %d 行 payload）；"
+                          "集中在 %s" % (len(bad), n_db, seen,
+                                        "、".join("%s×%d" % (k, v) for k, v in list(by_db.items())[:3])),
+                "cmd": "python tools\\qa\\scan_sources_vocab.py",
+                "obs": {"bad": bad[:20], "by_db": by_db}}
+    return {"status": "PASS",
+            "detail": "存量 payload %d 行（%d 个库）sources 值域全部合法" % (seen, n_db),
+            "cmd": "python tools\\qa\\scan_sources_vocab.py", "obs": {"by_db": {}}}
+
+
 @item("L1-01", "L1 数据层", "底座计数（gld.sqlite 五表）")
 def l1_01(ctx):
     obs = {}
@@ -838,8 +977,19 @@ def main():
     passed = [r for r in jud if r["status"] == "PASS"]
 
     print("")
+    # 终态四档（2026-11-16 修）：原为 `"PASS" if not fails else "FAIL"`，
+    # 于是 pass=0 / unver=2 也会印 PASS —— 与「带 skip/unver 的检查终态不许是 PASS」直接冲突。
+    # 未验不是通过：unver>0 时只能是 PASS_WITH_UNVER，且下方逐项列出。
+    if fails:
+        state = "FAIL"
+    elif unver:
+        state = "PASS_WITH_UNVER"
+    elif skips:
+        state = "PASS_WITH_SKIP"
+    else:
+        state = "PASS"
     print("QA_MATRIX_RESULT=%s pass=%d fail=%d unver=%d skip=%d 用时 %.1fs" % (
-        "PASS" if not fails else "FAIL", len(passed), len(fails), len(unver), len(skips), total))
+        state, len(passed), len(fails), len(unver), len(skips), total))
     if fails:
         print("")
         print("失败明细：")
