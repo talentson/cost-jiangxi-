@@ -59,3 +59,10 @@ def test_fee_2017_payload_has_items_and_rows(tmp_path):
     assert payload["items"], "payload.items 不能为空"
     assert len(payload["rows"]) == 6
     assert payload["items"][0]["unit_price"]
+
+
+def test_suggest_quota_uses_reference_library():
+    r = _run(["suggest-quota", "--code", "010101001001", "--name", "平整场地",
+              "--feature", "土壤类别：三类土", "--limit", "3"])
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert "A1-1" in r.stdout, r.stdout

@@ -1136,6 +1136,62 @@ def cmd_audit_2017(a):
     return 0 if ok else 1
 
 
+def cmd_suggest_quota(a):
+    """参考库套定额建议：清单(编码/名称/特征) → 历史同码同特征的定额子目 Top-k。
+
+    只读 out/sjms_quota.sqlite；只给建议与出处，不写工程库。
+    """
+    import sqlite3 as _sq
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine.quota_match import _bigram_jaccard as _J
+
+    db = os.path.join(_ws, "out", "sjms_quota.sqlite")
+    con = _sq.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = _sq.Row
+    try:
+        rows = con.execute(
+            'SELECT 清单编码, 项目特征, 定额编号, 定额名称, 含量, 来源文件 FROM bill_quota_ref'
+        ).fetchall()
+        if not rows:
+            print("参考库为空（bill_quota_ref）")
+            return 2
+        code9 = "".join(ch for ch in str(a.code or "") if ch.isdigit())[:9]
+        scored = []
+        for r in rows:
+            rcode = "".join(ch for ch in str(r["清单编码"]) if ch.isdigit())[:9]
+            same = 1.0 if (code9 and rcode == code9) else 0.0
+            sim = _J(a.feature or "", r["项目特征"] or "")
+            sim = max(sim, 0.6 * _J(a.name or "", r["定额名称"] or ""))
+            score = same * 1.0 + sim
+            if score <= 0:
+                continue
+            scored.append((score, r))
+        scored.sort(key=lambda x: -x[0])
+        seen, out = set(), []
+        for score, r in scored:
+            key = (r["定额编号"], r["项目特征"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((score, r))
+            if len(out) >= a.limit:
+                break
+        if not out:
+            print("NO_SUGGEST：参考库里没有同编码或特征相近的记录")
+            return 1
+        print("套定额建议（参考库 %d 条，Top%d）：" % (len(rows), len(out)))
+        for i, (score, r) in enumerate(out, 1):
+            print("  %d) %-8s %-24s 含量 %-8s 匹配 %.2f  出处 %s"
+                  % (i, r["定额编号"], (r["定额名称"] or "")[:24], r["含量"], score,
+                     (r["来源文件"] or "")[:24]))
+        return 0
+    finally:
+        con.close()
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -2241,6 +2297,11 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("suggest-quota", help="参考库套定额建议（清单→历史定额子目）")
+    p.add_argument("--code", required=True); p.add_argument("--name", default="")
+    p.add_argument("--feature", default=""); p.add_argument("--limit", type=int, default=5)
+    p.set_defaults(func=cmd_suggest_quota)
 
     p = sub.add_parser("audit-2017", help="2017 口径送审 vs 审定审减对比（同一基价法）")
     p.add_argument("--send", required=True); p.add_argument("--audit", required=True)
