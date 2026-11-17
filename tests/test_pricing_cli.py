@@ -128,10 +128,13 @@ def test_import_and_price_roundtrip_fengyuan(tmp_path: Path):
     priced = _run(
         ["price", str(json_out), "--profession", "建筑工程", "--out", str(xlsx_out)]
     )
-    assert priced.returncode == 0, priced.stderr or priced.stdout
-    assert xlsx_out.exists() and xlsx_out.stat().st_size > 0
-
+    # 丰源路无表-09，没有定额可组价，不能把 K=0.00 当成成功。
+    assert priced.returncode != 0, priced.stdout + "\n" + priced.stderr
+    report = (priced.stdout or "") + "\n" + (priced.stderr or "")
     expected = price_project(source, profession="建筑工程")
+    assert f"K={expected.fee['K']}" in report
+    assert f"check={expected.check()}" in report
+    assert xlsx_out.exists() and xlsx_out.stat().st_size > 0
     assert _read_table04_k(xlsx_out) == expected.fee["K"]
 
 
@@ -153,6 +156,9 @@ def test_price_table04_k_matches_engine_for_known_quota(tmp_path: Path):
     expected = price_project(project, profession="建筑工程")
     assert expected.fee["K"] > 0
     assert _read_table04_k(xlsx_out) == expected.fee["K"]
+    report = (priced.stdout or "") + "\n" + (priced.stderr or "")
+    assert f"K={expected.fee['K']}" in report
+    assert f"check={expected.check()}" in report
 
 
 def test_price_2024_stays_pending_not_approved(tmp_path: Path):
@@ -177,3 +183,96 @@ def test_price_2024_stays_pending_not_approved(tmp_path: Path):
     assert "审定" not in text
     expected = price_project(project, profession="建筑工程")
     assert _read_table04_k(xlsx_out) == expected.fee["K"]
+
+
+def test_price_exits_nonzero_when_json_has_no_quotas(tmp_path: Path):
+    bill = BillItem(
+        code="010101001001", name="平整场地", feature="", unit="m2",
+        qty=Decimal("100"), price=Decimal("0"), amount=Decimal("0"),
+    )
+    project = Project(
+        name="无定额算例",
+        units=[Unit(name="单位工程", sections=[Section(name="土石方工程", bills=[bill])])],
+    )
+    json_out = tmp_path / "no_quotas.json"
+    xlsx_out = tmp_path / "no_quotas.xlsx"
+    json_out.write_text(
+        json.dumps(_project_payload(project), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    priced = _run(
+        ["price", str(json_out), "--profession", "建筑工程", "--out", str(xlsx_out)]
+    )
+    assert priced.returncode != 0, priced.stdout + "\n" + priced.stderr
+    report = (priced.stdout or "") + "\n" + (priced.stderr or "")
+    expected = price_project(project, profession="建筑工程")
+    assert expected.fee["K"] == Decimal("0.00")
+    assert f"K={expected.fee['K']}" in report
+    assert f"check={expected.check()}" in report
+
+
+def test_price_surfaces_missing_quotas(tmp_path: Path):
+    bill = BillItem(
+        code="010101001001", name="平整场地", feature="", unit="m2",
+        qty=Decimal("100"), price=Decimal("0"), amount=Decimal("0"),
+    )
+    bill.quotas.append(QuotaItem(
+        no="ZZ-NOT-A-QUOTA", name="不存在的定额", unit="100m2",
+        qty=Decimal("1"), price=Decimal("0"), amount=Decimal("0"),
+    ))
+    bill.quotas.append(QuotaItem(
+        no="A1-1", name="人工平整场地", unit="100m2",
+        qty=Decimal("100"), price=Decimal("0"), amount=Decimal("0"),
+    ))
+    project = Project(
+        name="缺项算例",
+        units=[Unit(name="单位工程", sections=[Section(name="土石方工程", bills=[bill])])],
+    )
+    json_out = tmp_path / "missing.json"
+    xlsx_out = tmp_path / "missing.xlsx"
+    json_out.write_text(
+        json.dumps(_project_payload(project), ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    priced = _run(
+        ["price", str(json_out), "--profession", "建筑工程", "--out", str(xlsx_out)]
+    )
+    assert priced.returncode == 0, priced.stderr or priced.stdout
+    report = (priced.stdout or "") + "\n" + (priced.stderr or "")
+    assert "ZZ-NOT-A-QUOTA" in report
+    assert "010101001001" in report
+    assert xlsx_out.exists()
+    wb = openpyxl.load_workbook(xlsx_out, data_only=True)
+    try:
+        assert "缺项" in wb.sheetnames, f"缺少缺项表，实际工作表：{wb.sheetnames}"
+        ws = wb["缺项"]
+        cells = []
+        for row in ws.iter_rows(values_only=True):
+            cells.extend(str(v) for v in row if v is not None)
+        blob = "\n".join(cells)
+        assert "ZZ-NOT-A-QUOTA" in blob
+        assert "010101001001" in blob
+    finally:
+        wb.close()
+    expected = price_project(project, profession="建筑工程")
+    assert _read_table04_k(xlsx_out) == expected.fee["K"]
+    assert f"K={expected.fee['K']}" in report
+    assert f"check={expected.check()}" in report
+
+
+def test_exit_code_nonzero_when_identity_fails():
+    from tools.pricing_cli import exit_code_for_price
+
+    result = price_project(_one_quota_project(), profession="建筑工程")
+    assert result.check() == 0
+    result.fee["K"] = result.fee["K"] + Decimal("1.00")
+    assert result.check() != 0
+    assert exit_code_for_price(result, quota_count=1) != 0
+
+
+def test_exit_code_zero_when_quotas_and_identity_ok():
+    from tools.pricing_cli import exit_code_for_price
+
+    result = price_project(_one_quota_project(), profession="建筑工程")
+    assert result.check() == 0
+    assert exit_code_for_price(result, quota_count=1) == 0

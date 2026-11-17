@@ -173,6 +173,33 @@ def project_from_dict(data: dict) -> tuple[Project, str | None, str | None]:
     return project, (str(caliber) if caliber else None), (str(status) if status else None)
 
 
+def count_quotas(project: Project) -> int:
+    return sum(
+        len(bill.quotas)
+        for unit in project.units
+        for section in unit.sections
+        for bill in section.bills
+    )
+
+
+def exit_code_for_price(result: PriceResult, quota_count: int) -> int:
+    """无定额可组价或恒等式不闭合时返回非 0；不编造定额。"""
+    if quota_count <= 0:
+        return 1
+    if result.check() != 0:
+        return 1
+    return 0
+
+
+def format_price_report(result: PriceResult) -> str:
+    lines = [f"K={result.fee['K']}", f"check={result.check()}"]
+    if result.missing:
+        lines.append(f"缺项={len(result.missing)}")
+        for bill_code, quota_no in result.missing:
+            lines.append(f"{bill_code} {quota_no}")
+    return "\n".join(lines)
+
+
 def write_table04(
     path: Path,
     result: PriceResult,
@@ -206,6 +233,13 @@ def write_table04(
     if status or is_2024_caliber(caliber):
         ws.cell(row + 1, 1, "状态")
         ws.cell(row + 1, 2, "待核实")
+    if result.missing:
+        ws_m = wb.create_sheet("缺项")
+        ws_m["A1"] = "清单编号"
+        ws_m["B1"] = "定额编号"
+        for i, (bill_code, quota_no) in enumerate(result.missing, start=2):
+            ws_m.cell(i, 1, bill_code)
+            ws_m.cell(i, 2, quota_no)
     wb.save(path)
     wb.close()
 
@@ -245,7 +279,15 @@ def cmd_price(args: argparse.Namespace) -> int:
         caliber=caliber,
         status=status,
     )
-    return 0
+    print(format_price_report(result), flush=True)
+    quota_count = count_quotas(project)
+    code = exit_code_for_price(result, quota_count)
+    if code != 0:
+        if quota_count <= 0:
+            print("没有定额可组价，不能把 K=0 当成成功。", file=sys.stderr)
+        elif result.check() != 0:
+            print(f"恒等式不闭合：check={result.check()}", file=sys.stderr)
+    return code
 
 
 def build_parser() -> argparse.ArgumentParser:
