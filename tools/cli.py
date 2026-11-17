@@ -1024,7 +1024,28 @@ def composed_fee_2017(con, proj_dir: str) -> int:
     payload = {"regime": "2017", "bills": price.bills, "unpriced": unpriced,
                "fee": {k: str(v) for k, v in fee.items()},
                "missing": [list(m) for m in price.missing],
-               "系统": "jx-2013-2017", "口径": "2017 费用定额（基价法）"}
+               "系统": "jx-2013-2017", "口径": "2017 费用定额（基价法）",
+               "mode": "composed", "rows": [], "items": []}
+    payload["rows"] = [["一", "分部分项工程费", str(fee["分部分项"])],
+                       ["二", "措施项目费", str(fee["措施"])],
+                       ["三", "其他项目费", str(fee["其他"])],
+                       ["四", "规费", str(fee["规费"])],
+                       ["五", "税金", str(fee["税金"])],
+                       ["六", "工程总造价", str(fee["总造价"])]]
+    from tools.engine import quota_lib as _ql
+    for b in bills:
+        if not b.quotas:
+            continue
+        amount = D(0)
+        for q in b.quotas:
+            info = _ql.lookup(q.no)
+            if info:
+                amount += D(info["base"]) / D(info["unit_factor"] or 1) * b.qty
+        unit_price = (amount / b.qty) if b.qty else D(0)
+        payload["items"].append({"code": b.code, "name": b.name, "unit": b.unit,
+                                 "qty": str(b.qty),
+                                 "unit_price": str(unit_price.quantize(D("0.01"))),
+                                 "amount": str(amount.quantize(D("0.01")))})
     con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
                 " values(?,?,?,datetime('now'),?)",
                 ("2017", json.dumps(payload, ensure_ascii=False, default=str),

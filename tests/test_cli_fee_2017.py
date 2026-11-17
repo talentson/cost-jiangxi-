@@ -44,3 +44,18 @@ def test_fee_2017_without_subitems_skips(tmp_path):
     r = _run(["fee", "--dir", str(d), "--regime", "2017"])
     assert r.returncode == 2, (r.stdout, r.stderr)
     assert "SKIP" in r.stdout
+
+
+def test_fee_2017_payload_has_items_and_rows(tmp_path):
+    """报表要用的 items/rows 必须随 fee_result 落库（否则 report 会 KeyError）。"""
+    import json
+    d = _mk_project(tmp_path, with_sub=True)
+    r = _run(["fee", "--dir", str(d), "--regime", "2017"])
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    con = sqlite3.connect(d / "project.db")
+    row = con.execute("select payload from fee_result order by id desc limit 1").fetchone()
+    con.close()
+    payload = json.loads(row[0])
+    assert payload["items"], "payload.items 不能为空"
+    assert len(payload["rows"]) == 6
+    assert payload["items"][0]["unit_price"]
