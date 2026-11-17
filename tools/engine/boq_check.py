@@ -1,0 +1,166 @@
+# -*- coding: utf-8 -*-
+"""清单体检（规则源自 MIT 许可的 costing-master/references/boq-check-rules.md，本地化为可机检实现）。
+
+只输出「疑似」与依据，不改数据、不出金额。
+"""
+from __future__ import annotations
+
+import re
+import statistics
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
+
+# 第二节「常见项目特征必查字段」→ 关键词（命中任一即算覆盖）
+FEATURE_KEYS = {
+    "土方": ["土类别", "土壤", "挖", "填", "运距", "回填", "地下水"],
+    "混凝土": ["强度", "C1", "C2", "C3", "C4", "C5", "部位", "泵送", "预拌", "抗渗", "抗冻"],
+    "钢筋": ["HRB", "HPB", "规格", "连接", "抗震", "措施筋"],
+    "砌体": ["砌", "砂浆", "强度", "墙厚", "规格"],
+    "防水": ["防水", "厚度", "道数", "部位", "附加层", "保护层"],
+    "门窗": ["材质", "开启", "玻璃", "五金", "洞口", "耐火", "节能"],
+    "装饰面层": ["基层", "面层", "厚度", "规格", "做法", "部位"],
+    "管道": ["材质", "规格", "连接", "压力", "保温", "防腐", "管径", "DN"],
+    "电缆电线": ["型号", "规格", "敷设", "防火", "桥架", "配管"],
+    "风管": ["材质", "厚度", "规格", "保温", "防火", "连接"],
+}
+
+# 第八节量价交叉阈值
+CV_LIMIT = Decimal("0.30")
+TOP20_LOW = Decimal("0.50")
+TOP20_HIGH = Decimal("0.85")
+SINGLE_HIGH = Decimal("0.20")
+
+
+@dataclass
+class Finding:
+    level: str          # 疑似 / 提示
+    rule: str           # 规则号
+    code: str
+    message: str
+    evidence: str = ""
+
+
+@dataclass
+class Report:
+    total: int = 0
+    findings: list[Finding] = field(default_factory=list)
+
+    def add(self, *a, **kw):
+        self.findings.append(Finding(*a, **kw))
+
+    def by_rule(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for f in self.findings:
+            out[f.rule] = out.get(f.rule, 0) + 1
+        return out
+
+
+def _d(x) -> Decimal:
+    try:
+        return Decimal(str(x or 0))
+    except Exception:
+        return Decimal("0")
+
+
+def _keyword_hits(text: str) -> list[str]:
+    hits = []
+    for prof, kws in FEATURE_KEYS.items():
+        if any(k in (text or "") for k in kws):
+            hits.append(prof)
+    return hits
+
+
+def check_items(items: list[dict]) -> Report:
+    """items: [{code,name,unit,qty,feature,amount}]"""
+    rep = Report(total=len(items))
+    seen: dict[str, int] = {}
+    for it in items:
+        code = str(it.get("code") or "").strip()
+        name = str(it.get("name") or "").strip()
+        unit = str(it.get("unit") or "").strip()
+        feat = str(it.get("feature") or "").strip()
+        qty = _d(it.get("qty"))
+        amount = _d(it.get("amount"))
+
+        # C1 编码
+        if not code:
+            rep.add("疑似", "C1-编码为空", code, "项目编码为空")
+        elif not CODE_RE.match(code):
+            rep.add("疑似", "C1-编码格式", code, f"编码 {code} 不符合 9/12 位或补充编码格式")
+        if code:
+            seen[code] = seen.get(code, 0) + 1
+        # C2 名称
+        if len(name) < 2:
+            rep.add("疑似", "C2-名称为空", code, "项目名称为空或过短")
+        # C3 特征
+        if not feat:
+            rep.add("疑似", "C3-特征为空", code, "项目特征为空，无法组价/核价")
+        else:
+            profs = _keyword_hits(name + " " + feat)
+            if not profs:
+                rep.add("疑似", "C3-特征字段不足", code,
+                        "特征未覆盖该专业必查字段（规格/材质/强度/厚度等）", feat[:60])
+        # C4 单位
+        if not unit:
+            rep.add("疑似", "C4-单位为空", code, "计量单位为空")
+        # C5 工程量
+        if qty <= 0:
+            rep.add("疑似", "C5-工程量为零/负", code, f"工程量 {qty}")
+        elif qty != qty.quantize(Decimal("0.001")):
+            rep.add("提示", "C5-小数位过多", code, f"工程量 {qty} 精度异常")
+
+        if amount > 0 and qty > 0 and not feat:
+            rep.add("提示", "C6-有价无特征", code, "有合价但无项目特征，无法复核组价依据")
+
+    for code, n in seen.items():
+        if n > 1:
+            rep.add("疑似", "C1-编码重复", code, f"同一单位工程内编码重复 {n} 次")
+
+    # 第八节：量价交叉
+    priced = [(_d(it.get("amount")), str(it.get("code"))) for it in items if _d(it.get("amount")) > 0]
+    total_amount = sum((a for a, _ in priced), Decimal("0"))
+    if priced and total_amount > 0:
+        # 8.3 集中度
+        top = sorted(priced, key=lambda x: -x[0])[:20]
+        share = sum((a for a, _ in top), Decimal("0")) / total_amount
+        if share < TOP20_LOW:
+            rep.add("提示", "V3-集中度偏低", "", f"TOP20 合价占比 {share:.1%} < 50%，清单过于分散")
+        elif share > TOP20_HIGH:
+            rep.add("提示", "V3-集中度偏高", "", f"TOP20 合价占比 {share:.1%} > 85%，集中度异常")
+        for a, code in priced:
+            r = a / total_amount
+            if r > SINGLE_HIGH:
+                rep.add("疑似", "V3-单项占比过高", code, f"单项占分部分项 {r:.1%} > 20%，重点核实量与价")
+        # 8.1 同类项离散（按编码前 9 位分组，组内 ≥3 条）
+        groups: dict[str, list[Decimal]] = {}
+        for it in items:
+            amount = _d(it.get("amount"))
+            qty = _d(it.get("qty"))
+            code = str(it.get("code") or "")
+            if amount > 0 and qty > 0 and len(code) >= 9:
+                groups.setdefault(code[:9], []).append(amount / qty)
+        for key, prices in groups.items():
+            if len(prices) < 3:
+                continue
+            mean = statistics.fmean(float(p) for p in prices)
+            if mean <= 0:
+                continue
+            cv = statistics.pstdev(float(p) for p in prices) / mean
+            if Decimal(str(cv)) > CV_LIMIT:
+                rep.add("疑似", "V1-同类项离散", key, f"同编码前9位组内综合单价 CV={cv:.1%} > 30%")
+    return rep
+
+
+def check_db(con) -> Report:
+    """从 project.db 读清单行（兼容有无 feature/ref_amount 的旧库）。"""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(boq_item)")}
+    feat = "feature" if "feature" in cols else "''"
+    amount = "ref_amount" if "ref_amount" in cols else "0"
+    rows = con.execute(
+        f"select code, name, unit, qty, {feat} as feature, {amount} as amount from boq_item"
+    ).fetchall()
+    items = [{"code": r["code"], "name": r["name"], "unit": r["unit"], "qty": r["qty"],
+              "feature": r["feature"], "amount": r["amount"]} for r in rows]
+    return check_items(items)

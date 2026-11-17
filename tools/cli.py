@@ -1192,6 +1192,26 @@ def cmd_suggest_quota(a):
         con.close()
 
 
+def cmd_boq_check(a):
+    """清单体检：五要素 + 量价交叉（规则源自 costing-master boq-check-rules，MIT）。"""
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine.boq_check import check_db
+    con = _db(a.dir)
+    rep = check_db(con)
+    con.close()
+    print("清单体检：清单 %d 条，问题 %d 条" % (rep.total, len(rep.findings)))
+    for rule, n in sorted(rep.by_rule().items(), key=lambda x: -x[1]):
+        print("  %-18s %d" % (rule, n))
+    for f in rep.findings[: a.limit]:
+        print("  [%s] %-16s %-14s %s%s"
+              % (f.level, f.rule, f.code or "-", f.message,
+                 ("（依据：%s）" % f.evidence) if f.evidence else ""))
+    return 0 if not rep.findings else 1
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -2297,6 +2317,10 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("boq-check", help="清单体检（五要素+量价交叉）")
+    p.add_argument("--dir", required=True); p.add_argument("--limit", type=int, default=20)
+    p.set_defaults(func=cmd_boq_check)
 
     p = sub.add_parser("suggest-quota", help="参考库套定额建议（清单→历史定额子目）")
     p.add_argument("--code", required=True); p.add_argument("--name", default="")

@@ -1,0 +1,14 @@
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+outputs/
+.superpowers/
+*.xlsx
+*.pdf
+*.rar
+*.zip
+*.dwg
+!**/templates/**
