@@ -975,10 +975,72 @@ def _load_total_gate():
     return m
 
 
+def composed_fee_2017(con, proj_dir: str) -> int:
+    """2017 口径组价（jx-2013-2017）：基价法，措施/规费/税金按 2017 费用定额。
+
+    与 2013 口径的区别：2013 的基数要求「单价措施人工费 B1」，本口径以定额人工费为基数，
+    因此纯分部分项工程也能出总造价；出数前仍要过恒等式（总造价 − Σ组成 = 0）。
+    """
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine.pricing import price_std17_project
+    from tools.model.project import BillItem, Project, QuotaItem, Section, Unit
+
+    items = con.execute("select id, code, name, unit, qty, feature from boq_item order by id").fetchall()
+    subs = {}
+    for r in con.execute("select item_id, quota_code from boq_subitem order by id"):
+        subs.setdefault(r["item_id"], []).append(r["quota_code"])
+    bills = []
+    for r in items:
+        bill = BillItem(code=r["code"], name=r["name"] or "", feature=r["feature"] or "",
+                        unit=r["unit"] or "", qty=D(r["qty"] or 0),
+                        price=D(0), amount=D(0))
+        for code in subs.get(r["id"], []):
+            bill.quotas.append(QuotaItem(no=code, name="", unit=r["unit"] or "",
+                                         qty=D(r["qty"] or 0), price=D(0), amount=D(0)))
+        bills.append(bill)
+    if not any(b.quotas for b in bills):
+        print("FEE_RESULT=SKIP 全部清单未组价，不出总造价（2017 口径）")
+        return 2
+    project = Project(name=os.path.basename(proj_dir.rstrip("\\/")),
+                      units=[Unit(name="单位工程", sections=[Section(name="分部分项", bills=bills)])])
+    price = price_std17_project(project, "建筑工程")
+    unpriced = sum(1 for b in bills if not b.quotas)
+    if price.missing:
+        print("WARN 2017 定额缺号（不计价、不当 0）：%s"
+              % ";".join("%s→%s" % (c, q) for c, q, _ in price.missing[:10]))
+    if unpriced:
+        print("WARN 未组价清单（跳过，不猜）：%d 条" % unpriced)
+    fee = price.fee
+    for seq, label, key in (("一", "分部分项工程费", "分部分项"), ("二", "措施项目费", "措施"),
+                            ("三", "其他项目费", "其他"), ("四", "规费", "规费"),
+                            ("五", "税金", "税金"), ("六", "工程总造价", "总造价")):
+        print("  %-3s %-16s %s" % (seq, label, fee.get(key)))
+    if price.check() != D("0.00") or fee.get("分部分项", D(0)) <= 0:
+        print("FEE_RESULT=FAIL 恒等式未闭合：%s" % price.check(), file=sys.stderr)
+        return 1
+    payload = {"regime": "2017", "bills": price.bills, "unpriced": unpriced,
+               "fee": {k: str(v) for k, v in fee.items()},
+               "missing": [list(m) for m in price.missing],
+               "系统": "jx-2013-2017", "口径": "2017 费用定额（基价法）"}
+    con.execute("insert into fee_result(regime,payload,total,created_at,last_log_id)"
+                " values(?,?,?,datetime('now'),?)",
+                ("2017", json.dumps(payload, ensure_ascii=False, default=str),
+                 str(fee["总造价"]), _last_log_id(con)))
+    con.commit()
+    print("OK fee regime=2017 total=%s（Σ组成行=%s，恒等式 0.00）" % (fee["总造价"], fee["总造价"]))
+    return 0
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
     mode = getattr(a, "mode", "auto")
+    if getattr(a, "regime", "") == "2017":
+        # 2017 体系：基价法，不依赖单价措施人工费 B1，直达 2013 口径那条分支之外
+        return composed_fee_2017(con, a.dir)
     n_sub = con.execute("select count(*) from boq_subitem").fetchone()[0]
     n_ref = con.execute("select count(*) from boq_item"
                         " where ref_price is not null or ref_amount is not null").fetchone()[0]
@@ -2063,7 +2125,7 @@ def main():
 
     p = sub.add_parser("fee"); p.add_argument("--dir", required=True)
     p.add_argument("--regime", default="2013",
-                   choices=["2013", "2013j", "2024", "2024j"])
+                   choices=["2013", "2013j", "2017", "2024", "2024j"])
     p.add_argument("--mode", default="auto", choices=["auto", "direct", "composed", "quota"],
                    help="auto=有清单价(ref_price/ref_amount)一律直价、否则定额组价；"
                         "direct=直价计费（审核稿）；composed/quota=强制定额组价（有清单价时打 WARN）")
