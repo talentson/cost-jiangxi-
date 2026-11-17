@@ -7,7 +7,8 @@
 口径：
   - 基价法（定额基价已含人材机），不做市场价替换；
   - 一律 Decimal，两位小数四舍五入；
-  - 查不到的定额记账到 `PriceResult.missing`，不静默当 0。
+  - 先查当前专业库，再查 PROFESSION_LIB 中其余已有专业库（如装饰定额 zs2005）；
+  - 仍查不到的定额记账到 `PriceResult.missing`，不静默当 0。
 """
 from __future__ import annotations
 
@@ -80,6 +81,23 @@ def _lookup_quota(con: sqlite3.Connection, lib: str, no: str):
     ).fetchone()
 
 
+def _fallback_libs(primary: str) -> list[str]:
+    """主专业库优先，再查 PROFESSION_LIB 中其余已映射专业库（去重、保序）。"""
+    libs: list[str] = []
+    for lib in (primary, *PROFESSION_LIB.values()):
+        if lib and lib not in libs:
+            libs.append(lib)
+    return libs
+
+
+def _lookup_quota_with_fallback(con: sqlite3.Connection, primary_lib: str, no: str):
+    for lib in _fallback_libs(primary_lib):
+        row = _lookup_quota(con, lib, no)
+        if row is not None:
+            return row
+    return None
+
+
 def price_project(project: Project, profession: str = "建筑工程", db_path: str | None = None) -> PriceResult:
     """按 2004 定额基价法计价；清单须已挂 QuotaItem（含编号与数量）。"""
     lib = PROFESSION_LIB.get(profession)
@@ -96,7 +114,7 @@ def price_project(project: Project, profession: str = "建筑工程", db_path: s
                 for bill in section.bills:
                     result.bills += 1
                     for quota in bill.quotas:
-                        row = _lookup_quota(con, lib, quota.no)
+                        row = _lookup_quota_with_fallback(con, lib, quota.no)
                         if row is None:
                             result.missing.append((bill.code, quota.no))
                             continue

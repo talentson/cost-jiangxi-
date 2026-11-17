@@ -5,6 +5,8 @@
   python tools/pricing_cli.py price <json> --profession 建筑工程 --out out/reports/<名>.xlsx
 
 import 走 tools.import_.gccp_xlsx.load_workbook_project；
+若工作簿含表-09，默认再走 tools.engine.attach_quotas.attach_from_workbook
+把定额含量挂到对应清单（可用 --no-attach-quotas 关闭；不编造定额）。
 price 走 tools.engine.pricing.price_project，用 openpyxl 写出含表-04 的 xlsx。
 金额一律 Decimal → str。2024 口径只标「待核实」，不写「审定」。
 """
@@ -22,6 +24,7 @@ if str(ROOT) not in sys.path:
 
 from openpyxl import Workbook
 
+from tools.engine.attach_quotas import attach_from_workbook
 from tools.engine.pricing import PriceResult, price_project
 from tools.import_.gccp_xlsx import load_workbook_project
 from tools.model.project import BillItem, Project, QuotaItem, Section, Unit
@@ -213,6 +216,8 @@ def cmd_import(args: argparse.Namespace) -> int:
         print(f"找不到工作簿：{src}", file=sys.stderr)
         return 1
     project = load_workbook_project(str(src))
+    if args.attach_quotas:
+        attach_from_workbook(project, str(src))
     caliber = detect_caliber(str(src))
     status = "待核实" if is_2024_caliber(caliber) else None
     out = Path(args.out)
@@ -250,6 +255,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_import = sub.add_parser("import", help="广联达表-08 xlsx → Project JSON")
     p_import.add_argument("xlsx", help="源工作簿路径")
     p_import.add_argument("--out", required=True, help="输出 JSON 路径")
+    p_import.add_argument(
+        "--attach-quotas",
+        dest="attach_quotas",
+        action="store_true",
+        default=True,
+        help="若工作簿含表-09，则把定额配对挂到对应清单（默认开启）",
+    )
+    p_import.add_argument(
+        "--no-attach-quotas",
+        dest="attach_quotas",
+        action="store_false",
+        help="导入时不挂表-09 定额配对",
+    )
     p_import.set_defaults(func=cmd_import)
 
     p_price = sub.add_parser("price", help="Project JSON → 含表-04 的计价 xlsx")
