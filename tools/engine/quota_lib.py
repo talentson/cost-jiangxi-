@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import urllib.parse
 from decimal import Decimal
@@ -65,8 +66,49 @@ def lookup(code: str) -> dict | None:
                    "unit_factor": str(r["单位系数"] or 1), "base": str(r["基价"] or 0),
                    "labor": str(r["人工费"] or 0), "material": str(r["材料费"] or 0),
                    "machine": str(r["机械费"] or 0), "work": r["工作内容"] or ""}
+        else:
+            row = _lookup_std17(con, code)
     _cache[code] = row
     return row
+
+
+_UNIT_PREFIX = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*")
+
+
+def _unit_factor(unit: str) -> str:
+    """'100m²'→100、'10m'→10、'm2'→1。2017 索引里的单位就是这种写法。"""
+    m = _UNIT_PREFIX.match(unit or "")
+    if not m:
+        return "1"
+    try:
+        v = float(m.group(1))
+        return str(int(v)) if v == int(v) else str(v)
+    except ValueError:
+        return "1"
+
+
+def _lookup_std17(_con, code: str) -> dict | None:
+    """2004 库查不到时回落 2017 条目库（std17_item_v2，仅 A 级）。
+
+    注意：调用方在进入本函数前已关闭连接，因此这里自己开一条只读连接。
+    """
+    con = _db()
+    if con is None:
+        return None
+    try:
+        r = con.execute(
+            'SELECT "定额编号","名称","单位","基价","人工费","材料费","机械费",'
+            '"trust" FROM std17_item_v2 WHERE "定额编号"=? LIMIT 1', (code,)).fetchone()
+    except Exception:
+        return None
+    finally:
+        con.close()
+    if r is None or (r["trust"] if "trust" in r.keys() else "A") != "A":
+        return None
+    return {"lib": "std17-2017", "code": r["定额编号"], "name": r["名称"] or "",
+            "unit": r["单位"] or "", "unit_factor": _unit_factor(r["单位"] or ""),
+            "base": str(r["基价"] or 0), "labor": str(r["人工费"] or 0),
+            "material": str(r["材料费"] or 0), "machine": str(r["机械费"] or 0), "work": ""}
 
 
 def consumption(code: str):
@@ -85,7 +127,7 @@ def consumption(code: str):
         cons.append({"kind": kind, "name": "%s·%s" % (q["name"], kind),
                      "qty": Decimal("1"), "orig_qty": Decimal("1"),
                      "price": price, "orig_price": price})
-    checks = {"定额存在": "OK", "来源": "sjms_quota.quota", "库": q["lib"],
+    checks = {"定额存在": "OK", "来源": ("std17_item_v2" if q["lib"] == "std17-2017" else "sjms_quota.quota"), "库": q["lib"],
               "定额名称": q["name"], "定额单位": q["unit"], "单位系数": str(f),
               "人材机合计": q["base"], "消耗量守恒": "N/A（基价法三行拆分）"}
     return cons, checks
