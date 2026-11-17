@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import sys
 from decimal import Decimal
@@ -83,11 +84,38 @@ def score(bill_name: str, bill_feature: str, item: dict, chapter: str | None,
     return s
 
 
+HARD_TOKENS = re.compile(r"(C\d{2}|HRB\d{3}|HPB\d{3}|Φ\d{1,3}|φ\d{1,3}|DN\d{2,4}|[0-9]+(?:\.[0-9]+)?mm|厚度[0-9]+)")
+
+
+def hard_tokens(text: str) -> list[str]:
+    """从清单名称/特征抽硬约束（强度等级、钢筋型号、管径、厚度）。
+
+    这些是“对不上就不能用”的条件，不参与加权，直接做过滤。
+    """
+    seen = []
+    for m in HARD_TOKENS.finditer(text or ""):
+        t = m.group(1).upper().replace("Φ", "Φ")
+        if t not in seen:
+            seen.append(t)
+    return seen
+
+
+def _has_hard(item_name: str, tokens: list[str]) -> bool:
+    up = (item_name or "").upper()
+    return all(t in up for t in tokens)
+
+
 def suggest(items: list[dict], code: str, name: str, feature: str, k: int = 5, idf: dict[str, float] | None = None):
     chapter = chapter_of(code)
     cands = [it for it in items if _in_chapter(str(it["no"]), chapter)]
     if len(cands) < 30:
         cands = items
+    # 硬约束：强度等级/钢筋型号/管径/厚度，候选必须全部满足；一条都不满足就退回不加约束
+    tokens = hard_tokens((name or "") + " " + (feature or ""))
+    if tokens:
+        strict = [it for it in cands if _has_hard(it["name"], tokens)]
+        if strict:
+            cands = strict
     scored = sorted(((it["no"], score(name, feature, it, chapter, idf)) for it in cands),
                     key=lambda x: -x[1])
     return [no for no, sc in scored[:k] if sc > 0]
