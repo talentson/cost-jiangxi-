@@ -34,3 +34,16 @@ def test_audit_2017_diff_matches_quantity_change(tmp_path):
     assert "CHECK_SUM=PASS" in r.stdout
     # 1-135 基价 515.58 / 100 = 5.1558 每 m²；10 m² − 5 m² = 5 m² → 25.78
     assert "25.78" in r.stdout, r.stdout
+
+
+def test_audit_2017_writes_xlsx(tmp_path):
+    send = _mk(tmp_path, "s2", 10)
+    audit = _mk(tmp_path, "a2", 5)
+    r = _run(["audit-2017", "--send", str(send), "--audit", str(audit)])
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert "AUDIT_XLSX=" in r.stdout
+    out = audit / "out" / "审减对比_2017.xlsx"
+    assert out.is_file(), r.stdout
+    import openpyxl
+    ws = openpyxl.load_workbook(out).active
+    assert ws.max_row >= 2

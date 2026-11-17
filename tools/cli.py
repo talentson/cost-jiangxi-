@@ -1111,6 +1111,25 @@ def cmd_audit_2017(a):
             continue
         print("  %-14s 送审 %12s 审定 %12s 审减 %12s" % (code, s, t, d))
     print("CHECK_SUM=%s（Σ逐条 = 送审合计−审定合计）" % ("PASS" if ok else "FAIL"))
+    # 出件：审减对比表 xlsx（有差异的行 + 合计行），落到审定工程 out/ 下
+    try:
+        import openpyxl
+        out_dir = os.path.join(a.audit, "out")
+        os.makedirs(out_dir, exist_ok=True)
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "2017审减对比"
+        ws.append(["清单编码", "送审合价", "审定合价", "审减额"])
+        for code, s, t, d in rows:
+            if d == 0:
+                continue
+            ws.append([code, float(s), float(t), float(d)])
+        ws.append(["合计", float(sum_send), float(sum_audit), float(diff_sum)])
+        out_xlsx = os.path.join(out_dir, "审减对比_2017.xlsx")
+        wb.save(out_xlsx)
+        print("AUDIT_XLSX=%s" % out_xlsx)
+    except Exception as exc:  # 出件失败不影响结论，但要说清楚
+        print("WARN 审减对比表写盘失败：%s" % exc)
     if a.json:
         print(json.dumps([{"code": c, "send": str(s), "audit": str(t), "diff": str(d)}
                           for c, s, t, d in rows], ensure_ascii=False))
