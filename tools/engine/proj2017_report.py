@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """2017 试算工程出件：project.db（清单+子目）→ 2017 基价法 → 表-04 / 表-08 xlsx。
 
 只读 project.db；输出到 <dir>/reports/。不写回工程库，不改口径。
@@ -8,7 +7,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if WS not in sys.path:

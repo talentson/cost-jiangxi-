@@ -1,0 +1,21 @@
+﻿[project]
+name = "jx-pricing"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+exclude = ["_pylibs*", "out", "_tmp", "docs/reference", "release", "samples"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["tools/engine"]
+omit = ["tests/*", "docs/*", "_pylibs*"]

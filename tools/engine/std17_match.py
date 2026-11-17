@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """2017 定额候选检索 + 用参考库（bill_quota_ref）测召回。
 
 参考库里的定额编号若在 std17_item_v2 存在，就构成一条 2017 金样本：
@@ -6,17 +5,15 @@
 """
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
 import sys
-from decimal import Decimal
 
 sys.path.insert(0, r"D:\dsh\计价软件")
 sys.path.insert(0, r"D:\dsh\计价软件\_pylibs2")
 sys.stdout.reconfigure(encoding="utf-8")
 
-from tools.engine.quota_match import _bigram_jaccard, _norm  # noqa: E402
+from tools.engine.quota_match import _norm  # noqa: E402
 
 DB = r"D:\dsh\计价软件\out\sjms_quota.sqlite"
 

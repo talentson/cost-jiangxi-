@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """清单体检：五要素 + 量价交叉（CV / 集中度 / 单项占比）。"""
 from decimal import Decimal
 

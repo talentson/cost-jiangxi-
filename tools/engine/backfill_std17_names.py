@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """用 2017 定额全文 OCR 回填 std17_item_v2 的空名称 / 劣名。
 
 原文：sjms-re/out/ocr2017_test/2017江西省房屋建筑与装饰工程消耗量定额及统一基价表.ocr.txt
@@ -6,7 +5,6 @@
 """
 from __future__ import annotations
 
-import io
 import re
 import sqlite3
 import sys
@@ -22,7 +20,7 @@ ANY_CODE = re.compile(r"^\s*\d{1,2}\s*-\s*\d{1,3}")
 
 def main() -> int:
     names: dict[str, str] = {}
-    with io.open(TXT, encoding="utf-8", errors="replace") as f:
+    with open(TXT, encoding="utf-8", errors="replace") as f:
         lines = [ln.rstrip("\n") for ln in f]
     # OCR 原文是「编号独占一行、名称在后续行」，取编号后第一个像名称的行
     for i, line in enumerate(lines):

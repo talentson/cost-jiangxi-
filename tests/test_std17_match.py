@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """2017 候选检索：必须限在清单对应章内，且返回不超过 k 条。"""
 from tools.engine import std17_match as M
 

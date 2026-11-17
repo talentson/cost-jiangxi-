@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """清单体检（规则源自 MIT 许可的 costing-master/references/boq-check-rules.md，本地化为可机检实现）。
 
 只输出「疑似」与依据，不改数据、不出金额。

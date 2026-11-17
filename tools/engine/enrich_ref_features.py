@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """用 13 清单标准库补全参考库缺失的项目特征（只补空值，不覆盖已有原文）。"""
 import sqlite3
 import sys

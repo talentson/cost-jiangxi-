@@ -44,6 +44,7 @@ def collect(limit: int) -> list[str]:
 def convert(src: str, outdir: str) -> str | None:
     # 不同工程目录常出现同名书（建筑工程.xls），产物名必须带源路径哈希，否则互相覆盖/命中缓存
     import hashlib
+    import threading
 
     tag = hashlib.sha1(src.encode("utf-8")).hexdigest()[:8]
     base = os.path.splitext(os.path.basename(src))[0] + "_" + tag
@@ -52,9 +53,14 @@ def convert(src: str, outdir: str) -> str | None:
         return dst
     tmp = os.path.join(outdir, "_src_" + base + os.path.splitext(src)[1])
     shutil.copy2(src, tmp)
+    # 每线程独立 LibreOffice 用户配置，否则并发会互相锁住 UserInstallation
+    profile = os.path.join(outdir, "_lo_profile_%d" % threading.get_ident())
     try:
-        subprocess.run([SOFFICE, "--headless", "--convert-to", "xlsx", "--outdir", outdir, tmp],
-                       capture_output=True, timeout=180)
+        subprocess.run(
+            [SOFFICE, "-env:UserInstallation=file:///%s" % profile.replace("\\", "/"),
+             "--headless", "--convert-to", "xlsx", "--outdir", outdir, tmp],
+            capture_output=True, timeout=180,
+        )
     except Exception as e:  # noqa: BLE001
         print("convert fail", base, e)
     finally:

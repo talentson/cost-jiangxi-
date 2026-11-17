@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """用 rapidfuzz 替换自写相似度，比较 2017 召回与耗时（同 36 条金样本）。"""
 import sqlite3
 import sys
@@ -8,6 +7,7 @@ sys.path.insert(0, r"D:\dsh\计价软件")
 sys.path.insert(0, r"D:\dsh\计价软件\_pylibs2")
 sys.stdout.reconfigure(encoding="utf-8")
 from rapidfuzz import fuzz  # noqa: E402
+
 from tools.engine import std17_match as M  # noqa: E402
 
 DB = M.DB

@@ -301,6 +301,127 @@ def pairs_from_book(path: str) -> list[tuple[str, str, str, Decimal]]:
     return deduped
 
 
+BILL_NAME_LABELS = ("项目名称", "清单名称", "名称")
+
+
+def _bill_header_in_row(row: tuple):
+    """本行若是「项目编码」标题行，返回 (清单编码, 清单名称)；否则 None。
+
+    清单名称取同行右侧的「项目名称」单元格——**原表原文**。
+    评测不得用 std13 前 9 位名称替代：清单编码前 9 位不唯一对应标准项目名称
+    （实测 010401006001 在原书里是「垫层」，std13 给的是「空斗墙」），
+    取错源会把同一批配对的 Top1 从 45% 压到 2.5%（2026-11-17 实测）。
+    """
+    texts = [_cell_text(v) for v in row]
+    norms = [_norm_label(v) for v in texts]
+    if "项目编码" not in norms:
+        return None
+    code = ""
+    for raw, lab in zip(texts, norms):
+        if lab == "项目编码":
+            continue
+        if BILL_CODE_RE.fullmatch(lab) or BILL_CODE_RE.fullmatch(raw):
+            code = lab if BILL_CODE_RE.fullmatch(lab) else raw
+            break
+    if not code:
+        return None
+    name = ""
+    for idx, lab in enumerate(norms):
+        if lab in BILL_NAME_LABELS and idx + 1 < len(texts):
+            name = _cell_text(row[idx + 1])
+            break
+    return code, name
+
+
+def pairs_with_billname_from_book(path: str) -> list[tuple[str, str, str, str, Decimal]]:
+    """(清单编码, 清单名称, 定额编号, 定额名称, 含量)，名称取原表原文。
+
+    与 pairs_from_book 同布局支持（表-09 / 附表-11），去重键仍为「清单编码+定额编号」。
+    """
+    if not path or not os.path.isfile(path):
+        raise FileNotFoundError("计价书不存在：%s" % path)
+    out: list[tuple[str, str, str, str, Decimal]] = []
+    seen: set[tuple[str, str]] = set()
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        for ws in _iter_table09_sheets(wb):
+            cur_code, cur_name = "", ""
+            cols = {"code": 0, "name": 1, "qty": 3}
+            for row in ws.iter_rows(values_only=True):
+                if not row or not any(v is not None and _cell_text(v) for v in row):
+                    continue
+                got = _bill_header_in_row(row)
+                if got:
+                    cur_code, cur_name = got
+                    cols = {"code": 0, "name": 1, "qty": 3}
+                    continue
+                if not cur_code:
+                    continue
+                _update_header_cols(row, cols)
+                ci = cols["code"]
+                if ci >= len(row):
+                    continue
+                quota = _norm_label(_cell_text(row[ci])).upper()
+                if not QUOTA_NO_RE.fullmatch(quota):
+                    continue
+                ni = cols["name"]
+                qname = _cell_text(row[ni]) if ni < len(row) else ""
+                if _is_skip_name(qname):
+                    continue
+                key = (cur_code, quota)
+                if key in seen:
+                    continue
+                seen.add(key)
+                qi = cols["qty"]
+                out.append((cur_code, cur_name, quota, qname,
+                            _dec(row[qi] if qi < len(row) else None)))
+        if not out:
+            for ws in _iter_fb11_sheets(wb):
+                cur_code, cur_name = "", ""
+                for row in ws.iter_rows(values_only=True):
+                    if not row or len(row) < 3:
+                        continue
+                    code = _cell_text(row[1])
+                    if not code:
+                        continue
+                    if BILL_CODE_RE.fullmatch(code):
+                        cur_code, cur_name = code, _cell_text(row[2])
+                        continue
+                    if not cur_code:
+                        continue
+                    quota = _norm_label(code).upper()
+                    if not QUOTA_NO_RE.fullmatch(quota):
+                        continue
+                    qname = _cell_text(row[2])
+                    if _is_skip_name(qname):
+                        continue
+                    key = (cur_code, quota)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    out.append((cur_code, cur_name, quota, qname,
+                                _dec(row[5] if len(row) > 5 else None)))
+    finally:
+        wb.close()
+    return out
+
+
+def write_bill_quota_map_nas_named(
+    pairs: list[tuple[str, str, str, str, Decimal]],
+    out_path: str,
+) -> int:
+    """写 6 列 CSV（含「清单名称」）：清单编码/清单名称/定额编号/定额名称/含量。"""
+    parent = os.path.dirname(os.path.abspath(out_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8-sig", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(("清单编码", "清单名称", "定额编号", "定额名称", "含量"))
+        for bill, bname, quota, qname, qty in pairs:
+            writer.writerow((bill, bname, quota, qname, format(qty, "f")))
+    return len(pairs)
+
+
 def write_bill_quota_map_nas(
     pairs: list[tuple[str, str, str, Decimal]],
     out_path: str,
