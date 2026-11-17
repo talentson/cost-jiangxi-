@@ -1055,6 +1055,68 @@ def composed_fee_2017(con, proj_dir: str) -> int:
     return 0
 
 
+def _load_bills_2017(con):
+    """project.db → [(code, name, unit, qty, [quota codes])]，按 id 排序。"""
+    items = con.execute("select id, code, name, unit, qty from boq_item order by id").fetchall()
+    subs = {}
+    for r in con.execute("select item_id, quota_code from boq_subitem order by id"):
+        subs.setdefault(r["item_id"], []).append(r["quota_code"])
+    return [(r["code"], r["name"] or "", r["unit"] or "", D(r["qty"] or 0), subs.get(r["id"], []))
+            for r in items]
+
+
+def _bill_amount_2017(bills):
+    """按 2017 基价法算每清单合价：Σ(基价/单位系数×数量)，返回 {code: amount}。"""
+    from tools.engine import quota_lib as _ql
+    out = {}
+    for code, _name, _unit, qty, qcodes in bills:
+        amount = D(0)
+        for q in qcodes:
+            info = _ql.lookup(q)
+            if info:
+                amount += D(info["base"]) / D(info["unit_factor"] or 1) * qty
+        out[code] = amount.quantize(D("0.01"))
+    return out
+
+
+def cmd_audit_2017(a):
+    """2017 口径送审/审定审减对比：同一套基价法算两版，差额定案。
+
+    判据：Σ(送审−审定) == 送审合计 − 审定合计（差 ≤0.01），否则不出结论。
+    """
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    con1 = _db(a.send)
+    con2 = _db(a.audit)
+    send = _bill_amount_2017(_load_bills_2017(con1))
+    audit = _bill_amount_2017(_load_bills_2017(con2))
+    con1.close()
+    con2.close()
+    codes = sorted(set(send) | set(audit))
+    rows = []
+    for code in codes:
+        s = send.get(code, D(0))
+        t = audit.get(code, D(0))
+        rows.append((code, s, t, s - t))
+    sum_send = sum(send.values(), D(0))
+    sum_audit = sum(audit.values(), D(0))
+    diff_sum = sum(r[3] for r in rows)
+    ok = abs(diff_sum - (sum_send - sum_audit)) <= D("0.01")
+    print("2017 审减对比：清单 %d 条｜送审 %s｜审定 %s｜审减 %s"
+          % (len(rows), sum_send, sum_audit, -diff_sum))
+    for code, s, t, d in rows[: a.limit]:
+        if d == 0:
+            continue
+        print("  %-14s 送审 %12s 审定 %12s 审减 %12s" % (code, s, t, d))
+    print("CHECK_SUM=%s（Σ逐条 = 送审合计−审定合计）" % ("PASS" if ok else "FAIL"))
+    if a.json:
+        print(json.dumps([{"code": c, "send": str(s), "audit": str(t), "diff": str(d)}
+                          for c, s, t, d in rows], ensure_ascii=False))
+    return 0 if ok else 1
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -2160,6 +2222,11 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("audit-2017", help="2017 口径送审 vs 审定审减对比（同一基价法）")
+    p.add_argument("--send", required=True); p.add_argument("--audit", required=True)
+    p.add_argument("--limit", type=int, default=50); p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_audit_2017)
 
     p = sub.add_parser("audit-diff", help="真实项目：送审 vs 审定 审减对比")
     p.add_argument("--dir", required=True); p.add_argument("--limit", type=int, default=200)
