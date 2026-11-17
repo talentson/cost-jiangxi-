@@ -291,13 +291,16 @@ def price_std17_project(
             result.bills += 1
             for quota in bill.quotas:
                 row = con.execute(
-                    'SELECT "基价","人工费","材料费","机械费" FROM std17_item_v2 WHERE "定额编号"=? LIMIT 1',
+                    'SELECT "基价","人工费","材料费","机械费","单位" FROM std17_item_v2 WHERE "定额编号"=? LIMIT 1',
                     (quota.no,),
                 ).fetchone()
                 if row is None:
                     result.missing.append((bill.code, quota.no, "std17_item_v2 无此编号"))
                     continue
-                qty = _num(quota.qty)
+                # 定额单位是 100m² / 10m³ 这类量表单位，必须按系数归一，否则金额放大 10–1000 倍
+                from tools.engine.quota_lib import _unit_factor
+                factor = _num(_unit_factor(row[4])) or Decimal("1")
+                qty = _num(quota.qty) / factor
                 fenbu += _num(row[0]) * qty
                 labor += _num(row[1]) * qty
                 machine += _num(row[3]) * qty
