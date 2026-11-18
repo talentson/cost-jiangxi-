@@ -1190,8 +1190,21 @@ def cmd_suggest_quota(a):
             print("NO_SUGGEST：参考库里没有同编码或特征相近的记录")
             return 1
         # 多套法：同清单编码在历史书里出现过的「子目组合」，按出现次数排序
+        # 折算含量不在 (0.01, 10] 的多为书里单位/口径异常，不进“历史套法”
+        def _norm_ok(row):
+            keys = row.keys() if hasattr(row, "keys") else []
+            try:
+                qty = float(row["含量"] or 0)
+            except Exception:
+                qty = 0.0
+            if "折算含量" not in keys or row["折算含量"] is None:
+                return 0.0001 <= qty <= 10      # 没有系数时用原始含量兜底判定
+            v = float(row["折算含量"])
+            return 0.01 <= v <= 10
+
         same = [r for r in rows
-                if "".join(ch for ch in str(r["清单编码"]) if ch.isdigit())[:9] == code9]
+                if "".join(ch for ch in str(r["清单编码"]) if ch.isdigit())[:9] == code9
+                and _norm_ok(r)]
         if same:
             plans: dict[tuple, list] = {}
             for r in same:
@@ -1200,6 +1213,7 @@ def cmd_suggest_quota(a):
             print("同码历史套法（%d 条记录 / %d 种组合）：" % (len(same), len(plans)))
             for (src, quota), qtys in list(plans.items())[:8]:
                 print("  %-8s 含量 %-8s 出处 %s" % (quota, qtys[0], (src or "")[:26]))
+
         print("套定额建议（参考库 %d 条，Top%d）：" % (len(rows), len(out)))
         for i, (score, r) in enumerate(out, 1):
             print("  %d) %-8s %-24s 含量 %-8s 匹配 %.2f  出处 %s"
