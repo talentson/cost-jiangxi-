@@ -21,7 +21,9 @@ for m in re.finditer(r"(?<!\d)(\d{9})\s*([\u4e00-\u9fa5A-Za-z][^\n]{0,24})", tex
 con = sqlite3.connect(DB)
 cur = con.cursor()
 std = {r[0][:9] for r in cur.execute('SELECT "项目编码" FROM std13_bill')}
-bad = ("按设计图示", "以", "度", "说明")\nmissing = {c: (n if (len(n) > 1 and not n.startswith(bad)) else "") for c, n in codes.items() if c not in std}
+bad = ("按设计图示", "以", "度", "说明")
+missing = {c: (n if (len(n) > 1 and not n.startswith(bad)) else "")
+           for c, n in codes.items() if c not in std}
 cur.execute("DROP TABLE IF EXISTS std13_bill_std")
 cur.execute("CREATE TABLE std13_bill_std(项目编码 TEXT PRIMARY KEY, 项目名称 TEXT, 来源 TEXT)")
 cur.executemany("INSERT INTO std13_bill_std VALUES (?,?,?)",
