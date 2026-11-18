@@ -1154,8 +1154,13 @@ def cmd_suggest_quota(a):
     con = _sq.connect(f"file:{db}?mode=ro", uri=True)
     con.row_factory = _sq.Row
     try:
+        # 优先用扩展库（851 对 / 513 条清单 / 148 条多套法），退回 213 条金样本
+        has_all = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bill_quota_ref_all'"
+        ).fetchone()
+        src_tbl = "bill_quota_ref_all" if has_all else "bill_quota_ref"
         rows = con.execute(
-            'SELECT 清单编码, 项目特征, 定额编号, 定额名称, 含量, 来源文件 FROM bill_quota_ref'
+            f"SELECT 清单编码, 项目特征, 定额编号, 定额名称, 含量, 来源文件 FROM {src_tbl}"
         ).fetchall()
         if not rows:
             print("参考库为空（bill_quota_ref）")
@@ -1184,6 +1189,17 @@ def cmd_suggest_quota(a):
         if not out:
             print("NO_SUGGEST：参考库里没有同编码或特征相近的记录")
             return 1
+        # 多套法：同清单编码在历史书里出现过的「子目组合」，按出现次数排序
+        same = [r for r in rows
+                if "".join(ch for ch in str(r["清单编码"]) if ch.isdigit())[:9] == code9]
+        if same:
+            plans: dict[tuple, list] = {}
+            for r in same:
+                key = (r["来源文件"], r["定额编号"])
+                plans.setdefault(key, []).append(r["含量"])
+            print("同码历史套法（%d 条记录 / %d 种组合）：" % (len(same), len(plans)))
+            for (src, quota), qtys in list(plans.items())[:8]:
+                print("  %-8s 含量 %-8s 出处 %s" % (quota, qtys[0], (src or "")[:26]))
         print("套定额建议（参考库 %d 条，Top%d）：" % (len(rows), len(out)))
         for i, (score, r) in enumerate(out, 1):
             print("  %d) %-8s %-24s 含量 %-8s 匹配 %.2f  出处 %s"

@@ -1,6 +1,4 @@
-# -*- coding: utf-8 -*-
 """CLI 2017 口径：有组价→出总造价（恒等式闭合）；全未组价→退出码 2，不出数。"""
-import os
 import sqlite3
 import subprocess
 import sys
@@ -66,3 +64,10 @@ def test_suggest_quota_uses_reference_library():
               "--feature", "土壤类别：三类土", "--limit", "3"])
     assert r.returncode == 0, (r.stdout, r.stderr)
     assert "A1-1" in r.stdout, r.stdout
+
+
+def test_suggest_quota_uses_expanded_library():
+    r = _run(["suggest-quota", "--code", "010101003001", "--name", "挖基础土方",
+              "--feature", "三类土", "--limit", "3"])
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert "同码历史套法" in r.stdout, r.stdout
