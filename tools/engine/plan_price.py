@@ -1,0 +1,89 @@
+# -*- coding: utf-8 -*-
+"""组价方案：清单（编码/特征）→ 历史子目组合 → 按定额基价算综合单价。
+
+一条清单可有多套法（同码不同书/不同子目组合），本模块把「同码历史套法」全部列出并算价，
+由使用人挑选；不合并、不猜、不删减。
+"""
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+DB = r"D:\dsh\计价软件\out\sjms_quota.sqlite"
+
+
+@dataclass
+class PlanRow:
+    quota: str
+    name: str
+    content: Decimal      # 含量（定额单位/清单单位）
+    base: Decimal         # 定额基价
+    cost: Decimal         # 基价 × 含量 = 每清单单位直接费
+    source: str
+
+
+@dataclass
+class Plan:
+    source: str
+    rows: list[PlanRow] = field(default_factory=list)
+
+    @property
+    def cost(self) -> Decimal:
+        return sum((r.cost for r in self.rows), Decimal("0"))
+
+
+def _d(x) -> Decimal:
+    try:
+        return Decimal(str(x or 0))
+    except Exception:
+        return Decimal("0")
+
+
+def load_base(con) -> dict[str, Decimal]:
+    out = {}
+    for no, no2, base in con.execute("SELECT 编号, 编号2, 基价 FROM quota"):
+        if base is None:
+            continue
+        out[no] = _d(base)
+        if no2:
+            out.setdefault(no2, _d(base))
+    return out
+
+
+def plans_for(code9: str, db: str = DB, limit_sources: int = 12) -> list[Plan]:
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        bases = load_base(con)
+        rows = con.execute(
+            "SELECT 清单编码, 定额编号, 定额名称, 含量, 折算含量, 来源文件 FROM bill_quota_ref_all "
+            "WHERE replace(replace(清单编码,'-',''),' ','') LIKE ?", (code9 + "%",)
+        ).fetchall()
+    finally:
+        con.close()
+    buckets: dict[str, Plan] = {}
+    for r in rows:
+        qty = _d(r["含量"])
+        norm = _d(r["折算含量"]) if r["折算含量"] is not None else qty
+        if not (0.0001 <= float(norm) <= 10):     # 口径异常的行不进方案
+            continue
+        base = bases.get(r["定额编号"])
+        if base is None:
+            continue
+        src = r["来源文件"] or "?"
+        plan = buckets.setdefault(src, Plan(source=src))
+        plan.rows.append(PlanRow(quota=r["定额编号"], name=r["定额名称"] or "",
+                                 content=qty, base=base, cost=(base * qty).quantize(Decimal("0.01")),
+                                 source=src))
+    plans = [p for p in buckets.values() if p.rows]
+    plans.sort(key=lambda p: (len(p.rows), str(p.cost)))
+    return plans[:limit_sources]
+
+
+def summarize(plans: list[Plan]) -> dict:
+    if not plans:
+        return {"plans": 0, "min": None, "max": None, "median": None}
+    costs = sorted(p.cost for p in plans)
+    return {"plans": len(plans), "min": costs[0], "max": costs[-1],
+            "median": costs[len(costs) // 2]}

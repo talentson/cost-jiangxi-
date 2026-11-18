@@ -1266,6 +1266,33 @@ def cmd_fee_coverage(a):
     return 0 if not res["missing_groups"] and not res["unmapped_keys"] else 1
 
 
+def cmd_plan_price(a):
+    """组价方案：同码历史套法 → 每清单单位直接费，多方案并列。"""
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine.plan_price import plans_for, summarize
+    plans = plans_for(a.code)
+    if not plans:
+        print("NO_PLAN：参考库里没有该清单编码的历史套法")
+        return 1
+    s = summarize(plans)
+    print("组价方案：清单 %s｜方案 %d 个｜直接费 区间 %s ~ %s（中位 %s）"
+          % (a.code, s["plans"], s["min"], s["max"], s["median"]))
+    for i, p in enumerate(plans[: a.limit], 1):
+        flag = ""
+        if s["median"] and (p.cost > s["median"] * 10 or p.cost * 10 < s["median"]):
+            flag = "  ← 与中位差 10 倍以上，核查定额单位/含量"
+        elif p.cost > 500:
+            flag = "  ← 单价偏高，优先核查定额单位系数"
+        print("  方案%d（%s）直接费 %s%s" % (i, p.source[:24], p.cost, flag))
+        for r in p.rows:
+            print("    %-8s %-26s 含量 %-8s 基价 %-9s 小计 %s"
+                  % (r.quota, r.name[:26], r.content, r.base, r.cost))
+    return 0
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -2371,6 +2398,10 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
+    p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
+    p.set_defaults(func=cmd_plan_price)
 
     p = sub.add_parser("fee-coverage", help="官方费用构成 vs 本项目费率键 对齐检查")
     p.add_argument("--profession", default="建筑工程"); p.set_defaults(func=cmd_fee_coverage)
