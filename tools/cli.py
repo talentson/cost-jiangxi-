@@ -1244,6 +1244,28 @@ def cmd_boq_check(a):
     return 0 if not rep.findings else 1
 
 
+def cmd_fee_coverage(a):
+    """官方费用构成（建标[2013]44号）与本项目费率键的对齐检查。"""
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine import fee_program
+    from tools.engine.fee_structure import coverage, official_items
+    rates = fee_program.load_rates_2017(a.profession)
+    res = coverage(list(rates.keys()))
+    print("官方费用构成（建标[2013]44号）：")
+    for line in official_items():
+        print("  " + line)
+    keys = [k for k in rates if not k.startswith("_")]
+    print("\n本项目 2017 费率键 %d 个，落类情况：" % len(keys))
+    for grp, labels in res["modeled"].items():
+        print("  %-10s %d 项：%s" % (grp, len(labels), "；".join(labels)[:110] or "—"))
+    print("未落类键：", res["unmapped_keys"] or "无")
+    print("缺口类：", res["missing_groups"] or "无")
+    return 0 if not res["missing_groups"] and not res["unmapped_keys"] else 1
+
+
 def cmd_fee(a):
     con = _db(a.dir)
     _ensure_import_schema(con)          # 旧项目补 ref_price/ref_amount 与直价辅助表
@@ -2349,6 +2371,9 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("fee-coverage", help="官方费用构成 vs 本项目费率键 对齐检查")
+    p.add_argument("--profession", default="建筑工程"); p.set_defaults(func=cmd_fee_coverage)
 
     p = sub.add_parser("boq-check", help="清单体检（五要素+量价交叉）")
     p.add_argument("--dir", required=True); p.add_argument("--limit", type=int, default=20)
