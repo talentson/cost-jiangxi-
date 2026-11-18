@@ -976,8 +976,9 @@ def _load_total_gate():
 
 
 def composed_fee_2017(con, proj_dir: str) -> int:
-    """2017 口径组价（jx-2013-2017）：基价法，措施/规费/税金按 2017 费用定额。
+    """2017 口径组价试算（jx-2013-2017）：基价法，措施/规费/税金按 2017 费用定额。
 
+    数据源是 std17_item_v2 的 OCR 条目，结果一律待核实，不得当作官方统一基价或审定。
     与 2013 口径的区别：2013 的基数要求「单价措施人工费 B1」，本口径以定额人工费为基数，
     因此纯分部分项工程也能出总造价；出数前仍要过恒等式（总造价 − Σ组成 = 0）。
     """
@@ -1024,7 +1025,8 @@ def composed_fee_2017(con, proj_dir: str) -> int:
     payload = {"regime": "2017", "bills": price.bills, "unpriced": unpriced,
                "fee": {k: str(v) for k, v in fee.items()},
                "missing": [list(m) for m in price.missing],
-               "系统": "jx-2013-2017", "口径": "2017 费用定额（基价法）",
+               "系统": "jx-2013-2017", "口径": "std17_item_v2 OCR 试算（待核实，非官方统一基价）",
+               "status": price.status,
                "mode": "composed", "rows": [], "items": []}
     payload["rows"] = [["一", "分部分项工程费", str(fee["分部分项"])],
                        ["二", "措施项目费", str(fee["措施"])],
@@ -1051,7 +1053,7 @@ def composed_fee_2017(con, proj_dir: str) -> int:
                 ("2017", json.dumps(payload, ensure_ascii=False, default=str),
                  str(fee["总造价"]), _last_log_id(con)))
     con.commit()
-    print("OK fee regime=2017 total=%s（Σ组成行=%s，恒等式 0.00）" % (fee["总造价"], fee["总造价"]))
+    print("OK fee regime=2017 status=待核实 total=%s（OCR 试算，非官方统一基价；Σ组成行=%s，恒等式 0.00）" % (fee["总造价"], fee["总造价"]))
     return 0
 
 

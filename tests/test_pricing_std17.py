@@ -22,8 +22,10 @@ def test_std17_identity_closes_and_reports_missing():
     assert res.fee["总造价"] > 0, "总造价不应为 0"
     assert res.check() == Decimal("0.00"), f"恒等式未闭合：{res.check()}"
     assert res.missing == [], f"不该有缺失：{res.missing}"
+    assert res.status == "待核实", f"OCR 试算不得标成可用：{res.status}"
 
 
 def test_std17_unknown_code_is_recorded():
     res = price_std17_project(_project(["Z-不存在"]))
     assert res.missing, "查不到的 2017 定额必须记账"
+    assert res.status == "待核实", f"缺项时也不得标成可用：{res.status}"

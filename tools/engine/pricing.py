@@ -275,16 +275,17 @@ def price_std17_project(
     profession: str = "建筑工程",
     db_path: str | None = None,
 ) -> PriceResult:
-    """2017 定额基价法试算（数据源：std17_item_v2 的 A 级条目）。
+    """2017 定额基价法试算（数据源：std17_item_v2 的 A 级 OCR 条目）。
 
-    2017 无消耗量，但有定额基价与人材机费用：
+    这是试算路径，不是官方统一基价，也不得作为审定结果。
+    2017 无消耗量，但 OCR 条目可能带基价与人材机费用：
       分部分项 = Σ(基价 × 数量)；措施/规费/税金按 2017 费用定额（基数=定额人工费/人工+机械）。
-    缺项一律记 missing，不补数。
+    缺项一律记 missing，不补数。status 一律「待核实」，成功时也不得标成「可用」。
     """
     rates = fee_program.load_rates_2017(profession)
     labor = machine = fenbu = ZERO
     result = PriceResult(profession=profession, system_id="jx-2013-2017",
-                         status="可用", total_key="总造价")
+                         status="待核实", total_key="总造价")
     con = sqlite3.connect("file:%s?mode=ro" % (db_path or DB).replace("\\", "/"), uri=True)
     try:
         for bill in _bill_loop(project):
@@ -318,8 +319,8 @@ def price_std17_project(
     _absorb(result, outcome)
     result.fee = fee
     result.labor, result.material, result.machine = q2(labor), ZERO, q2(machine)
-    if result.missing:
-        result.status = "缺项"
+    # OCR 试算不得晋级为「可用」，缺项时仍保持待核实并保留 missing。
+    result.status = "待核实"
     return result
 
 

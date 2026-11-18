@@ -19,3 +19,4 @@ def test_unit_factor_is_applied():
     # 1-135 基价 515.58 / 单位系数 100 = 5.1558 → 1 单位清单的分部分项应约 5.16，而不是 515.58
     assert res.fee["分部分项"] == Decimal("5.16").quantize(Decimal("0.01")) or \
         abs(res.fee["分部分项"] - Decimal("5.16")) <= Decimal("0.01"), res.fee
+    assert res.status == "待核实", f"OCR 试算不得标成可用：{res.status}"
