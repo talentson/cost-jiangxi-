@@ -98,45 +98,70 @@ def open_report():
     return False
 
 
-def tick_tree_items(want=("表-08", "表-09")):
-    """在报表树上勾选指定表（UIA 取行矩形，点复选框所在列）。"""
+def _uia_items(rep):
     from pywinauto import Application
+    app = Application(backend="uia").connect(handle=rep, timeout=8)
+    return app.window(handle=rep).descendants()
+
+
+def _dblclick(x, y):
+    win32api.SetCursorPos((int(x), int(y)))
+    time.sleep(0.25)
+    for _ in range(2):
+        win32api.mouse_event(2, 0, 0, 0, 0)
+        win32api.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.12)
+    time.sleep(1.5)
+
+
+def expand_report_nodes():
+    """展开「投标方 / 招标控制价」节点（否则表-09 不在可见树里，勾不到）。"""
     rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
     if not rep:
         return 0
     activate(rep)
-    app = Application(backend="uia").connect(handle=rep, timeout=8)
-    w = app.window(handle=rep)
-    # 先展开「投标方 / 招标控制价」节点，否则表-09 不可见、勾不到
-    for d in w.descendants():
-        try:
-            nm = (d.window_text() or "").strip()
-            if nm in ("投标方", "投标方报表", "招标控制价"):
-                for pat in ("expand", "collapse"):
-                    pass
-                if hasattr(d, "expand"):
-                    d.expand()
-                elif hasattr(d, "double_click_input"):
-                    d.double_click_input()
-        except Exception:
-            continue
-    time.sleep(1.0)
     n = 0
-    for d in w.descendants():
+    for d in _uia_items(rep):
         try:
             nm = (d.window_text() or "").strip()
             r = d.rectangle()
         except Exception:
             continue
-        if not nm.startswith(want) or r.width() <= 0:
-            continue
+        if nm in ("投标方", "招标控制价") and r.width() > 0:
+            _dblclick((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+            n += 1
+    return n
+
+
+def tick_tree_items(want=("表-08", "表-09")):
+    """勾选投标方下的 表-08/表-09（UIA 取行矩形，点复选框列）。"""
+    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
+    if not rep:
+        return 0
+    activate(rep)
+    n = 0
+    seen_bid = False
+    for d in _uia_items(rep):
         try:
-            if d.get_toggle_state() == 1:
-                continue
+            nm = (d.window_text() or "").strip()
+            r = d.rectangle()
         except Exception:
-            pass
-        click(r.left - 36, (r.top + r.bottom) // 2, 0.7)
-        n += 1
+            continue
+        if r.width() == 0:
+            continue
+        if nm == "投标方":
+            seen_bid = True
+            continue
+        if not seen_bid:
+            continue
+        if nm.startswith(want):
+            try:
+                if d.get_toggle_state() == 1:
+                    continue
+            except Exception:
+                pass
+            click(r.left - 36, (r.top + r.bottom) // 2, 0.7)
+            n += 1
     time.sleep(1.0)
     return n
 
@@ -231,6 +256,7 @@ def main() -> int:
         print("FAIL 未找到报表按钮")
         return 1
     print("报表窗体:", bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)))
+    print("展开节点:", expand_report_nodes())
     ticked = tick_tree_items()
     print("勾选表数:", ticked)
     ok = False
