@@ -49,9 +49,12 @@ def click(x, y, pause=1.0):
 
 
 def click_child(parent, text):
+    """按前缀匹配按钮文字（Delphi 常见「否(N)」「确定(O)」写法）。"""
     found = []
     win32gui.EnumChildWindows(
-        parent, lambda x, _: found.append(x) if win32gui.GetWindowText(x) == text else None, None)
+        parent,
+        lambda x, _: found.append(x) if win32gui.GetWindowText(x).strip().startswith(text) else None,
+        None)
     for h in found:
         win32gui.PostMessage(h, win32con.BM_CLICK, 0, 0)
         time.sleep(0.8)
@@ -124,7 +127,36 @@ def tick_tree_items(want=("表-08", "表-09")):
     return n
 
 
-def export_all(out_dir):
+def set_report_type(xl, idx):
+    combo = None
+    def cb(x, _):
+        nonlocal combo
+        if win32gui.GetClassName(x) == "TComboBox":
+            combo = x
+    win32gui.EnumChildWindows(xl, cb, None)
+    if combo:
+        win32gui.SendMessage(combo, win32con.CB_SETCURSEL, idx, 0)
+        time.sleep(0.8)
+    return combo
+
+
+def has_table09(xls_path):
+    try:
+        import xlrd
+        return any("表-09" in n for n in xlrd.open_workbook(xls_path).sheet_names())
+    except Exception:
+        return False
+
+
+def find_xls(out_dir):
+    for root, _d, files in os.walk(out_dir):
+        for f in files:
+            if f.lower().endswith(".xls"):
+                return os.path.join(root, f)
+    return None
+
+
+def export_all(out_dir, combo_idx=0):
     rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
     if not rep:
         return False
@@ -134,6 +166,7 @@ def export_all(out_dir):
     if not xl:
         return False
     activate(xl)
+    set_report_type(xl, combo_idx)
     click_child(xl, "全选")
     time.sleep(1.0)
     click_child(xl, "导出选中表")
@@ -166,11 +199,18 @@ def main() -> int:
         return 2
     src, out = sys.argv[1], sys.argv[2]
     os.makedirs(out, exist_ok=True)
-    subprocess.run(["taskkill", "/IM", "GBQ4.exe", "/F"], capture_output=True)
-    time.sleep(2)
-    subprocess.Popen([GBQ4, src])
-    if not handle_dialogs(time.time() + 90):
-        print("FAIL 未能打开工程")
+    ok_open = False
+    for attempt in range(1, 4):
+        subprocess.run(["taskkill", "/IM", "GBQ4.exe", "/F"], capture_output=True)
+        time.sleep(2)
+        subprocess.Popen([GBQ4, src])
+        ok_open = handle_dialogs(time.time() + 120)
+        if ok_open:
+            break
+        print("第 %d 次启动未成功，重试" % attempt)
+        time.sleep(3)
+    if not ok_open:
+        print("FAIL 未能打开工程（已重试 3 次）")
         return 1
     print("工程已打开:", win32gui.GetWindowText(win32gui.FindWindow("TGBQ4MainForm", None))[:50])
     if not open_report():
@@ -179,9 +219,24 @@ def main() -> int:
     print("报表窗体:", bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)))
     ticked = tick_tree_items()
     print("勾选表数:", ticked)
-    ok = export_all(out)
-    print("导出执行:", ok)
-    return 0 if ok else 1
+    ok = False
+    for idx in range(0, 4):
+        ok = export_all(out, idx)
+        if not ok:
+            print("导出未执行，combo", idx)
+            continue
+        xls = find_xls(out)
+        good = bool(xls) and has_table09(xls)
+        print("combo %d -> %s 表-09=%s" % (idx, os.path.basename(xls or "-"), good))
+        if good:
+            return 0
+        # 关闭导出窗体，换下一个报表类型重试
+        xlf = win32gui.FindWindow("TGBQ4ReportToExcelForm", None)
+        if xlf:
+            click_child(xlf, "关闭")
+        time.sleep(1.5)
+    print("未取得含表-09 的导出件")
+    return 1
 
 
 if __name__ == "__main__":
