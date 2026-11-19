@@ -14,6 +14,7 @@ sys.path.insert(0, r"D:\dsh\计价软件")
 sys.path.insert(0, r"D:\dsh\计价软件\_pylibs2")
 sys.stdout.reconfigure(encoding="utf-8")
 import openpyxl  # noqa: E402
+from tools.engine.bill_similar import similar_bills  # noqa: E402
 from tools.engine.plan_price import plans_for  # noqa: E402
 
 
@@ -37,7 +38,11 @@ def build(project_dir: str) -> tuple[str, dict]:
         if len(plans) >= 2:
             multi += 1
         if not plans:
-            ws.append([r["code"], r["name"], r["unit"], float(r["qty"] or 0), "", "无历史套法", "", "", "", "", "", ""])
+            refs = similar_bills(r["code"], r["name"] or "", "", k=1)
+            ref = ("相似清单：" + refs[0].code + " " + refs[0].name[:16] + "（" + refs[0].source[:20] + "）"
+                   ) if refs else "无任何参考"
+            ws.append([r["code"], r["name"], r["unit"], float(r["qty"] or 0), "", ref,
+                       "", "", "", "", "", ""])
             continue
         for i, p in enumerate(plans, 1):
             for j, row in enumerate(p.rows):
