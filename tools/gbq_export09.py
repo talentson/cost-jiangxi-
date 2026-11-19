@@ -107,6 +107,20 @@ def tick_tree_items(want=("表-08", "表-09")):
     activate(rep)
     app = Application(backend="uia").connect(handle=rep, timeout=8)
     w = app.window(handle=rep)
+    # 先展开「投标方 / 招标控制价」节点，否则表-09 不可见、勾不到
+    for d in w.descendants():
+        try:
+            nm = (d.window_text() or "").strip()
+            if nm in ("投标方", "投标方报表", "招标控制价"):
+                for pat in ("expand", "collapse"):
+                    pass
+                if hasattr(d, "expand"):
+                    d.expand()
+                elif hasattr(d, "double_click_input"):
+                    d.double_click_input()
+        except Exception:
+            continue
+    time.sleep(1.0)
     n = 0
     for d in w.descendants():
         try:
