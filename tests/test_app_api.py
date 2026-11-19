@@ -48,3 +48,11 @@ def test_export_creates_file():
     r = c.post(f"/api/projects/{DEMO}/export")
     assert r.status_code == 200
     assert Path(r.json()["path"]).is_file()
+
+
+def test_fee_trace_endpoint():
+    _skip_if_missing()
+    t = c.get(f"/api/projects/{DEMO}/fee-trace").json()
+    assert t["balanced"] is True
+    assert t["diff"] == "0.00"
+    assert [i["name"] for i in t["items"]][0] == "分部分项工程费"

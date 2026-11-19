@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from tools.engine.boq_check import check_db
 from tools.engine.export_pack import export_pack
+from tools.engine.fee_trace import fee_trace as _fee_trace
 from tools.engine.plan_price import plans_for
 
 D = Decimal
@@ -24,6 +25,8 @@ def list_projects() -> list[dict]:
     if not os.path.isdir(ROOT):
         return out
     for name in sorted(os.listdir(ROOT)):
+        if name.startswith("_") or "gatetest" in name:   # 隐藏门禁/测试夹具工程
+            continue
         db = os.path.join(ROOT, name, "project.db")
         if not os.path.isfile(db):
             continue
@@ -75,3 +78,7 @@ def check(pid: str) -> dict:
 
 def export(pid: str) -> str:
     return export_pack(os.path.join(ROOT, pid))
+
+
+def fee_trace(pid: str, profession: str = "建筑工程") -> dict:
+    return _fee_trace(os.path.join(ROOT, pid), profession)

@@ -30,7 +30,8 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 .card{border:1px solid #eef1f5;border-radius:8px;margin:8px;padding:10px}
 .muted{color:#8a97a8;font-size:12px}</style></head><body>
 <header><b>计价工作台</b><span id="hdr" class="muted"></span>
-<button id="exp" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
+<button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
+<button id="exp" style="padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
 <main><div class="panel"><h3>工程</h3><div id="projects"></div></div>
 <div class="panel"><h3 id="bh">清单</h3><table><thead><tr><th>编码</th><th>名称</th><th>单位</th><th>工程量</th><th>合价</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="panel"><h3>组价方案 / 体检</h3><div id="plans"></div><div id="issues"></div></div></main>
@@ -50,6 +51,12 @@ async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bil
 async function showPlans(code){const ps=await j('/api/projects/'+cur+'/plans?code='+encodeURIComponent(code));
  document.getElementById('plans').innerHTML='<h3>组价方案</h3>'+(ps.length?ps.map((p,i)=>'<div class="card"><b>方案 '+(i+1)+' · 置信度 '+p.confidence+'</b><div class="muted">'+p.source+'</div>'+
  p.rows.map(r=>'<div class="muted">'+r.quota+' '+r.name+' 含量 '+r.content+' 基价 '+r.base+'</div>').join('')+'<div>直接费 '+p.cost+'</div></div>').join(''):'<div class="card muted">无历史套法</div>')}
+document.getElementById('trace').onclick=async()=>{if(!cur)return;const t=await j('/api/projects/'+cur+'/fee-trace');
+ let h='<h3>取费追溯（Σ='+t.sum+'，总造价 '+t.total+'，差 '+t.diff+'）</h3>';
+ h+='<table><thead><tr><th>序号</th><th>费用项</th><th>基数</th><th>费率%</th><th>金额</th></tr></thead><tbody>';
+ t.items.forEach(i=>{h+='<tr><td>'+i.seq+'</td><td>'+i.name+'<div class="muted">'+i.note+'</div></td><td>'+(i.base??'—')+'</td><td>'+(i.rate??'—')+'</td><td>'+i.amount+'</td></tr>'});
+ h+='</tbody></table>';
+ document.getElementById('plans').innerHTML=h};
 document.getElementById('exp').onclick=async()=>{if(!cur)return;const r=await fetch('/api/projects/'+cur+'/export',{method:'POST'});const d=await r.json();document.getElementById('hdr').textContent='已导出：'+d.path}
 loadProjects();
 </script></body></html>"""
@@ -81,6 +88,14 @@ def api_plans(pid: str, code: str, k: int = 3):
 @app.get("/api/projects/{pid}/check")
 def api_check(pid: str):
     return service.check(pid)
+
+
+@app.get("/api/projects/{pid}/fee-trace")
+def api_fee_trace(pid: str, profession: str = "建筑工程"):
+    try:
+        return service.fee_trace(pid, profession)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/projects/{pid}/export")
