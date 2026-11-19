@@ -67,14 +67,17 @@ def export_pack(project_dir: str, out_path: str | None = None,
             trace = fee_trace(project_dir, profession)
         except Exception:
             trace = None
+        ws4 = wb.create_sheet("取费依据")
+        ws4.append(["序号", "费用项", "基数", "费率%", "金额", "说明"])
         if trace:
-            ws4 = wb.create_sheet("取费依据")
-            ws4.append(["序号", "费用项", "基数", "费率%", "金额", "说明"])
             for it in trace["items"]:
                 ws4.append([it["seq"], it["name"], it["base"] or "", it["rate"] or "",
                             it["amount"], it["note"]])
             ws4.append(["", "合计校验", "", "", trace["sum"],
                         "Σ组成=%s，总造价=%s，差 %s" % (trace["sum"], trace["total"], trace["diff"])])
+        else:
+            ws4.append(["", "未生成取费追溯", "", "", "",
+                        "该工程无可计价定额或费率缺源，按契约不推算"])
 
     out = out_path or os.path.join(project_dir, "out",
                                    "导出包_%s.xlsx" % datetime.date.today().strftime("%Y%m%d"))
