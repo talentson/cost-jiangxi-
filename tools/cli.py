@@ -1256,6 +1256,42 @@ def cmd_export_pack(a):
     return 0
 
 
+def cmd_fee_trace(a):
+    """取费追溯：把总造价拆到「基数 × 费率 = 金额」，每层标依据。"""
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine import fee_program
+    from tools.engine.pricing import price_std17_project
+    from tools.engine.proj2017_report import load_project
+
+    project = load_project(os.path.join(a.dir, "project.db"))
+    price = price_std17_project(project, a.profession)
+    fee = price.fee
+    rates = fee_program.load_rates_2017(a.profession)
+    parts = getattr(price, "parts", {}) or {}
+    labor = parts.get("定额人工费", D(0))
+    lab_mech = parts.get("定额人工机械费", D(0))
+    cs_rate = sum((rates.get(k, D(0)) for k in ("安全文明环保费", "临时设施费", "其他总价措施费")), D(0))
+    gf_rate = sum((rates.get(k, D(0)) for k in ("社会保险费", "住房公积金", "工程排污费")), D(0))
+    tax_rate = rates.get("_税金_一般计税", D(9))
+    print("总造价 %s（%s，%s）" % (fee.get("总造价"), price.system_id, price.status))
+    print("├ 分部分项 %s = 人工 %s + 材料/机械等 + 管理费+利润（按定额基价汇总）"
+          % (fee.get("分部分项"), parts.get("人工费")))
+    print("├ 措施 %s = (定额人工费 %s) × %.2f%%  [安全文明环保费+临时设施费+其他总价措施费]"
+          % (fee.get("措施"), labor, cs_rate))
+    print("├ 规费 %s = (定额人工费 %s + 机械费 %s) × %.2f%%  [社保+公积金+排污]"
+          % (fee.get("规费"), parts.get("人工费"), parts.get("机械费"), gf_rate))
+    print("└ 税金 %s = (分部分项+措施+其他+规费) × %.2f%%（一般计税）"
+          % (fee.get("税金"), tax_rate))
+    tot = sum((fee.get(k, D(0)) for k in ("分部分项", "措施", "其他", "规费", "税金")), D(0))
+    print("校验：Σ组成项=%.2f，与总造价差 %.2f" % (tot, tot - fee.get("总造价", D(0))))
+    print("依据：2017 江西费用定额（措施基数 %s / 规费基数 %s）；费率来源 rates_2017.json（%s）"
+          % (rates.get("_基数_措施"), rates.get("_基数_规费"), a.profession))
+    return 0 if abs(tot - fee.get("总造价", D(0))) <= D("0.01") else 1
+
+
 def cmd_fee_coverage(a):
     """官方费用构成（建标[2013]44号）与本项目费率键的对齐检查。"""
     import sys as _sys
@@ -2418,6 +2454,10 @@ def main():
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
     p.set_defaults(func=cmd_plan_price)
+
+    p = sub.add_parser("fee-trace", help="取费追溯（基数×费率=金额）")
+    p.add_argument("--dir", required=True); p.add_argument("--profession", default="建筑工程")
+    p.set_defaults(func=cmd_fee_trace)
 
     p = sub.add_parser("fee-coverage", help="官方费用构成 vs 本项目费率键 对齐检查")
     p.add_argument("--profession", default="建筑工程"); p.set_defaults(func=cmd_fee_coverage)
