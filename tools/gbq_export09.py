@@ -25,6 +25,30 @@ import win32process
 GBQ4 = r"D:\Program Files (x86)\GrandSoft\GBQ\4.0\Bin\GBQ4.exe"
 
 
+def quiet_shell():
+    """把会抢焦点的其它窗口最小化（浏览器/下载器/聊天），避免点击被截走。"""
+    keep = {"Progman", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "TGBQ4MainForm",
+            "TGBQ4JobReportBatchPreviewForm", "TGBQ4ReportToExcelForm", "#32770"}
+    killed = 0
+    def cb(h, _):
+        nonlocal killed
+        try:
+            if not win32gui.IsWindowVisible(h):
+                return
+            cls = win32gui.GetClassName(h)
+            if cls in keep or "GBQ4" in cls:
+                return
+            r = win32gui.GetWindowRect(h)
+            if r[2] - r[0] < 400:
+                return
+            win32gui.ShowWindow(h, win32con.SW_MINIMIZE)
+            killed += 1
+        except Exception:
+            pass
+    win32gui.EnumWindows(cb, None)
+    return killed
+
+
 def activate(h):
     fg = win32gui.GetForegroundWindow()
     u32 = ctypes.windll.user32
@@ -84,111 +108,45 @@ def handle_dialogs(deadline):
     return False
 
 
+def wait_window(cls, timeout=15.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if win32gui.FindWindow(cls, None):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def open_report():
     main = win32gui.FindWindow("TGBQ4MainForm", None)
-    activate(main)
-    from pywinauto import Application
-    app = Application(backend="uia").connect(handle=main, timeout=8)
-    w = app.window(handle=main)
-    for b in w.descendants(control_type="Button"):
-        if (b.window_text() or "").strip() == "报表":
-            r = b.rectangle()
-            click((r.left + r.right) // 2, (r.top + r.bottom) // 2, 5.0)
-            return True
-    # 兜底：UIA 找不到按钮时按坐标点（最大化窗口下报表按钮固定在工具栏）
-    click(916, 63, 5.0)
-    return bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None))
-
-
-def _uia_items(rep):
-    from pywinauto import Application
-    app = Application(backend="uia").connect(handle=rep, timeout=8)
-    return app.window(handle=rep).descendants()
-
-
-def _dblclick(x, y):
-    win32api.SetCursorPos((int(x), int(y)))
-    time.sleep(0.25)
-    for _ in range(2):
-        win32api.mouse_event(2, 0, 0, 0, 0)
-        win32api.mouse_event(4, 0, 0, 0, 0)
-        time.sleep(0.12)
-    time.sleep(1.5)
-
-
-def expand_report_nodes():
-    """展开「投标方 / 招标控制价」节点（否则表-09 不在可见树里，勾不到）。"""
-    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
-    if not rep:
-        return 0
-    activate(rep)
-    n = 0
-    for d in _uia_items(rep):
-        try:
-            nm = (d.window_text() or "").strip()
-            r = d.rectangle()
-        except Exception:
-            continue
-        if nm in ("投标方", "招标控制价") and r.width() > 0:
-            _dblclick((r.left + r.right) // 2, (r.top + r.bottom) // 2)
-            n += 1
-    return n
-
-
-def tick_tree_items(want=("表-08", "表-09")):
-    """勾选投标方下的 表-08/表-09（UIA 取行矩形，点复选框列）。"""
-    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
-    if not rep:
-        return 0
-    activate(rep)
-    n = 0
-    for d in _uia_items(rep):
-        try:
-            nm = (d.window_text() or "").strip()
-            r = d.rectangle()
-        except Exception:
-            continue
-        if r.width() == 0:
-            continue
-        if nm.startswith(want):
-            try:
-                if d.get_toggle_state() == 1:
-                    continue
-            except Exception:
-                pass
-            click(r.left - 36, (r.top + r.bottom) // 2, 0.7)
-            n += 1
-    time.sleep(1.0)
-    return n
-
-
-def set_report_type(xl, idx):
-    combo = None
-    def cb(x, _):
-        nonlocal combo
-        if win32gui.GetClassName(x) == "TComboBox":
-            combo = x
-    win32gui.EnumChildWindows(xl, cb, None)
-    if combo:
-        win32gui.SendMessage(combo, win32con.CB_SETCURSEL, idx, 0)
-        time.sleep(0.8)
-    return combo
-
-
-def has_table09(xls_path):
-    try:
-        import xlrd
-        return any("表-09" in n for n in xlrd.open_workbook(xls_path).sheet_names())
-    except Exception:
+    if not main:
         return False
-
-
-def find_xls(out_dir):
-    for root, _d, files in os.walk(out_dir):
-        for f in files:
-            if f.lower().endswith(".xls"):
-                return os.path.join(root, f)
-    return None
+    try:
+        win32gui.ShowWindow(main, win32con.SW_MAXIMIZE)
+        time.sleep(1.0)
+    except Exception:
+        pass
+    activate(main)
+    time.sleep(1.0)
+    # 1) 优先 UIA 精确定位
+    try:
+        from pywinauto import Application
+        app = Application(backend="uia").connect(handle=main, timeout=8)
+        w = app.window(handle=main)
+        for b in w.descendants(control_type="Button"):
+            if (b.window_text() or "").strip() == "报表":
+                r = b.rectangle()
+                click((r.left + r.right) // 2, (r.top + r.bottom) // 2, 1.0)
+                if wait_window("TGBQ4JobReportBatchPreviewForm"):
+                    return True
+    except Exception as exc:
+        print("UIA 定位报表失败：", exc.__class__.__name__)
+    # 2) 坐标兜底（最大化后工具栏固定）
+    for pt in ((916, 63), (920, 60), (900, 63)):
+        click(*pt, 1.0)
+        if wait_window("TGBQ4JobReportBatchPreviewForm"):
+            return True
+    return False
 
 
 def export_all(out_dir, combo_idx=0):
@@ -237,6 +195,8 @@ def main() -> int:
     ok_open = False
     for attempt in range(1, 4):
         subprocess.run(["taskkill", "/IM", "GBQ4.exe", "/F"], capture_output=True)
+        if attempt == 1:
+            pass  # quiet_shell disabled for debug
         time.sleep(2)
         subprocess.Popen([GBQ4, src])
         ok_open = handle_dialogs(time.time() + 120)
