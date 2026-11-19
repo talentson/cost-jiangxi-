@@ -1,0 +1,15 @@
+## 5. 现场搅拌混凝土调整费
+
+工作内容：混凝土搅拌、水平运输等。
+
+计量单位：10m³
+
+<fcel>定额编号<lcel><lcel><lcel><lcel><fcel>5-115<lcel><lcel><nl><fcel>项目<lcel><lcel><lcel><lcel><fcel>现场搅拌混凝土调整费<lcel><lcel><nl><fcel>基价(元)<lcel><lcel><lcel><lcel><fcel>639.74<lcel><lcel><nl><fcel>其中<fcel>人工费(元)材料费(元)机械费(元)<lcel><lcel><lcel><fcel>574.941.2463.56<lcel><lcel><nl><fcel>名称<lcel><lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><nl><fcel>人工<fcel>综合工日<lcel><fcel>工日<fcel>85.00<fcel>6.764<lcel><lcel><nl><fcel>材料<fcel>水<lcel><fcel>m3<fcel>3.27<fcel>0.380<lcel><lcel><nl><fcel>机械<fcel>双锥反转出料混凝土搅拌机500L<lcel><fcel>台班<fcel>211.88<fcel>0.300<lcel><lcel><nl>
+
+## 6. 其他
+
+工作内容：内模(筒芯、箱体)敷设、安装、固定，抗浮固定等。
+
+计量单位：10m³
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>5-116<fcel>5-117<fcel>5-118<fcel>5-119<nl><fcel>项目<xcel><xcel><xcel><fcel>空心楼板筒芯安装<lcel><fcel>空心楼板箱体安装<lcel><nl><xcel><xcel><xcel><xcel><fcel>筒芯直径<lcel><fcel>箱体高度<lcel><nl><xcel><xcel><xcel><xcel><fcel>≤200mm<fcel>>200mm<fcel>≤200mm<fcel>>200mm<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>5313.96<fcel>3386.75<fcel>3321.06<fcel>2659.35<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>1557.20<fcel>758.20<fcel>739.50<fcel>361.25<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>3756.76<fcel>2628.55<fcel>2581.56<fcel>2298.10<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>18.320<fcel>8.920<fcel>8.700<fcel>4.250<nl><fcel>材料<fcel>内模(混凝土板用)<fcel>m3<fcel>188.58<fcel>10.100<fcel>10.100<fcel>10.100<fcel>10.100<nl><ucel><fcel>钢筋(综合)<fcel>kg<fcel>3.23<fcel>267.495<fcel>103.204<fcel>98.000<fcel>63.097<nl><ucel><fcel>混凝土垫块<fcel>m3<fcel>342.88<fcel>2.576<fcel>0.970<fcel>0.890<fcel>0.424<nl><ucel><fcel>镀锌铁丝(综合)<fcel>kg<fcel>7.60<fcel>8.900<fcel>4.200<fcel>3.900<fcel>2.830<nl><ucel><fcel>其他材料费<fcel>元<fcel>1.00<fcel>37.20<fcel>26.03<fcel>25.56<fcel>22.75<nl>

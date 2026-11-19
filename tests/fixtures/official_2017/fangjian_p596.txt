@@ -1,0 +1,15 @@
+## 九、栏杆扶手拆除
+
+工作内容：拆除，废弃材料清理归堆。
+
+计量单位：10m
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>16-71<fcel>16-72<fcel>16-73<fcel>16-74<nl><fcel>项目<lcel><lcel><lcel><fcel>木栏杆<fcel>金属栏杆<fcel>玻璃栏杆<fcel>靠墙扶手<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>33.15<fcel>125.21<fcel>63.75<fcel>72.42<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>33.15<fcel>125.21<fcel>63.75<fcel>72.42<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>0.390<fcel>1.473<fcel>0.750<fcel>0.852<nl>
+
+## 十、门窗拆除
+
+工作内容：拆除，废弃材料清理归堆。
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>16-75<fcel>16-76<fcel>16-77<fcel>16-78<fcel>16-79<nl><fcel>项目<xcel><xcel><xcel><fcel>整樘门窗<fcel>门窗框<fcel>钢门窗<fcel>门扇<fcel>窗扇<nl><xcel><xcel><xcel><xcel><fcel>10樘<lcel><lcel><fcel>10扇<lcel><nl><fcel>基价(元)<lcel><lcel><lcel><fcel>165.33<fcel>149.01<fcel>247.95<fcel>24.99<fcel>20.91<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>165.33<fcel>149.01<fcel>247.95<fcel>24.99<fcel>20.91<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<fcel>-<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>1.945<fcel>1.753<fcel>2.917<fcel>0.294<fcel>0.246<nl>
+
+注：整樘门窗拆除包括门窗框及门扇的拆除。

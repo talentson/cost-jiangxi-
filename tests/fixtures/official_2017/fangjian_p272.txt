@@ -1,0 +1,13 @@
+256 江西省房屋建筑与装饰工程消耗量定额及统一基价表
+
+工作内容：开箱、解捆、定位、划线、吊正、找平、安装、框周边塞缝等。
+
+计量单位：100m²
+
+<fcel>定额编号<lcel><lcel><lcel><lcel><fcel>8-68<fcel>8-69<nl><fcel>项目<xcel><xcel><xcel><xcel><fcel>铝合金<lcel><nl><xcel><xcel><xcel><xcel><xcel><fcel>固定窗安装<fcel>百叶窗安装<nl><fcel>基价(元)<lcel><lcel><lcel><lcel><fcel>32924.58<fcel>29439.75<nl><fcel>其中<fcel>人工费(元)材料费(元)机械费(元)<lcel><lcel><lcel><fcel>1612.9031311.68-<fcel>1612.9027826.85-<nl><fcel>名称<lcel><lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><nl><fcel>人工<fcel>装饰综合工日<lcel><fcel>工日<fcel>96.00<fcel>16.801<fcel>16.801<nl><fcel>材料<fcel>铝合金固定窗<lcel><fcel>m2<fcel>229.35<fcel>92.540<fcel>-<nl><ucel><fcel>铝合金百叶窗<lcel><fcel>m2<fcel>191.70<fcel>-<fcel>92.540<nl><ucel><fcel>铝合金门窗配件 固定连接铁件(地脚)3×30×300(mm)<lcel><fcel>个<fcel>0.11<fcel>552.642<fcel>552.642<nl><ucel><fcel>聚氨酯发泡密封胶(750ml/支)<lcel><fcel>支<fcel>19.97<fcel>222.976<fcel>222.976<nl><ucel><fcel>硅酮耐候密封胶<lcel><fcel>kg<fcel>35.60<fcel>150.896<fcel>150.896<nl><ucel><fcel>塑料膨胀螺栓<lcel><fcel>套<fcel>0.34<fcel>558.113<fcel>558.113<nl><ucel><fcel>电<lcel><fcel>kW·h<fcel>0.87<fcel>7.000<fcel>7.000<nl><ucel><fcel>其他材料费<lcel><fcel>元<fcel>1.00<fcel>6.26<fcel>5.56<nl>
+
+工作内容：安装、校正纱扇、五金配件等。
+
+计量单位：100m²
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>8-70<fcel>8-71<fcel>8-72<nl><fcel>项目<xcel><xcel><xcel><fcel>铝合金窗纱扇安装<lcel><lcel><nl><xcel><xcel><xcel><xcel><fcel>推拉<fcel>平开<fcel>隐形纱扇<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>8322.11<fcel>12745.62<fcel>16456.35<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>962.11<fcel>935.62<fcel>1052.35<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>7360.00<fcel>11810.00<fcel>15404.00<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><nl><fcel>人工<fcel>装饰综合工日<fcel>工日<fcel>96.00<fcel>10.022<fcel>9.746<fcel>10.962<nl><fcel>材料<fcel>铝合金推拉纱窗扇<fcel>m2<fcel>73.60<fcel>100.000<fcel>-<fcel>-<nl><ucel><fcel>铝合金平开纱窗扇<fcel>m2<fcel>118.10<fcel>-<fcel>100.000<fcel>-<nl><ucel><fcel>铝合金隐形纱窗扇<fcel>m2<fcel>154.04<fcel>-<fcel>-<fcel>100.000<nl>

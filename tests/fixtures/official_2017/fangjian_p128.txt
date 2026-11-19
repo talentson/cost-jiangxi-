@@ -1,0 +1,15 @@
+112 江西省房屋建筑与装饰工程消耗量定额及统一基价表
+
+工作内容：浇筑、振捣、养护等。
+
+计量单位：10m³
+
+<fcel>定 额 编 号<lcel><lcel><lcel><fcel>5-15<lcel><lcel><lcel><nl><fcel>项 目<lcel><lcel><lcel><fcel>钢管混凝土柱<lcel><lcel><lcel><nl><fcel>基 价(元)<lcel><lcel><lcel><fcel>3751.08<lcel><lcel><lcel><nl><fcel>其中<fcel>人 工 费(元)材 料 费(元)机 械 费(元)<lcel><lcel><fcel>881.282869.80—<lcel><lcel><lcel><nl><fcel>名 称<lcel><fcel>单位<fcel>单价(元)<fcel>消 耗 量<lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>10.368<lcel><lcel><lcel><nl><fcel>材料<fcel>预拌混凝土C20<fcel>m3<fcel>277.00<fcel>9.797<lcel><lcel><lcel><nl><ucel><fcel>干混抹灰砂浆M10<fcel>m3<fcel>502.10<fcel>0.303<lcel><lcel><lcel><nl><ucel><fcel>水<fcel>m3<fcel>3.27<fcel>0.200<lcel><lcel><lcel><nl><ucel><fcel>电<fcel>kW·h<fcel>0.87<fcel>3.720<lcel><lcel><lcel><nl>
+
+(3) 梁
+
+工作内容：浇筑、振捣、养护等。
+
+计量单位： \( 10m^{3} \)
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>5-16<fcel>5-17<fcel>5-18<fcel>5-19<nl><fcel>项目<lcel><lcel><lcel><fcel>基础梁<fcel>矩形梁<fcel>异形梁<fcel>圈梁<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>3088.11<fcel>3093.59<fcel>3115.36<fcel>3598.23<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>247.44<fcel>256.45<fcel>273.62<fcel>751.23<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>2840.67<fcel>2837.14<fcel>2841.74<fcel>2847.00<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>-<fcel>-<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>2.911<fcel>3.017<fcel>3.219<fcel>8.838<nl><fcel>材料<fcel>预拌混凝土C20<fcel>m3<fcel>277.00<fcel>10.100<fcel>10.100<fcel>10.100<fcel>10.100<nl><ucel><fcel>塑料薄膜<fcel>m2<fcel>0.21<fcel>31.765<fcel>29.750<fcel>36.150<fcel>41.300<nl><ucel><fcel>土工布<fcel>m2<fcel>7.29<fcel>3.168<fcel>2.720<fcel>3.610<fcel>4.113<nl><ucel><fcel>水<fcel>m3<fcel>3.27<fcel>3.040<fcel>3.090<fcel>2.100<fcel>2.640<nl><ucel><fcel>电<fcel>kW·h<fcel>0.87<fcel>3.750<fcel>3.750<fcel>3.750<fcel>2.310<nl>

@@ -119,9 +119,13 @@ CODE_RE = re.compile(r"^\d+-\d+[A-Za-z]*$")
 TAG_RE = re.compile(r"<(fcel|lcel|ucel|xcel)>([^<]*)", re.I)
 BLANK_AMOUNTS = frozenset({"", "-", "—", "－", "–", "——"})
 RES_TYPES = ("人工", "材料", "机械")
+UNIT_WORD = (
+    r"(?:m[²³23]|m²|m³|cm²|cm³|mm|km|t|kg|"
+    r"工日|台班|套|樘|株|块|组|个|宗|张|座|处|段|根|孔|扇|元|天|m)"
+)
 UNIT_CELL_RE = re.compile(
-    r"^(?:\d+(?:\.\d+)?)?\s*(?:m[²³23]|m²|m³|cm²|cm³|mm|km|t|kg|"
-    r"工日|台班|套|樘|株|块|组|个|宗|张|座|处|m)$",
+    rf"^(?:\d+(?:\.\d+)?)?\s*{UNIT_WORD}(?:[·・]{UNIT_WORD})?"
+    r"(?:水平投影面积|垂直投影面积)?$",
     re.I,
 )
 CODE_ROW_RE = re.compile(r"<fcel>\s*定\s*额\s*编\s*号", re.I)
@@ -190,12 +194,92 @@ def _looks_unit(cell: str) -> bool:
     return bool(UNIT_CELL_RE.match(t) or UNIT_CELL_RE.match(cell.strip()))
 
 
+def _is_unit_row(vals: list[str]) -> bool:
+    """True when a strict majority of filled value cells look like units.
+
+    One unrecognized cell (OCR typo) must not reject the rest of the row.
+    A half-and-half row such as '19m / 每增减1m' stays a name row.
+    """
+    filled = [v.strip() for v in vals if v.strip()]
+    if not filled:
+        return False
+    n_unit = sum(1 for v in filled if _looks_unit(v))
+    return n_unit * 2 > len(filled)
+
+
 def _row_has_label(row: list[str], name: str) -> bool:
+    """Match a fee/header label after stripping spaces and trailing (元).
+
+    Allow the common '其中人工费' prefix, but not a substring match:
+    其他材料费 must not be treated as 材料费, and 其他木材面 is not 其他费.
+    """
     for cell in row:
         key = _label_key(cell)
-        if key and (key == name or key.startswith(name) or name in key):
+        if key == name or key == "其中" + name:
             return True
     return False
+
+
+def _split_glued_fee_tokens(cell: str) -> list[str] | None:
+    """Split a glued fee cell such as '881.282869.80—' or '——1804.24'.
+
+    Only accepts a sequence of 2-decimal amounts and blank dashes.
+    Returns None if the cell has any other text. Never rewrites figures.
+    """
+    s = (cell or "").strip().replace(" ", "").replace(",", "")
+    if not s:
+        return None
+    tokens: list[str] = []
+    i = 0
+    while i < len(s):
+        if s[i] in "—－–":
+            tokens.append("—")
+            i += 1
+            continue
+        if s[i] == "-" and (i + 1 >= len(s) or not s[i + 1].isdigit()):
+            tokens.append("-")
+            i += 1
+            continue
+        m = re.match(r"\d+\.\d{2}", s[i:])
+        if m:
+            tokens.append(m.group(0))
+            i += len(m.group(0))
+            continue
+        return None
+    return tokens or None
+
+
+def _is_combined_fee_row(row: list[str]) -> bool:
+    """True when 人工费、材料费、机械费 were OCR-merged onto one header row."""
+    key = _label_key("".join(row))
+    return "人工费" in key and "材料费" in key and "机械费" in key
+
+
+def _peel_trailing_fees(name: str) -> tuple[str, list[str]]:
+    """Pull trailing printed fee tokens off a name. Leave the name otherwise."""
+    parts = (name or "").split()
+    taken: list[str] = []
+    while parts:
+        toks = _split_glued_fee_tokens(parts[-1])
+        if not toks:
+            break
+        taken = toks + taken
+        parts.pop()
+    return " ".join(parts), taken
+
+
+def _assign_split_fees(
+    toks: list[str],
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """Map up to four printed tokens to labor/material/machine/other."""
+    padded = list(toks[:4]) + [None] * 4
+    return (
+        _amount_token(padded[0]),
+        _amount_token(padded[1]),
+        _amount_token(padded[2]),
+        _amount_token(padded[3]),
+    )
+
 
 
 @dataclass
@@ -269,6 +353,16 @@ def _tokenize_tagged_row(row: str) -> list[tuple[str, str]]:
     return [(m.group(1).lower(), m.group(2).strip()) for m in TAG_RE.finditer(row)]
 
 
+
+def _tokens_have_fee_label(tokens: list[tuple[str, str]]) -> bool:
+    """True when this tagged row is a 基价 / 人工费 / 材料费 / 机械费 / 其他费 row."""
+    row = [val for _, val in tokens]
+    return any(
+        _row_has_label(row, name)
+        for name in ("基价", "人工费", "材料费", "机械费", "其他费")
+    )
+
+
 def _expand_grid(token_rows: list[list[tuple[str, str]]]) -> list[list[str]]:
     grid: list[list[str]] = []
     for r, tokens in enumerate(token_rows):
@@ -281,7 +375,20 @@ def _expand_grid(token_rows: list[list[tuple[str, str]]]) -> list[list[str]]:
             elif tag == "lcel":
                 cells.append(cells[c - 1] if c and cells else val)
             elif tag == "ucel":
-                cells.append(grid[r - 1][c] if r and c < len(grid[r - 1]) else val)
+                inherited = (
+                    grid[r - 1][c] if r and c < len(grid[r - 1]) else val
+                )
+                # An empty ucel on a fee row must not inherit a printed
+                # amount from a different fee row above (e.g. 材料费
+                # leaking into a blank 机械费 cell).
+                if (
+                    not (val or "").strip()
+                    and _looks_number(inherited)
+                    and _tokens_have_fee_label(tokens)
+                ):
+                    cells.append("")
+                else:
+                    cells.append(inherited)
             else:
                 cells.append(val)
         grid.append(cells)
@@ -349,6 +456,9 @@ def _parse_consumption_stub(
     stub: list[str], current_type: str
 ) -> tuple[str, str, str, str]:
     cells = [c.strip() for c in stub]
+    # An empty leading cell is just a blank 人工/材料/机械 type column.
+    while cells and not cells[0]:
+        cells.pop(0)
     typ = current_type
     if cells and _compact(cells[0]) in RES_TYPES:
         typ = _compact(cells[0])
@@ -402,6 +512,16 @@ def _parse_grid(
     other: list[str | None] = [None] * n
 
     def values(row: list[str]) -> list[str]:
+        # OCR sometimes gives fee/name rows one extra merged cell, so
+        # the row is wider than the code row. Amounts and names then sit
+        # in the rightmost n cells, not under the original code columns.
+        # Ignore trailing empty cells (a leftover <ucel>) so an already
+        # aligned row is not shifted.
+        end = len(row)
+        while end > 0 and not (row[end - 1] or "").strip():
+            end -= 1
+        if cols and end > cols[-1] + 1:
+            return list(row[end - n : end])
         return [row[c] if c < len(row) else "" for c in cols]
 
     in_cons = False
@@ -409,6 +529,18 @@ def _parse_grid(
     stub_width = cols[0] if cols else 4
 
     for row in grid[code_row_i + 1 :]:
+        if in_cons:
+            # Consumption rows never overwrite already-read fee columns
+            # (e.g. 其他材料费 must not replace 材料费).
+            cons_rows.append(row)
+            continue
+        if _is_combined_fee_row(row):
+            for i, v in enumerate(values(row)):
+                toks = _split_glued_fee_tokens(v)
+                if not toks:
+                    continue
+                labor[i], material[i], machine[i], other[i] = _assign_split_fees(toks)
+            continue
         if _row_has_label(row, "基价"):
             for i, v in enumerate(values(row)):
                 base[i] = _amount_token(v)
@@ -438,16 +570,12 @@ def _parse_grid(
         ):
             in_cons = True
             continue
-        if in_cons:
-            cons_rows.append(row)
-            continue
 
         vals = values(row)
-        if vals and any(v.strip() for v in vals) and all(
-            (not v.strip() or _looks_unit(v)) for v in vals
-        ):
+        if _is_unit_row(vals):
             for i, v in enumerate(vals):
                 if v.strip():
+                    # Keep leftover typo tokens (e.g. 橙) as printed units.
                     units[i] = v.strip()
             continue
         for i, v in enumerate(vals):
@@ -458,11 +586,22 @@ def _parse_grid(
 
     quotas: list[OfficialQuota] = []
     for i, code in enumerate(codes):
+        name = _collect_name(names[i])
+        # If fee columns stayed empty, trailing amounts in the name are
+        # printed fees that never got their own rows (or a '费(元)' split).
+        if all(_is_blank_amount(x) for x in (labor[i], material[i], machine[i], other[i])):
+            peeled, toks = _peel_trailing_fees(name)
+            # A lone amount without blank markers is too easy to misread
+            # as a name suffix; require at least two tokens, or blanks
+            # that mark unused labor/material columns.
+            if len(toks) >= 2:
+                labor[i], material[i], machine[i], other[i] = _assign_split_fees(toks)
+                name = peeled
         q = OfficialQuota(
             book_key=book_key,
             chapter=chapter,
             code=code,
-            name=_collect_name(names[i]),
+            name=name,
             unit=units[i],
             base_price=base[i],
             labor=labor[i],
@@ -533,7 +672,13 @@ def _parse_tagged_tables(
             leftover_lines = []
             for line in re.split(r"(?:<nl\s*/?>)|\n", prev):
                 if TAG_RE.search(line):
-                    leftover_lines = []
+                    plain = " ".join(
+                        val for _, val in _tokenize_tagged_row(line) if val
+                    ).strip()
+                    if "工作内容" in plain or "计量单位" in plain:
+                        leftover_lines.append(plain)
+                    else:
+                        leftover_lines = []
                     continue
                 leftover_lines.append(line)
             preface = "\n".join(leftover_lines)
@@ -585,6 +730,39 @@ def _split_md_cells(line: str) -> list[str]:
     return [c.strip() for c in s.split("|")]
 
 
+_MD_CONTINUE_LABELS = {
+    "基价",
+    "人工费",
+    "材料费",
+    "机械费",
+    "其他费",
+    "其中",
+    "名称",
+    "单位",
+    "单价",
+    "消耗量",
+}
+
+
+def _is_md_code_header(cells: list[str]) -> bool:
+    if not cells:
+        return False
+    return _label_key(cells[0]) == "定额编号" or any(
+        CODE_RE.match(_compact(c)) for c in cells
+    )
+
+
+def _is_md_continuation_header(cells: list[str]) -> bool:
+    """Fee or consumption markdown table that lost its 定额编号 row."""
+    if not cells or _is_md_code_header(cells):
+        return False
+    for cell in cells:
+        key = _label_key(cell)
+        if key in _MD_CONTINUE_LABELS or key.startswith("其中"):
+            return True
+    return False
+
+
 def _parse_markdown_tables(
     text: str,
     *,
@@ -601,10 +779,7 @@ def _parse_markdown_tables(
     while i < len(lines):
         line = lines[i]
         cells_if_table = _split_md_cells(line) if "|" in line else []
-        is_code_header = bool(cells_if_table) and (
-            _label_key(cells_if_table[0]) == "定额编号"
-            or any(CODE_RE.match(_compact(c)) for c in cells_if_table)
-        )
+        is_code_header = _is_md_code_header(cells_if_table)
         if not is_code_header:
             pending_prose.append(line)
             i += 1
@@ -625,6 +800,27 @@ def _parse_markdown_tables(
                 i += 1
                 continue
             break
+        # OCR may emit fee and consumption blocks as separate markdown
+        # tables without repeating 定额编号. Attach them to this grid.
+        while i < len(lines):
+            j = i
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j >= len(lines) or not lines[j].strip().startswith("|"):
+                break
+            if not _is_md_continuation_header(_split_md_cells(lines[j])):
+                break
+            i = j
+            while i < len(lines):
+                nxt = lines[i]
+                if _is_sep_line(nxt):
+                    i += 1
+                    continue
+                if nxt.strip().startswith("|"):
+                    rows.append(_split_md_cells(nxt))
+                    i += 1
+                    continue
+                break
         # Markdown often drops colspan: if a name row has a single value, broadcast.
         if rows:
             found = _code_cols(rows[0])

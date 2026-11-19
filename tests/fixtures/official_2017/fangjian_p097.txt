@@ -1,0 +1,17 @@
+## 一、砖砌体
+
+### 1. 砖基础
+
+工作内容：清理基槽坑，调、运、铺砂浆，运、砌砖。
+
+计量单位：10m³
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>4-1<nl><fcel>项目<lcel><lcel><lcel><fcel>砖基础<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>4288.84<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>835.89<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>3407.63<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>45.32<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>9.834<nl><fcel>材料<fcel>烧结煤矸石普通砖240×115×53<fcel>千块<fcel>412.46<fcel>5.262<nl><ucel><fcel>干混砌筑砂浆M10<fcel>m3<fcel>514.31<fcel>2.399<nl><ucel><fcel>水<fcel>m3<fcel>3.27<fcel>1.050<nl><fcel>机械<fcel>干混砂浆罐式搅拌机<fcel>台班<fcel>188.83<fcel>0.240<nl>
+
+## 2. 砖墙、空斗墙、空花墙
+
+工作内容：调、运、铺砂浆，运、砌砖，安放木砖、垫块。
+
+计量单位：10m³
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>4-2<fcel>4-3<fcel>4-4<fcel>4-5<fcel>4-6<nl><fcel>项目<xcel><xcel><xcel><fcel>单面清水砖墙<lcel><lcel><lcel><lcel><nl><xcel><xcel><xcel><xcel><fcel>1/2砖<fcel>3/4砖<fcel>1砖<fcel>1砖半<fcel>2砖及2砖以上<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>4821.12<fcel>4824.39<fcel>4624.17<fcel>4588.67<fcel>4535.54<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>1453.16<fcel>1410.92<fcel>1179.89<fcel>1096.08<fcel>1030.63<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>3330.57<fcel>3372.49<fcel>3400.47<fcel>3446.52<fcel>3457.89<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>37.39<fcel>40.98<fcel>43.81<fcel>46.07<fcel>47.02<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>17.096<fcel>16.599<fcel>13.881<fcel>12.895<fcel>12.125<nl><fcel>材料<fcel>烧结煤矸石普通砖240×115×53<fcel>千块<fcel>412.46<fcel>5.585<fcel>5.456<fcel>5.337<fcel>5.290<fcel>5.254<nl><ucel><fcel>干混砌筑砂浆M10<fcel>m3<fcel>514.31<fcel>1.978<fcel>2.163<fcel>2.313<fcel>2.440<fcel>2.491<nl><ucel><fcel>水<fcel>m3<fcel>3.27<fcel>1.130<fcel>1.100<fcel>1.060<fcel>1.070<fcel>1.060<nl><ucel><fcel>其他材料费<fcel>元<fcel>1.00<fcel>5.98<fcel>6.06<fcel>6.11<fcel>6.19<fcel>6.21<nl><fcel>机械<fcel>干混砂浆罐式搅拌机<fcel>台班<fcel>188.83<fcel>0.198<fcel>0.217<fcel>0.232<fcel>0.244<fcel>0.249<nl>

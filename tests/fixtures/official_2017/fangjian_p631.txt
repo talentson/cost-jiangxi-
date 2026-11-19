@@ -1,0 +1,17 @@
+## 5. 独立地下室垂直运输
+
+工作内容：单位工程内合理工期完成全部工程所需的垂直运输全部操作过程。
+
+计量单位：100m²
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>17-125<fcel>17-126<fcel>17-127<nl><fcel>项目<xcel><xcel><xcel><fcel>独立地下室<lcel><lcel><nl><xcel><xcel><xcel><xcel><fcel>层数<lcel><lcel><nl><xcel><xcel><xcel><xcel><fcel>一层<fcel>二层<fcel>三层<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>1804.24<fcel>1587.73<fcel>1371.22<nl><fcel>其中<fcel>人工费(元)材料费(元)机械费(元)<lcel><lcel><fcel>——1804.24<fcel>——1587.73<fcel>——1371.22<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><nl><fcel>机械<fcel>自升式塔式起重机400kN·m<fcel>台班<fcel>481.13<fcel>3.750<fcel>3.300<fcel>2.850<nl>
+
+## 6. 单独装饰工程垂直运输
+
+(1) 单层建筑物
+
+工作内容：材料垂直运输。
+
+计量单位：100工日
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>17-128<fcel>17-129<nl><fcel>项目<xcel><xcel><xcel><fcel>檐高<lcel><nl><xcel><xcel><xcel><xcel><fcel>20m以内<fcel>20m以外<nl><fcel>基价(元)<lcel><lcel><lcel><fcel>693.65<fcel>770.45<nl><fcel>其中<fcel>人工费(元)材料费(元)机械费(元)<lcel><lcel><fcel>——693.65<fcel>——770.45<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><nl><fcel>机械<fcel>电动单筒快速卷扬机5kN<fcel>台班<fcel>125.89<fcel>5.510<fcel>6.120<nl>
