@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
+import subprocess
+import sys
+import tempfile
 from decimal import Decimal
 
 from tools.engine.boq_check import check_db
 from tools.engine.export_pack import export_pack
 from tools.engine.audit_diff import diff_projects
+from tools.engine.audit_export import export_audit_xlsx
 from tools.engine.fee_trace import fee_trace as _fee_trace
 from tools.engine.plan_price import plans_for
 
@@ -87,3 +92,35 @@ def fee_trace(pid: str, profession: str = "建筑工程") -> dict:
 
 def audit_compare(send_id: str, audit_id: str) -> dict:
     return diff_projects(os.path.join(ROOT, send_id), os.path.join(ROOT, audit_id))
+
+
+def audit_export(send_id: str, audit_id: str) -> str:
+    return export_audit_xlsx(os.path.join(ROOT, send_id), os.path.join(ROOT, audit_id))
+
+
+def import_boq(upload_bytes: bytes, filename: str, name: str) -> dict:
+    """把上传的清单 xlsx 导入为新工程（调用 CLI，保持单一实现）。"""
+    pid = "imp_" + os.path.splitext(os.path.basename(filename))[0][:24].replace(" ", "_")
+    target = os.path.join(ROOT, pid)
+    if os.path.isdir(target):
+        shutil.rmtree(target)
+    tmp = os.path.join(tempfile.gettempdir(), os.path.basename(filename))
+    with open(tmp, "wb") as f:
+        f.write(upload_bytes)
+    py = sys.executable
+    cli = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "cli.py")
+    init = subprocess.run([py, "-B", "-X", "utf8", cli, "init", "--dir", target, "--name", name,
+                           "--boq", "2013", "--tax", "一般"],
+                          capture_output=True, text=True, encoding="utf-8")
+    if init.returncode != 0:
+        raise RuntimeError("init 失败：" + (init.stderr or init.stdout)[-300:])
+    fmt = "gbq-xls" if filename.lower().endswith(".xls") else "xlsx"
+    imp = subprocess.run([py, "-B", "-X", "utf8", cli, "import-boq-xlsx", "--dir", target,
+                          "--xlsx", tmp, "--fmt", fmt],
+                         capture_output=True, text=True, encoding="utf-8")
+    if imp.returncode != 0:
+        raise RuntimeError("导入失败：" + (imp.stderr or imp.stdout)[-300:])
+    con = sqlite3.connect(f"file:{os.path.join(target, 'project.db')}?mode=ro", uri=True)
+    n = con.execute("SELECT COUNT(*) FROM boq_item").fetchone()[0]
+    con.close()
+    return {"id": pid, "bills": n}

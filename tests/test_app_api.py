@@ -64,3 +64,21 @@ def test_audit_compare_self_is_zero():
     assert r["balanced"] is True
     assert r["diff_sum"] == "0.00"
     assert isinstance(r["rows"], list)
+
+
+def test_audit_export_creates_xlsx(tmp_path):
+    _skip_if_missing()
+    r = c.post("/api/audit/export", params={"send": DEMO, "audit": DEMO})
+    assert r.status_code == 200
+    assert Path(r.json()["path"]).is_file()
+
+
+def test_import_upload_gbq_xls():
+    src = ROOT / "samples" / "导出" / "t09_auto" / "19#楼室外钢梯" / "19#楼室外钢梯.xls"
+    if not src.is_file():
+        pytest.skip("缺 GBQ 导出件样本")
+    with src.open("rb") as fh:
+        r = c.post("/api/import", files={"file": (src.name, fh, "application/vnd.ms-excel")},
+                   data={"name": "接口导入测试"})
+    assert r.status_code == 200, r.text
+    assert r.json()["bills"] > 0

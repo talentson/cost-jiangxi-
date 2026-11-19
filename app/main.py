@@ -10,14 +10,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile  # noqa: E402
 from fastapi.responses import HTMLResponse  # noqa: E402
 
 from app import service  # noqa: E402
 
 app = FastAPI(title="计价工作台", version="0.1")
 
-PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+PAGE = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <title>计价工作台</title>
 <style>body{margin:0;font:14px/1.6 "Microsoft YaHei",sans-serif;background:#eef1f5;color:#1f2733}
 header{background:#1f2b3a;color:#e8eef6;padding:10px 16px;display:flex;gap:12px;align-items:center}
@@ -30,6 +30,8 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 .card{border:1px solid #eef1f5;border-radius:8px;margin:8px;padding:10px}
 .muted{color:#8a97a8;font-size:12px}</style></head><body>
 <header><b>计价工作台</b><span id="hdr" class="muted"></span>
+<input id="up" type="file" accept=".xlsx,.xls" style="margin-left:12px">
+<button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
 <button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
 <button id="exp" style="padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
 <main><div class="panel"><h3>工程</h3><div id="projects"></div></div>
@@ -51,6 +53,11 @@ async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bil
 async function showPlans(code){const ps=await j('/api/projects/'+cur+'/plans?code='+encodeURIComponent(code));
  document.getElementById('plans').innerHTML='<h3>组价方案</h3>'+(ps.length?ps.map((p,i)=>'<div class="card"><b>方案 '+(i+1)+' · 置信度 '+p.confidence+'</b><div class="muted">'+p.source+'</div>'+
  p.rows.map(r=>'<div class="muted">'+r.quota+' '+r.name+' 含量 '+r.content+' 基价 '+r.base+'</div>').join('')+'<div>直接费 '+p.cost+'</div></div>').join(''):'<div class="card muted">无历史套法</div>')}
+document.getElementById('imp').onclick=async()=>{const f=document.getElementById('up').files[0];if(!f){alert('先选文件');return}
+ const fd=new FormData();fd.append('file',f);fd.append('name',f.name.replace(/\.[^.]+$/,''));
+ const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
+ if(!r.ok){alert('导入失败：'+d.detail);return}
+ document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id;loadProjects()};
 document.getElementById('trace').onclick=async()=>{if(!cur)return;const t=await j('/api/projects/'+cur+'/fee-trace');
  let h='<h3>取费追溯（Σ='+t.sum+'，总造价 '+t.total+'，差 '+t.diff+'）</h3>';
  h+='<table><thead><tr><th>序号</th><th>费用项</th><th>基数</th><th>费率%</th><th>金额</th></tr></thead><tbody>';
@@ -101,12 +108,15 @@ th,td{padding:7px 10px;border-bottom:1px solid #f1f4f8;text-align:left}th{backgr
 <header><b>结算审核对比（2017 基价法）</b><span id="sum" class="k"></span></header>
 <div class="wrap"><label>送审 <select id="send"></select></label>
 <label>审定 <select id="audit"></select></label>
-<button id="run">开始对比</button>
+<button id="run">开始对比</button><button id="xls" style="background:#0f766e;margin-left:8px">导出审减表</button>
 <table><thead><tr><th>清单编码</th><th>送审</th><th>审定</th><th>审减</th></tr></thead><tbody id="rows"></tbody></table></div>
 <script>
 async function j(u){const r=await fetch(u);return r.json()}
 (async()=>{const ps=await j('/api/projects');const opts=ps.map(p=>'<option value="'+p.id+'">'+p.name+'（'+p.id+'）</option>').join('');
  document.getElementById('send').innerHTML=opts;document.getElementById('audit').innerHTML=opts})();
+document.getElementById('xls').onclick=async()=>{const s=document.getElementById('send').value,a=document.getElementById('audit').value;
+ const r=await fetch('/api/audit/export?send='+encodeURIComponent(s)+'&audit='+encodeURIComponent(a),{method:'POST'});
+ const d=await r.json();document.getElementById('sum').textContent='已导出：'+d.path};
 document.getElementById('run').onclick=async()=>{const s=document.getElementById('send').value,a=document.getElementById('audit').value;
  const r=await j('/api/audit?send='+encodeURIComponent(s)+'&audit='+encodeURIComponent(a));
  document.getElementById('sum').textContent='送审 '+r.sum_send+'　审定 '+r.sum_audit+'　审减 '+r.diff_sum+'　校验 '+(r.balanced?'PASS':'FAIL');
@@ -123,6 +133,23 @@ def audit_page() -> str:
 def api_audit(send: str, audit: str):
     try:
         return service.audit_compare(send, audit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/import")
+async def api_import(file: UploadFile = File(...), name: str = Form("")):
+    data = await file.read()
+    try:
+        return service.import_boq(data, file.filename or "upload.xlsx", name or (file.filename or "工程"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/audit/export")
+def api_audit_export(send: str, audit: str):
+    try:
+        return {"path": service.audit_export(send, audit)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
