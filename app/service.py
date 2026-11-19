@@ -100,7 +100,9 @@ def audit_export(send_id: str, audit_id: str) -> str:
 
 def import_boq(upload_bytes: bytes, filename: str, name: str) -> dict:
     """把上传的清单 xlsx 导入为新工程（调用 CLI，保持单一实现）。"""
-    pid = "imp_" + os.path.splitext(os.path.basename(filename))[0][:24].replace(" ", "_")
+    base = os.path.splitext(os.path.basename(filename))[0][:24]
+    safe = "".join(ch for ch in base if ch.isalnum() or ch in "-_") or "upload"
+    pid = "imp_" + safe
     target = os.path.join(ROOT, pid)
     if os.path.isdir(target):
         shutil.rmtree(target)
