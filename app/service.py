@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""Web 层服务函数：把引擎能力包成 JSON 友好的结构（只读工程库 + 调引擎）。"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from decimal import Decimal
+
+from tools.engine.boq_check import check_db
+from tools.engine.export_pack import export_pack
+from tools.engine.plan_price import plans_for
+
+D = Decimal
+ROOT = os.environ.get("PRICING_ROOT", os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "out"))
+
+
+def _db(pid: str) -> str:
+    return os.path.join(ROOT, pid, "project.db")
+
+
+def list_projects() -> list[dict]:
+    out = []
+    if not os.path.isdir(ROOT):
+        return out
+    for name in sorted(os.listdir(ROOT)):
+        db = os.path.join(ROOT, name, "project.db")
+        if not os.path.isfile(db):
+            continue
+        try:
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            row = con.execute("SELECT name FROM project LIMIT 1").fetchone()
+            n = con.execute("SELECT COUNT(*) FROM boq_item").fetchone()[0]
+            con.close()
+        except Exception:
+            continue
+        out.append({"id": name, "name": (row[0] if row else name), "bills": n})
+    return out
+
+
+def bills(pid: str) -> list[dict]:
+    db = _db(pid)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    cols = {r[1] for r in con.execute("PRAGMA table_info(boq_item)")}
+    amt = "ref_amount" if "ref_amount" in cols else "0"
+    feat = "feature" if "feature" in cols else "''"
+    rows = con.execute(
+        f"SELECT code,name,unit,qty,{feat} AS feature,{amt} AS amount FROM boq_item ORDER BY id").fetchall()
+    con.close()
+    return [{"code": r["code"], "name": r["name"] or "", "unit": r["unit"] or "",
+             "qty": None if r["qty"] is None else float(r["qty"]),
+             "feature": r["feature"] or "", "amount": r["amount"]} for r in rows]
+
+
+def plans(pid: str, code: str, k: int = 3) -> list[dict]:
+    out = []
+    for p in plans_for(code)[:k]:
+        out.append({"source": p.source, "cost": float(p.cost), "confidence": p.confidence,
+                    "rows": [{"quota": r.quota, "name": r.name, "content": float(r.content),
+                              "base": float(r.base), "cost": float(r.cost)} for r in p.rows]})
+    return out
+
+
+def check(pid: str) -> dict:
+    con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    try:
+        rep = check_db(con)
+    finally:
+        con.close()
+    return {"total": rep.total,
+            "issues": [{"level": f.level, "rule": f.rule, "code": f.code,
+                        "message": f.message} for f in rep.findings]}
+
+
+def export(pid: str) -> str:
+    return export_pack(os.path.join(ROOT, pid))

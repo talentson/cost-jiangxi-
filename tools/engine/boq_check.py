@@ -196,7 +196,13 @@ def check_items(items: list[dict], std_codes: set[str] | None = None,
 
 
 def check_db(con) -> Report:
-    """从 project.db 读清单行（兼容有无 feature/ref_amount 的旧库）。"""
+    """从 project.db 读清单行（兼容有无 feature/ref_amount 的旧库）。
+
+    强制 row_factory=Row：调用方可能传普通连接（Web/服务层），不能假定已设 Row。
+    """
+    import sqlite3 as _sq
+    if getattr(con, "row_factory", None) is not _sq.Row:
+        con.row_factory = _sq.Row
     cols = {r[1] for r in con.execute("PRAGMA table_info(boq_item)")}
     feat = "feature" if "feature" in cols else "''"
     amount = "ref_amount" if "ref_amount" in cols else "0"

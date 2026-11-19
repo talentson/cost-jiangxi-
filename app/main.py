@@ -1,0 +1,91 @@
+# -*- coding: utf-8 -*-
+"""计价软件 Web 入口（FastAPI）：本地浏览器打开，接口与 CLI 同源。
+
+启动：uvicorn app.main:app --port 8099
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi.responses import HTMLResponse  # noqa: E402
+
+from app import service  # noqa: E402
+
+app = FastAPI(title="计价工作台", version="0.1")
+
+PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<title>计价工作台</title>
+<style>body{margin:0;font:14px/1.6 "Microsoft YaHei",sans-serif;background:#eef1f5;color:#1f2733}
+header{background:#1f2b3a;color:#e8eef6;padding:10px 16px;display:flex;gap:12px;align-items:center}
+main{display:grid;grid-template-columns:220px 1fr 340px;gap:10px;padding:10px;height:calc(100vh - 52px)}
+.panel{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(20,40,70,.12);overflow:auto}
+h3{margin:0;padding:9px 12px;font-size:13px;color:#5b6b80;border-bottom:1px solid #eef1f5}
+.item{padding:7px 12px;border-bottom:1px solid #f5f7fa;cursor:pointer}.item:hover{background:#f2f6ff}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 10px;border-bottom:1px solid #f1f4f8;text-align:left}
+th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
+.card{border:1px solid #eef1f5;border-radius:8px;margin:8px;padding:10px}
+.muted{color:#8a97a8;font-size:12px}</style></head><body>
+<header><b>计价工作台</b><span id="hdr" class="muted"></span>
+<button id="exp" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
+<main><div class="panel"><h3>工程</h3><div id="projects"></div></div>
+<div class="panel"><h3 id="bh">清单</h3><table><thead><tr><th>编码</th><th>名称</th><th>单位</th><th>工程量</th><th>合价</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="panel"><h3>组价方案 / 体检</h3><div id="plans"></div><div id="issues"></div></div></main>
+<script>
+let cur=null;
+async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json()}
+async function loadProjects(){const ps=await j('/api/projects');document.getElementById('projects').innerHTML=
+ ps.map(p=>'<div class="item" data-id="'+p.id+'">'+p.name+'<span class="muted"> · '+p.bills+' 条</span></div>').join('');
+ [...document.querySelectorAll('.item')].forEach(el=>el.onclick=()=>loadProject(el.dataset.id,p=p))}
+async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bills');
+ document.getElementById('bh').textContent='清单（'+bs.length+' 条）';
+ document.getElementById('rows').innerHTML=bs.map((b,i)=>'<tr data-code="'+b.code+'"><td>'+b.code+'</td><td>'+b.name+'</td><td>'+b.unit+'</td><td>'+(b.qty??'—')+'</td><td>'+(b.amount||'—')+'</td></tr>').join('');
+ [...document.querySelectorAll('#rows tr')].forEach(tr=>tr.onclick=()=>showPlans(tr.dataset.code));
+ const ck=await j('/api/projects/'+id+'/check');
+ document.getElementById('issues').innerHTML='<h3>体检（'+ck.issues.length+'）</h3>'+ck.issues.slice(0,8).map(f=>'<div class="card"><b>'+f.rule+'</b><div class="muted">'+f.code+' '+f.message+'</div></div>').join('');
+ if(bs.length) showPlans(bs[0].code)}
+async function showPlans(code){const ps=await j('/api/projects/'+cur+'/plans?code='+encodeURIComponent(code));
+ document.getElementById('plans').innerHTML='<h3>组价方案</h3>'+(ps.length?ps.map((p,i)=>'<div class="card"><b>方案 '+(i+1)+' · 置信度 '+p.confidence+'</b><div class="muted">'+p.source+'</div>'+
+ p.rows.map(r=>'<div class="muted">'+r.quota+' '+r.name+' 含量 '+r.content+' 基价 '+r.base+'</div>').join('')+'<div>直接费 '+p.cost+'</div></div>').join(''):'<div class="card muted">无历史套法</div>')}
+document.getElementById('exp').onclick=async()=>{if(!cur)return;const r=await fetch('/api/projects/'+cur+'/export',{method:'POST'});const d=await r.json();document.getElementById('hdr').textContent='已导出：'+d.path}
+loadProjects();
+</script></body></html>"""
+
+
+@app.get("/", response_class=HTMLResponse)
+def index() -> str:
+    return PAGE
+
+
+@app.get("/api/projects")
+def api_projects():
+    return service.list_projects()
+
+
+@app.get("/api/projects/{pid}/bills")
+def api_bills(pid: str):
+    try:
+        return service.bills(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/plans")
+def api_plans(pid: str, code: str, k: int = 3):
+    return service.plans(pid, code, k)
+
+
+@app.get("/api/projects/{pid}/check")
+def api_check(pid: str):
+    return service.check(pid)
+
+
+@app.post("/api/projects/{pid}/export")
+def api_export(pid: str):
+    try:
+        return {"path": service.export(pid)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))

@@ -1,0 +1,50 @@
+# -*- coding: utf-8 -*-
+"""Web 接口：列表 / 清单 / 体检 / 方案 / 导出（与 CLI 同源）。"""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+DEMO = "proj2017_demo"
+c = TestClient(app)
+
+
+def _skip_if_missing():
+    if not (ROOT / "out" / DEMO / "project.db").is_file():
+        pytest.skip("缺 proj2017_demo")
+
+
+def test_projects_list():
+    _skip_if_missing()
+    r = c.get("/api/projects")
+    assert r.status_code == 200
+    ids = [p["id"] for p in r.json()]
+    assert DEMO in ids
+
+
+def test_bills_and_check():
+    _skip_if_missing()
+    bills = c.get(f"/api/projects/{DEMO}/bills").json()
+    assert len(bills) == 58
+    ck = c.get(f"/api/projects/{DEMO}/check").json()
+    assert ck["total"] == 58 and isinstance(ck["issues"], list)
+
+
+def test_plans_for_known_code():
+    _skip_if_missing()
+    ps = c.get(f"/api/projects/{DEMO}/plans", params={"code": "010101003001"}).json()
+    assert ps and all("confidence" in p for p in ps)
+
+
+def test_export_creates_file():
+    _skip_if_missing()
+    r = c.post(f"/api/projects/{DEMO}/export")
+    assert r.status_code == 200
+    assert Path(r.json()["path"]).is_file()
