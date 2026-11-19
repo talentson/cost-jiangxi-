@@ -82,3 +82,15 @@ def test_import_upload_gbq_xls():
                    data={"name": "接口导入测试"})
     assert r.status_code == 200, r.text
     assert r.json()["bills"] > 0
+
+
+def test_pipeline_creates_xlsx_ods_pdf():
+    _skip_if_missing()
+    if not Path(r"C:\Program Files\LibreOffice\program\soffice.exe").is_file():
+        pytest.skip("缺 LibreOffice")
+    r = c.post(f"/api/projects/{DEMO}/pipeline", params={"formats": "xlsx,ods,pdf"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["balanced"] is True
+    exts = {Path(f).suffix for f in d["files"]}
+    assert {".xlsx", ".ods", ".pdf"} <= exts, exts

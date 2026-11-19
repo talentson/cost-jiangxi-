@@ -15,6 +15,7 @@ from tools.engine.export_pack import export_pack
 from tools.engine.audit_diff import diff_projects
 from tools.engine.audit_export import export_audit_xlsx
 from tools.engine.fee_trace import fee_trace as _fee_trace
+import glob
 from tools.engine.plan_price import plans_for
 
 D = Decimal
@@ -126,3 +127,25 @@ def import_boq(upload_bytes: bytes, filename: str, name: str) -> dict:
     n = con.execute("SELECT COUNT(*) FROM boq_item").fetchone()[0]
     con.close()
     return {"id": pid, "bills": n}
+
+
+SOFFICE = r"C:\Program Files\LibreOffice\program\soffice.exe"
+
+
+def pipeline(pid: str, profession: str = "建筑工程", formats: tuple[str, ...] = ("xlsx",)) -> dict:
+    """一键：取费 → 导出包 → 可选转 ods/pdf，返回总造价与产物路径。"""
+    d = os.path.join(ROOT, pid)
+    trace = _fee_trace(d, profession)
+    xlsx = export_pack(d, profession=profession)
+    outs = [xlsx]
+    if any(f in formats for f in ("ods", "pdf")):
+        for fmt in ("ods", "pdf"):
+            if fmt not in formats:
+                continue
+            subprocess.run([SOFFICE, "--headless", "--convert-to", fmt, "--outdir",
+                            os.path.dirname(xlsx), xlsx], capture_output=True, timeout=180)
+            cand = os.path.splitext(xlsx)[0] + "." + fmt
+            if os.path.isfile(cand):
+                outs.append(cand)
+    return {"project": pid, "total": trace["total"], "balanced": trace["balanced"],
+            "files": outs}

@@ -32,6 +32,7 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 <header><b>计价工作台</b><span id="hdr" class="muted"></span>
 <input id="up" type="file" accept=".xlsx,.xls" style="margin-left:12px">
 <button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
+<button id="pipe" style="padding:6px 12px;border:0;border-radius:6px;background:#b45309;color:#fff;cursor:pointer">一键计价导出</button>
 <button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
 <button id="exp" style="padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
 <main><div class="panel"><h3>工程</h3><div id="projects"></div></div>
@@ -58,6 +59,9 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){alert('导入失败：'+d.detail);return}
  document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id;loadProjects()};
+document.getElementById('pipe').onclick=async()=>{if(!cur)return;
+ const r=await fetch('/api/projects/'+cur+'/pipeline?formats=xlsx,ods,pdf',{method:'POST'});
+ const d=await r.json();document.getElementById('hdr').textContent='总造价 '+d.total+'｜产物 '+d.files.length+' 个：'+d.files.map(f=>f.split('\\').pop()).join('、')};
 document.getElementById('trace').onclick=async()=>{if(!cur)return;const t=await j('/api/projects/'+cur+'/fee-trace');
  let h='<h3>取费追溯（Σ='+t.sum+'，总造价 '+t.total+'，差 '+t.diff+'）</h3>';
  h+='<table><thead><tr><th>序号</th><th>费用项</th><th>基数</th><th>费率%</th><th>金额</th></tr></thead><tbody>';
@@ -144,6 +148,15 @@ async def api_import(file: UploadFile = File(...), name: str = Form("")):
         return service.import_boq(data, file.filename or "upload.xlsx", name or (file.filename or "工程"))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/projects/{pid}/pipeline")
+def api_pipeline(pid: str, profession: str = "建筑工程", formats: str = "xlsx"):
+    try:
+        fmts = tuple(x.strip() for x in formats.split(",") if x.strip())
+        return service.pipeline(pid, profession, fmts)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/api/audit/export")
