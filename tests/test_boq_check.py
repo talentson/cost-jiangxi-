@@ -40,3 +40,9 @@ def test_code_outside_standard_table_flagged():
     items = [_it("049999001001")]
     rep = check_items(items, std_codes={"010101001"})
     assert "C1-编码不在标准表" in rep.by_rule()
+
+
+def test_supplement_code_not_flagged_as_nonstandard():
+    """01B001 这类补充清单编码属合法补充项，不应报「不在标准表」。"""
+    rep = check_items([_it("01B001")], std_codes={"010101001"})
+    assert "C1-编码不在标准表" not in rep.by_rule()
