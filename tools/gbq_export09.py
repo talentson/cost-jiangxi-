@@ -95,7 +95,9 @@ def open_report():
             r = b.rectangle()
             click((r.left + r.right) // 2, (r.top + r.bottom) // 2, 5.0)
             return True
-    return False
+    # 兜底：UIA 找不到按钮时按坐标点（最大化窗口下报表按钮固定在工具栏）
+    click(916, 63, 5.0)
+    return bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None))
 
 
 def _uia_items(rep):
@@ -140,7 +142,6 @@ def tick_tree_items(want=("表-08", "表-09")):
         return 0
     activate(rep)
     n = 0
-    seen_bid = False
     for d in _uia_items(rep):
         try:
             nm = (d.window_text() or "").strip()
@@ -148,11 +149,6 @@ def tick_tree_items(want=("表-08", "表-09")):
         except Exception:
             continue
         if r.width() == 0:
-            continue
-        if nm == "投标方":
-            seen_bid = True
-            continue
-        if not seen_bid:
             continue
         if nm.startswith(want):
             try:
@@ -256,6 +252,11 @@ def main() -> int:
         print("FAIL 未找到报表按钮")
         return 1
     print("报表窗体:", bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)))
+    nodes = [d.window_text().strip() for d in _uia_items(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None))
+             if d.rectangle().width() > 0]
+    if not any(n in ("投标方", "招标控制价") for n in nodes):
+        print("SKIP 该工程报表树无投标方/招标控制价节点（无表-09）")
+        return 2
     print("展开节点:", expand_report_nodes())
     ticked = tick_tree_items()
     print("勾选表数:", ticked)
