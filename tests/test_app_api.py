@@ -56,3 +56,11 @@ def test_fee_trace_endpoint():
     assert t["balanced"] is True
     assert t["diff"] == "0.00"
     assert [i["name"] for i in t["items"]][0] == "分部分项工程费"
+
+
+def test_audit_compare_self_is_zero():
+    _skip_if_missing()
+    r = c.get("/api/audit", params={"send": DEMO, "audit": DEMO}).json()
+    assert r["balanced"] is True
+    assert r["diff_sum"] == "0.00"
+    assert isinstance(r["rows"], list)

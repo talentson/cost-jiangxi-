@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from tools.engine.boq_check import check_db
 from tools.engine.export_pack import export_pack
+from tools.engine.audit_diff import diff_projects
 from tools.engine.fee_trace import fee_trace as _fee_trace
 from tools.engine.plan_price import plans_for
 
@@ -82,3 +83,7 @@ def export(pid: str) -> str:
 
 def fee_trace(pid: str, profession: str = "建筑工程") -> dict:
     return _fee_trace(os.path.join(ROOT, pid), profession)
+
+
+def audit_compare(send_id: str, audit_id: str) -> dict:
+    return diff_projects(os.path.join(ROOT, send_id), os.path.join(ROOT, audit_id))

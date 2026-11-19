@@ -90,6 +90,43 @@ def api_check(pid: str):
     return service.check(pid)
 
 
+AUDIT_PAGE = """<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>结算审核对比</title>
+<style>body{font:14px/1.6 "Microsoft YaHei",sans-serif;margin:0;background:#eef1f5;color:#1f2733}
+header{background:#1f2b3a;color:#e8eef6;padding:10px 16px;display:flex;gap:10px;align-items:center}
+.wrap{padding:12px}select,button{padding:6px 10px;border-radius:6px;border:1px solid #c9d4e2}
+button{background:#3b82f6;color:#fff;border:0;cursor:pointer}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;margin-top:12px;font-size:13px}
+th,td{padding:7px 10px;border-bottom:1px solid #f1f4f8;text-align:left}th{background:#f7f9fc;color:#5b6b80}
+.k{color:#8a97a8}.ok{color:#1b5e20}.bad{color:#b3261e}</style></head><body>
+<header><b>结算审核对比（2017 基价法）</b><span id="sum" class="k"></span></header>
+<div class="wrap"><label>送审 <select id="send"></select></label>
+<label>审定 <select id="audit"></select></label>
+<button id="run">开始对比</button>
+<table><thead><tr><th>清单编码</th><th>送审</th><th>审定</th><th>审减</th></tr></thead><tbody id="rows"></tbody></table></div>
+<script>
+async function j(u){const r=await fetch(u);return r.json()}
+(async()=>{const ps=await j('/api/projects');const opts=ps.map(p=>'<option value="'+p.id+'">'+p.name+'（'+p.id+'）</option>').join('');
+ document.getElementById('send').innerHTML=opts;document.getElementById('audit').innerHTML=opts})();
+document.getElementById('run').onclick=async()=>{const s=document.getElementById('send').value,a=document.getElementById('audit').value;
+ const r=await j('/api/audit?send='+encodeURIComponent(s)+'&audit='+encodeURIComponent(a));
+ document.getElementById('sum').textContent='送审 '+r.sum_send+'　审定 '+r.sum_audit+'　审减 '+r.diff_sum+'　校验 '+(r.balanced?'PASS':'FAIL');
+ document.getElementById('rows').innerHTML=r.rows.map(x=>'<tr><td>'+x.code+'</td><td>'+x.send+'</td><td>'+x.audit+'</td><td>'+x.diff+'</td></tr>').join('')||'<tr><td colspan=4 class=k>两版无差异</td></tr>'};
+</script></body></html>"""
+
+
+@app.get("/audit", response_class=HTMLResponse)
+def audit_page() -> str:
+    return AUDIT_PAGE
+
+
+@app.get("/api/audit")
+def api_audit(send: str, audit: str):
+    try:
+        return service.audit_compare(send, audit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/fee-trace")
 def api_fee_trace(pid: str, profession: str = "建筑工程"):
     try:
