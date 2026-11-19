@@ -174,3 +174,28 @@ def test_load_keeps_unverified_and_failed_figures(tmp_path: Path) -> None:
         assert sources == 1
     finally:
         con.close()
+
+
+
+
+def test_garbage_amount_does_not_crash_and_stays_failed() -> None:
+    from tools.import_.official_2017_ingest import (
+        STATUS_UNVERIFIED,
+        OfficialQuota,
+        _finalize,
+    )
+
+    q = OfficialQuota(
+        code="9-999",
+        name="示例",
+        unit="100m3",
+        base_price="100.00",
+        labor="abc12",
+        material=None,
+        machine=None,
+    )
+    q = _finalize(q)
+    assert q.labor == "abc12"
+    assert q.base_price == "100.00"
+    assert q.parse_ok == 0
+    assert q.status == STATUS_UNVERIFIED

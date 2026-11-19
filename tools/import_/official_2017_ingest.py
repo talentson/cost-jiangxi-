@@ -242,15 +242,19 @@ class ParseResult:
 
 
 def _identity_ok(q: OfficialQuota) -> bool:
+    """True only when printed figures close. Never rewrite or invent amounts."""
     if _is_blank_amount(q.base_price):
         return False
-    total = (
-        _money(q.labor)
-        + _money(q.material)
-        + _money(q.machine)
-        + _money(q.other)
-    )
-    return total == _money(q.base_price)
+    try:
+        total = (
+            _money(q.labor)
+            + _money(q.material)
+            + _money(q.machine)
+            + _money(q.other)
+        )
+        return total == _money(q.base_price)
+    except Exception:
+        return False
 
 
 def _finalize(q: OfficialQuota) -> OfficialQuota:
