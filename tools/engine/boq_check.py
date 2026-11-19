@@ -71,8 +71,11 @@ def _keyword_hits(text: str) -> list[str]:
     return hits
 
 
-def check_items(items: list[dict]) -> Report:
-    """items: [{code,name,unit,qty,feature,amount}]"""
+def check_items(items: list[dict], std_codes: set[str] | None = None) -> Report:
+    """items: [{code,name,unit,qty,feature,amount}]
+
+    std_codes：标准清单编码集合（std13_bill ∪ std13_bill_std），给了才做「编码不在标准表」检查。
+    """
     rep = Report(total=len(items))
     seen: dict[str, int] = {}
     for it in items:
@@ -162,4 +165,10 @@ def check_db(con) -> Report:
     ).fetchall()
     items = [{"code": r["code"], "name": r["name"], "unit": r["unit"], "qty": r["qty"],
               "feature": r["feature"], "amount": r["amount"]} for r in rows]
-    return check_items(items)
+    std: set[str] = set()
+    for tbl, col in (("std13_bill", '"项目编码"'), ("std13_bill_std", "项目编码")):
+        try:
+            std.update(str(r[0])[:9] for r in con.execute(f"SELECT {col} FROM {tbl}") if r[0])
+        except Exception:
+            continue
+    return check_items(items, std or None)

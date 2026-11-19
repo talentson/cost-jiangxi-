@@ -34,3 +34,9 @@ def test_cv_and_single_share():
     rules = rep.by_rule()
     assert "V1-同类项离散" in rules
     assert "V3-单项占比过高" in rules
+
+
+def test_code_outside_standard_table_flagged():
+    items = [_it("049999001001")]
+    rep = check_items(items, std_codes={"010101001"})
+    assert "C1-编码不在标准表" in rep.by_rule()
