@@ -12,11 +12,13 @@ import sqlite3
 import openpyxl
 
 from tools.engine.boq_check import check_db
+from tools.engine.fee_trace import fee_trace
 from tools.engine.plan_price import plans_for
 
 
 def export_pack(project_dir: str, out_path: str | None = None,
-                sheets: tuple[str, ...] = ("清单", "组价方案", "体检")) -> str:
+                sheets: tuple[str, ...] = ("清单", "组价方案", "体检", "取费依据"),
+                profession: str = "建筑工程") -> str:
     db = os.path.join(project_dir, "project.db")
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -59,6 +61,20 @@ def export_pack(project_dir: str, out_path: str | None = None,
         ws3.append(["级别", "规则", "清单编码", "说明", "依据"])
         for f in rep.findings:
             ws3.append([f.level, f.rule, f.code, f.message, f.evidence])
+
+    if "取费依据" in want:
+        try:
+            trace = fee_trace(project_dir, profession)
+        except Exception:
+            trace = None
+        if trace:
+            ws4 = wb.create_sheet("取费依据")
+            ws4.append(["序号", "费用项", "基数", "费率%", "金额", "说明"])
+            for it in trace["items"]:
+                ws4.append([it["seq"], it["name"], it["base"] or "", it["rate"] or "",
+                            it["amount"], it["note"]])
+            ws4.append(["", "合计校验", "", "", trace["sum"],
+                        "Σ组成=%s，总造价=%s，差 %s" % (trace["sum"], trace["total"], trace["diff"])])
 
     out = out_path or os.path.join(project_dir, "out",
                                    "导出包_%s.xlsx" % datetime.date.today().strftime("%Y%m%d"))

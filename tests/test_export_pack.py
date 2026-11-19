@@ -29,6 +29,7 @@ def test_export_pack_has_three_sheets(tmp_path):
     assert Path(out).is_file()
     wb = openpyxl.load_workbook(out)
     assert wb.sheetnames[:3] == ["清单", "组价方案", "体检"]
+    assert "取费依据" in wb.sheetnames
     ws = wb["清单"]
     assert ws.max_row == 3  # 表头 + 2 条清单
     assert wb["组价方案"].max_row >= 2
