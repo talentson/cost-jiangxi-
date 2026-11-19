@@ -93,6 +93,9 @@ def check_items(items: list[dict], std_codes: set[str] | None = None) -> Report:
             rep.add("疑似", "C1-编码格式", code, f"编码 {code} 不符合 9/12 位或补充编码格式")
         if code:
             seen[code] = seen.get(code, 0) + 1
+            if std_codes and len(code) >= 9 and code[:9] not in std_codes:
+                rep.add("疑似", "C1-编码不在标准表", code,
+                        "9 位编码不在 13 清单标准库（std13_bill/std13_bill_std）")
         # C2 名称
         if len(name) < 2:
             rep.add("疑似", "C2-名称为空", code, "项目名称为空或过短")
