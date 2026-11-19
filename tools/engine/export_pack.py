@@ -1,0 +1,59 @@
+# -*- coding: utf-8 -*-
+"""一键导出包：按当前工程清单（选择集=全部）出 xlsx，含清单、组价方案、体检三张表。
+
+对应界面「导出即所见」：导出内容与界面当前数据同源，不再二次勾选。
+"""
+from __future__ import annotations
+
+import datetime
+import os
+import sqlite3
+
+import openpyxl
+
+from tools.engine.boq_check import check_db
+from tools.engine.plan_price import plans_for
+
+
+def export_pack(project_dir: str, out_path: str | None = None) -> str:
+    db = os.path.join(project_dir, "project.db")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    cols = {r[1] for r in con.execute("PRAGMA table_info(boq_item)")}
+    amt = "ref_amount" if "ref_amount" in cols else "0"
+    feat = "feature" if "feature" in cols else "''"
+    bills = con.execute(
+        f"SELECT code,name,unit,qty,{feat} AS feature,{amt} AS amount FROM boq_item ORDER BY id").fetchall()
+    rep = check_db(con)
+    proj = con.execute("SELECT name FROM project LIMIT 1").fetchone()
+    con.close()
+    name = (proj[0] if proj else os.path.basename(project_dir)) or "工程"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "清单"
+    ws.append(["清单编码", "名称", "单位", "工程量", "项目特征", "合价", "方案数"])
+    for b in bills:
+        n = len(plans_for(b["code"]))
+        ws.append([b["code"], b["name"], b["unit"], b["qty"], (b["feature"] or "")[:200],
+                   b["amount"], n])
+
+    ws2 = wb.create_sheet("组价方案")
+    ws2.append(["清单编码", "名称", "方案序", "来源", "定额子目", "子目名称", "含量", "基价", "小计", "方案直接费"])
+    for b in bills:
+        for i, p in enumerate(plans_for(b["code"]), 1):
+            for j, r in enumerate(p.rows):
+                ws2.append([b["code"], b["name"], i if j == 0 else "", p.source if j == 0 else "",
+                            r.quota, r.name, float(r.content), float(r.base), float(r.cost),
+                            float(p.cost) if j == 0 else ""])
+
+    ws3 = wb.create_sheet("体检")
+    ws3.append(["级别", "规则", "清单编码", "说明", "依据"])
+    for f in rep.findings:
+        ws3.append([f.level, f.rule, f.code, f.message, f.evidence])
+
+    out = out_path or os.path.join(project_dir, "out",
+                                   "导出包_%s.xlsx" % datetime.date.today().strftime("%Y%m%d"))
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    wb.save(out)
+    return out

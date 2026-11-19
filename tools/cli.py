@@ -1244,6 +1244,18 @@ def cmd_boq_check(a):
     return 0 if not rep.findings else 1
 
 
+def cmd_export_pack(a):
+    """一键导出包：清单 + 组价方案 + 体检（与界面同源，无需二次勾选）。"""
+    import sys as _sys
+    _ws = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _ws not in _sys.path:
+        _sys.path.insert(0, _ws)
+    from tools.engine.export_pack import export_pack
+    out = export_pack(a.dir, a.out or None)
+    print("EXPORT_PACK=" + out)
+    return 0
+
+
 def cmd_fee_coverage(a):
     """官方费用构成（建标[2013]44号）与本项目费率键的对齐检查。"""
     import sys as _sys
@@ -2398,6 +2410,10 @@ def main():
     p.add_argument("--demo", action="store_true",
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
+
+    p = sub.add_parser("export-pack", help="一键导出包（清单+方案+体检）")
+    p.add_argument("--dir", required=True); p.add_argument("--out", default="")
+    p.set_defaults(func=cmd_export_pack)
 
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
