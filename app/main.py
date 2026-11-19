@@ -58,7 +58,7 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
  const fd=new FormData();fd.append('file',f);fd.append('name',f.name.replace(/\.[^.]+$/,''));
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){alert('导入失败：'+d.detail);return}
- document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id;loadProjects()};
+ document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id+(d.total?('｜总造价 '+d.total):('｜'+ (d.note||'未计价')));loadProjects()};
 document.getElementById('pipe').onclick=async()=>{if(!cur)return;
  const r=await fetch('/api/projects/'+cur+'/pipeline?formats=xlsx,ods,pdf',{method:'POST'});
  const d=await r.json();document.getElementById('hdr').textContent='总造价 '+d.total+'｜产物 '+d.files.length+' 个：'+d.files.map(f=>f.split('\\').pop()).join('、')};

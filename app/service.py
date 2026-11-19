@@ -126,7 +126,21 @@ def import_boq(upload_bytes: bytes, filename: str, name: str) -> dict:
     con = sqlite3.connect(f"file:{os.path.join(target, 'project.db')}?mode=ro", uri=True)
     n = con.execute("SELECT COUNT(*) FROM boq_item").fetchone()[0]
     con.close()
-    return {"id": pid, "bills": n}
+    out = {"id": pid, "bills": n}
+    # 导入即试算：能算出总造价就一并返回（缺源则给原因，不编数）
+    try:
+        tr = _fee_trace(target)
+        fenbu = next((i["amount"] for i in tr["items"] if i["name"] == "分部分项工程费"), "0")
+        if float(fenbu) <= 0:
+            out["total"] = None
+            out["note"] = "清单未组价（无定额子目），不出总造价"
+        else:
+            out["total"] = tr["total"]
+            out["balanced"] = tr["balanced"]
+    except Exception as exc:
+        out["total"] = None
+        out["note"] = "未能计价：%s" % str(exc)[:80]
+    return out
 
 
 SOFFICE = r"C:\Program Files\LibreOffice\program\soffice.exe"

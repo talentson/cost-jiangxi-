@@ -94,3 +94,15 @@ def test_pipeline_creates_xlsx_ods_pdf():
     assert d["balanced"] is True
     exts = {Path(f).suffix for f in d["files"]}
     assert {".xlsx", ".ods", ".pdf"} <= exts, exts
+
+
+def test_import_unpriced_reports_no_total():
+    src = ROOT / "samples" / "导出" / "t09_auto" / "19#楼室外钢梯" / "19#楼室外钢梯.xls"
+    if not src.is_file():
+        pytest.skip("缺样本")
+    with src.open("rb") as fh:
+        r = c.post("/api/import", files={"file": ("未组价样本.xls", fh, "application/vnd.ms-excel")},
+                   data={"name": "未组价样本"})
+    d = r.json()
+    assert d["total"] is None
+    assert "未组价" in d["note"]
