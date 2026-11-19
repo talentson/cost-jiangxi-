@@ -157,7 +157,7 @@ def build(project_dir: str, out_path: str) -> str:
             "code": b["code"], "name": b["name"] or "", "unit": b["unit"] or "",
             "qty": None if b["qty"] is None else float(b["qty"]),
             "feature": b["feature"] or "", "amount": b["amount"],
-            "plans": [{"source": p.source[:28], "cost": float(p.cost),
+            "plans": [{"source": p.source[:28], "cost": float(p.cost), "conf": p.confidence,
                        "rows": [{"quota": r.quota, "name": r.name[:18], "content": float(r.content),
                                  "base": float(r.base)} for r in p.rows[:4]]} for p in plans],
             "similar": "可参考历史同类清单" if not plans else "",
