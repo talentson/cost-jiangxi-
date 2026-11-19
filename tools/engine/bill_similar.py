@@ -36,12 +36,28 @@ def _rows(con):
     return out
 
 
+_CACHE: list[tuple] | None = None
+
+
+def clear_cache() -> None:
+    """清空行缓存（测试或数据重建后调用）。"""
+    global _CACHE
+    _CACHE = None
+
+
+def _load() -> list[tuple]:
+    global _CACHE
+    if _CACHE is None:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        try:
+            _CACHE = _rows(con)
+        finally:
+            con.close()
+    return _CACHE
+
+
 def similar_bills(code: str, name: str = "", feature: str = "", k: int = 5) -> list[SimilarBill]:
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
-    try:
-        rows = _rows(con)
-    finally:
-        con.close()
+    rows = _load()
     key = "".join(ch for ch in str(code) if ch.isdigit())[:9]
     text = (name + " " + feature).strip()
     scored: list[SimilarBill] = []

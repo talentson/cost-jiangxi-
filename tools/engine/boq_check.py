@@ -71,7 +71,26 @@ def _keyword_hits(text: str) -> list[str]:
     return hits
 
 
-def check_items(items: list[dict], std_codes: set[str] | None = None) -> Report:
+UNIT_ALIAS = {"㎡": "m2", "m²": "m2", "m2": "m2", "平方米": "m2",
+              "m³": "m3", "m3": "m3", "立方米": "m3",
+              "米": "m", "m": "m", "吨": "t", "t": "t", "kg": "kg", "千克": "kg",
+              "个": "个", "套": "套", "组": "组", "台": "台", "座": "座", "根": "根",
+              "块": "块", "樘": "樘", "批": "批", "项": "项"}
+
+
+def norm_unit(u: str) -> str:
+    u = (u or "").strip().replace(" ", "")
+    return UNIT_ALIAS.get(u, u)
+
+
+def unit_comparable(std_unit: str) -> bool:
+    """标准单位里常见「1.m 2.根」这类多值写法，无法单值比对，跳过。"""
+    s = (std_unit or "").strip()
+    return bool(s) and not any(ch in s for ch in "123456789、，,/；;")
+
+
+def check_items(items: list[dict], std_codes: set[str] | None = None,
+                std_units: dict[str, str] | None = None) -> Report:
     """items: [{code,name,unit,qty,feature,amount}]
 
     std_codes：标准清单编码集合（std13_bill ∪ std13_bill_std），给了才做「编码不在标准表」检查。
@@ -113,6 +132,11 @@ def check_items(items: list[dict], std_codes: set[str] | None = None) -> Report:
         # C4 单位
         if not unit:
             rep.add("疑似", "C4-单位为空", code, "计量单位为空")
+        elif std_units and len(code) >= 9:
+            su = std_units.get(code[:9])
+            if su and unit_comparable(su) and norm_unit(su) != norm_unit(unit):
+                rep.add("疑似", "C4-单位与标准不一致", code,
+                        f"清单单位“{unit}”与标准单位“{su}”不一致")
         # C5 工程量
         if qty <= 0:
             rep.add("疑似", "C5-工程量为零/负", code, f"工程量 {qty}")
@@ -172,9 +196,16 @@ def check_db(con) -> Report:
     items = [{"code": r["code"], "name": r["name"], "unit": r["unit"], "qty": r["qty"],
               "feature": r["feature"], "amount": r["amount"]} for r in rows]
     std: set[str] = set()
+    units: dict[str, str] = {}
     for tbl, col in (("std13_bill", '"项目编码"'), ("std13_bill_std", "项目编码")):
         try:
             std.update(str(r[0])[:9] for r in con.execute(f"SELECT {col} FROM {tbl}") if r[0])
         except Exception:
             continue
-    return check_items(items, std or None)
+    try:
+        for code, u in con.execute('SELECT "项目编码","计量单位" FROM std13_bill'):
+            if code:
+                units.setdefault(str(code)[:9], (u or "").strip())
+    except Exception:
+        units = {}
+    return check_items(items, std or None, units or None)

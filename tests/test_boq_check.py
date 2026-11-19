@@ -46,3 +46,12 @@ def test_supplement_code_not_flagged_as_nonstandard():
     """01B001 这类补充清单编码属合法补充项，不应报「不在标准表」。"""
     rep = check_items([_it("01B001")], std_codes={"010101001"})
     assert "C1-编码不在标准表" not in rep.by_rule()
+
+
+def test_unit_mismatch_and_alias():
+    """㎡ 与 m2 视为同一单位；t 与 m 不一致要报。"""
+    items = [_it("010515001001", unit="t"), _it("010101001001", unit="m2")]
+    units = {"010515001": "m", "010101001": "㎡"}
+    rep = check_items(items, std_codes=None, std_units=units)
+    rules = rep.by_rule()
+    assert rules.get("C4-单位与标准不一致", 0) == 1, rules
