@@ -1,0 +1,5 @@
+28 江西省房屋建筑与装饰工程消耗量定额及统一基价表
+
+工作内容：碎土，5m内就地取土，分层填土，洒水，碾压，平整。
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>1-144<fcel>1-145<fcel>1-146<nl><fcel>项目<xcel><xcel><xcel><fcel>机械碾压<lcel><lcel><nl><xcel><xcel><xcel><xcel><fcel>原土<fcel>填土<lcel><nl><xcel><xcel><xcel><xcel><fcel>一遍<fcel>两遍<fcel>每增加一遍<nl><xcel><xcel><xcel><xcel><fcel>100m2<fcel>10m2<lcel><nl><fcel>基价(元)<lcel><lcel><lcel><fcel>17.76<fcel>74.14<fcel>5.27<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>7.23<fcel>58.40<fcel>-<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>-<fcel>0.51<fcel>-<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>10.53<fcel>15.23<fcel>5.27<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>0.085<fcel>0.687<fcel>-<nl><fcel>材料<fcel>水<fcel>m3<fcel>3.27<fcel>-<fcel>0.155<fcel>-<nl><fcel>机械<fcel>钢轮内燃压路机15t<fcel>台班<fcel>526.69<fcel>0.020<fcel>0.020<fcel>0.010<nl><ucel><fcel>履带式推土机75kW<fcel>台班<fcel>734.91<fcel>-<fcel>0.002<fcel>-<nl><ucel><fcel>洒水车4000L<fcel>台班<fcel>402.75<fcel>-<fcel>0.008<fcel>-<nl>

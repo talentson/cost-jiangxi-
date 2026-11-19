@@ -1,0 +1,7 @@
+工作内容：1. 钎孔布置、打钎，拔钎，灌砂堵眼。
+
+2. 碎土，5m内就地取土，筛土。
+
+3. 碎土，5m内就地取土，分层填土，平整。
+
+<fcel>定额编号<lcel><lcel><lcel><fcel>1-135<fcel>1-136<fcel>1-137<nl><fcel>项目<xcel><xcel><xcel><fcel>基底钎探<fcel>筛土<fcel>松填土<nl><xcel><xcel><xcel><xcel><fcel>100m2<fcel>10m2<lcel><nl><fcel>基价(元)<lcel><lcel><lcel><fcel>515.58<fcel>267.16<fcel>53.89<nl><fcel>其中<fcel>人工费(元)<lcel><lcel><fcel>303.45<fcel>267.16<fcel>53.89<nl><ucel><fcel>材料费(元)<lcel><lcel><fcel>60.32<fcel>-<fcel>-<nl><ucel><fcel>机械费(元)<lcel><lcel><fcel>151.84<fcel>-<fcel>-<nl><fcel>名称<lcel><fcel>单位<fcel>单价(元)<fcel>消耗量<lcel><lcel><nl><fcel>人工<fcel>综合工日<fcel>工日<fcel>85.00<fcel>3.570<fcel>3.143<fcel>0.634<nl><fcel>材料<fcel>砂子(中粗砂)<fcel>m3<fcel>63.08<fcel>0.251<fcel>-<fcel>-<nl><ucel><fcel>钢钎 Φ22~25<fcel>kg<fcel>3.96<fcel>8.173<fcel>-<fcel>-<nl><ucel><fcel>水<fcel>m3<fcel>3.27<fcel>0.050<fcel>-<fcel>-<nl><ucel><fcel>烧结煤矸石普通砖 240×115×53<fcel>千块<fcel>412.46<fcel>0.029<fcel>-<fcel>-<nl><fcel>机械<fcel>轻便钎探器<fcel>台班<fcel>189.76<fcel>0.800<fcel>-<fcel>-<nl>
