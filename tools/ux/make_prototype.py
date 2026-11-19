@@ -46,8 +46,10 @@ footer{position:fixed;bottom:0;left:0;right:0;padding:6px 16px;background:#f7f9f
 </style></head><body>
 <header><span class="title">计价工作台</span>
 <span class="meta" id="hdr"></span>
+<span class="badge b-ok" title="当前导出方案">投标方报表 · 19 表（含表-09）</span>
 <span class="right"><span class="meta">Ctrl+K 命令面板 · Ctrl+Shift+E 导出</span>
-<input id="q" type="search" placeholder="搜索清单编码 / 名称 / 特征"></span></header>
+<input id="q" type="search" placeholder="搜索清单编码 / 名称 / 特征">
+<button id="exp" style="padding:6px 12px;border-radius:6px;border:0;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></span></header>
 <div class="wrap">
  <div class="panel tree"><h3>工程树</h3>
   <div class="active">整个项目 <span class="badge b-warn" id="b-unp"></span></div>
@@ -103,8 +105,22 @@ function renderRows(list){
   if(list.length) renderPlans(list[0]);
 }
 renderRows(DATA.bills);
-issuesEl.innerHTML = DATA.issues.slice(0,8).map(f=>'<div class="card"><div class="h"><span>'+esc(f.rule)+'</span><span class="muted">'+esc(f.code||'-')+'</span></div><div class="row">'+esc(f.message)+'</div></div>').join('') || '<div class="card">无</div>';
+issuesEl.innerHTML = DATA.issues.slice(0,10).map((f,i)=>'<div class="card issue" data-code="'+esc(f.code)+'"><div class="h"><span>'+esc(f.rule)+'</span><span class="muted">'+esc(f.code||'-')+'</span></div><div class="row">'+esc(f.message)+'</div></div>').join('') || '<div class="card">无</div>';
+issuesEl.querySelectorAll('.issue').forEach(el=>el.onclick=()=>{
+  const code = el.dataset.code; if(!code) return;
+  const tr = [...rowsEl.children].find(x=>x.firstChild.textContent===code);
+  if(tr){ tr.scrollIntoView({block:'center'}); [...rowsEl.children].forEach(x=>x.classList.remove('sel')); tr.classList.add('sel');
+    const i=[...rowsEl.children].indexOf(tr); renderPlans(DATA.bills.filter(b=>true)[i]); }
+});
 
+document.getElementById('exp').onclick = ()=>{
+  const head = ['清单编码','名称','单位','工程量','合价','方案数'];
+  const lines = [head.join(',')].concat(DATA.bills.map(b=>[b.code,b.name,b.unit,b.qty??'',b.amount??'',(b.plans||[]).length].join(',')));
+  const blob = new Blob(['\ufeff'+lines.join('\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = '导出包.csv'; a.click(); URL.revokeObjectURL(a.href);
+  document.getElementById('f-chk').textContent = '已导出 ' + DATA.bills.length + ' 行（与界面同源）';
+};
 document.getElementById('q').oninput = e=>{
   const k = e.target.value.trim();
   renderRows(!k?DATA.bills:DATA.bills.filter(b=>(b.code+b.name+(b.feature||'')).includes(k)));

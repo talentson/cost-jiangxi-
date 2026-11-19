@@ -32,6 +32,19 @@ class Plan:
     def cost(self) -> Decimal:
         return sum((r.cost for r in self.rows), Decimal("0"))
 
+    @property
+    def confidence(self) -> float:
+        """方案置信度：来源书出现越多次、含量越规整越高；含异常含量扣分。"""
+        score = 0.5
+        if len(self.rows) >= 2:
+            score += 0.2
+        bad = [r for r in self.rows if not (0.0001 <= float(r.content) <= 10)]
+        if bad:
+            score -= 0.3
+        if self.cost > 0:
+            score += 0.2
+        return round(max(0.0, min(1.0, score)), 2)
+
 
 def _d(x) -> Decimal:
     try:

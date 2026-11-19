@@ -63,7 +63,7 @@ def similar_bills(code: str, name: str = "", feature: str = "", k: int = 5) -> l
     scored: list[SimilarBill] = []
     for rcode, rname, rfeat, runit, src in rows:
         rkey = "".join(ch for ch in str(rcode) if ch.isdigit())[:9]
-        same = 1.0 if (key and rkey == key) else 0.0
+        same = 1.0 if (key and rkey == key) else (0.15 if (key and rkey[:2] == key[:2]) else 0.0)
         sim = 0.0
         if text and _fuzz is not None:
             sim = max(_fuzz.partial_ratio(text, rfeat or rname) / 100.0,

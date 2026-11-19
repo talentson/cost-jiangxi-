@@ -118,6 +118,16 @@ def check_items(items: list[dict], std_codes: set[str] | None = None,
                     and code[:9] not in std_codes):
                 rep.add("疑似", "C1-编码不在标准表", code,
                         "9 位编码不在 13 清单标准库（std13_bill/std13_bill_std）")
+        # C7 名称与编码专业疑似不匹配（编码前两位 vs 名称关键词）
+        if len(code) >= 2 and name:
+            prof = code[:2]
+            expect = {"01": ("土", "石", "砌", "混凝", "钢", "门", "窗", "屋面", "防水", "楼地", "墙", "柱", "梁", "板", "桩"),
+                      "02": ("装", "饰", "涂", "抹", "油", "门", "窗"),
+                      "03": ("管", "线", "缆", "电", "风", "水", "暖", "通", "消")}.get(prof)
+            # 04 市政专业词过杂（注浆/基层/沥青/结构…），不做此检查，避免误报
+            if expect and not any(k in name for k in expect):
+                rep.add("提示", "C7-名称与专业疑似不符", code,
+                        f"编码前两位 {prof} 对应的专业词未在名称「{name[:12]}」中出现")
         # C2 名称
         if len(name) < 2:
             rep.add("疑似", "C2-名称为空", code, "项目名称为空或过短")

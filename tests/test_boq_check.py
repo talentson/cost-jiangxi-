@@ -55,3 +55,11 @@ def test_unit_mismatch_and_alias():
     rep = check_items(items, std_codes=None, std_units=units)
     rules = rep.by_rule()
     assert rules.get("C4-单位与标准不一致", 0) == 1, rules
+
+
+def test_name_profession_hint_and_municipal_exempt():
+    """01 编码配装饰名要提示；04 市政不做该检查（词表太杂易误报）。"""
+    rep = check_items([_it("010101001001", name="电气配管")], std_codes=None)
+    assert "C7-名称与专业疑似不符" in rep.by_rule()
+    rep2 = check_items([_it("040101001001", name="拆除基层")], std_codes=None)
+    assert "C7-名称与专业疑似不符" not in rep2.by_rule()
