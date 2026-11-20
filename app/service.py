@@ -17,6 +17,7 @@ from tools.engine.audit_export import export_audit_xlsx
 from tools.engine.fee_trace import fee_trace as _fee_trace
 import glob
 from tools.engine.plan_price import plans_for
+from tools.engine.quota_suggest import suggest as _suggest
 
 D = Decimal
 ROOT = os.environ.get("PRICING_ROOT", os.path.join(os.path.dirname(os.path.dirname(
@@ -71,6 +72,26 @@ def plans(pid: str, code: str, k: int = 3) -> list[dict]:
                               "norm": float(getattr(r, "norm", r.content)),
                               "base": float(r.base), "cost": float(r.cost)} for r in p.rows]})
     return out
+
+
+def suggest(pid: str, code: str, k: int = 5) -> dict:
+    """无历史套法时的定额推荐（推荐·待确认）。"""
+    db = _db(pid)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    row = con.execute("SELECT name, unit FROM boq_item WHERE code=? LIMIT 1", (code,)).fetchone()
+    feat = ""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(boq_item)")}
+    if "feature" in cols:
+        f2 = con.execute("SELECT feature FROM boq_item WHERE code=? LIMIT 1", (code,)).fetchone()
+        feat = (f2[0] or "") if f2 else ""
+    con.close()
+    if not row:
+        return {"items": [], "note": "清单不存在"}
+    rows = _suggest(code, row["name"] or "", feat, k=k, unit_hint=row["unit"] or "")
+    return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
+                       "base": r.base, "score": r.score} for r in rows],
+            "note": "" if rows else "该专业定额库名称不可用（市政/园林加密）或无匹配"}
 
 
 def check(pid: str) -> dict:

@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""定额推荐（非历史套法）：清单编码/名称/特征 → 同专业定额库中的候选子目。
+
+用途：历史套法（表-09）覆盖不到时（市政/安装/装饰、房建缺章），退一步给出**可核对的定额候选**，
+由人确认后写入（界面/CLI 均标「推荐·待确认」，不得当作审定依据）。
+
+专业→库映射（本机 sjms 定额库）：
+    01 房建 → tj2005    02 装饰 → zs2005    03 安装 → az2005
+    04 市政 → sz2006    05 园林 → yl2006
+"""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import sys
+from dataclasses import dataclass
+
+sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
+
+DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
+
+# 清单章 → 定额库（2013 房建附录把装饰并入 01：0108 起为装饰）
+CHAPTER_LIB = {
+    "0101": ("tj2005",), "0102": ("tj2005",), "0103": ("tj2005",), "0104": ("tj2005",),
+    "0105": ("tj2005",), "0106": ("tj2005",), "0107": ("tj2005",),
+    "0108": ("zs2005",), "0109": ("zs2005",), "0110": ("zs2005",),
+    "0111": ("zs2005",), "0112": ("zs2005",), "0113": ("zs2005",),
+    "0114": ("zs2005",), "0115": ("zs2005",), "0116": ("zs2005",),
+}
+
+# 房建章号（清单前 4 位）→ 定额编号前缀提示，用于收窄候选
+CHAPTER_HINT = {
+    "0101": ("A1",), "0102": ("A2",), "0103": ("A2", "A3"), "0104": ("A3",),
+    "0105": ("A4",), "0106": ("A6",), "0107": ("A7",),
+}
+
+NOISE = re.compile(r"[（）()【】\[\]，,。;；:：、/\-—\s]|以内|以上|不大于|不小于")
+
+
+def _tokens(text: str) -> set[str]:
+    t = NOISE.sub(" ", (text or "").upper())
+    out = set()
+    for w in re.split(r"\s+", t):
+        if len(w) >= 2:
+            out.add(w)
+    return out
+
+
+@dataclass
+class Suggest:
+    quota: str
+    name: str
+    unit: str
+    base: float
+    score: float
+
+
+def suggest(code9: str, name: str, feature: str = "", k: int = 5,
+            unit_hint: str = "", db: str = DB) -> list[Suggest]:
+    libs = CHAPTER_LIB.get(code9[:4]) or ({"01": ("tj2005",), "02": ("zs2005",),
+                                          "03": ("az2005",)}.get(code9[:2]))
+    if not libs:
+        return []          # 04 市政 / 05 园林：定额名称在库里是加密串，暂不可用
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        hints = CHAPTER_HINT.get(code9[:4], ())
+        sql = "SELECT 编号, 名称, 单位, 基价 FROM quota WHERE 库 IN (%s)" % ",".join("?" * len(libs))
+        args: list = list(libs)
+        if hints:
+            sql += " AND (" + " OR ".join("编号 LIKE ?" for _ in hints) + ")"
+            args += [h + "%" for h in hints]
+        rows = con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+    want = _tokens(name + " " + feature)
+    if not want:
+        return []
+    try:
+        from rapidfuzz import fuzz
+    except Exception:
+        fuzz = None
+
+    def readable(t: str) -> bool:
+        if not t:
+            return False
+        cjk = sum(1 for ch in t if "\u4e00" <= ch <= "\u9fff")
+        return cjk >= max(2, len(t) * 0.25)
+
+    def bigrams(t: str) -> set[str]:
+        t = NOISE.sub("", t or "")
+        return {t[i:i + 2] for i in range(len(t) - 1)} or {t}
+
+    want_bg = bigrams(name or "")
+
+    def scorer(t: str, unit: str) -> float:
+        if not readable(t):
+            return 0.0
+        base = max(fuzz.token_set_ratio(name or "", t),
+                   fuzz.partial_ratio(name or "", t)) if fuzz else 60.0
+        hit = sum(1 for w in want if w in t) / max(len(want), 1)
+        bg = want_bg & bigrams(t)
+        bg_score = len(bg) / max(len(want_bg), 1)
+        unit_bonus = 10.0 if unit and unit == unit_hint else 0.0
+        return base * 0.45 + hit * 25 + bg_score * 20 + unit_bonus
+
+    cands = [Suggest(q[0], q[1] or "", q[2] or "", float(q[3] or 0),
+                     round(scorer(q[1] or "", q[2] or ""), 1)) for q in rows]
+    cands.sort(key=lambda s: -s.score)
+    return cands[:k]

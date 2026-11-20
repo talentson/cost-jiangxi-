@@ -1257,6 +1257,23 @@ def cmd_export_pack(a):
     return 0
 
 
+def cmd_plan_suggest(a):
+    """定额推荐：清单 → 同专业定额候选（不写入工程，仅供人确认）。"""
+    if WS not in sys.path:
+        sys.path.insert(0, WS)
+    from tools.engine.quota_suggest import suggest
+    rows = suggest(a.code, a.name, a.feature, k=a.k, unit_hint=a.unit)
+    if not rows:
+        print("无可推荐候选（该专业定额名称在库内不可读或库缺失）")
+        return 2
+    print("清单 %s %s → 推荐 %d 条（推荐·待确认，不得直接作为审定依据）"
+          % (a.code, a.name, len(rows)))
+    for r in rows:
+        print("  %-10s %-28s 单位 %-6s 基价 %10.2f 匹配度 %.1f" %
+              (r.quota, r.name[:26], r.unit, r.base, r.score))
+    return 0
+
+
 def cmd_plan_gap(a):
     """调用 engine/plan_gap.py 生成缺口清单。"""
     import runpy
@@ -2465,6 +2482,12 @@ def main():
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
     p.set_defaults(func=cmd_plan_price)
+
+    p = sub.add_parser("plan-suggest", help="无历史套法时按定额库推荐候选（推荐·待确认）")
+    p.add_argument("--code", required=True); p.add_argument("--name", required=True)
+    p.add_argument("--feature", default=""); p.add_argument("--unit", default="")
+    p.add_argument("--k", type=int, default=5)
+    p.set_defaults(func=cmd_plan_suggest)
 
     p = sub.add_parser("plan-gap", help="组价缺口清单（按章列出无历史套法的标准编码）")
     p.set_defaults(func=cmd_plan_gap)

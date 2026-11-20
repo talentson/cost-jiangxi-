@@ -62,6 +62,11 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){alert('导入失败：'+d.detail);return}
  document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id+(d.total?('｜总造价 '+d.total):('｜'+ (d.note||'未计价')));loadProjects()};
+async function showSuggest(code){const r=await j('/api/projects/'+cur+'/suggest?code='+encodeURIComponent(code));
+ let h='<h3>组价方案</h3><div class="card muted">无历史套法'+(r.note?('：'+r.note):'')+'</div>';
+ if(r.items&&r.items.length){h+='<div class="card"><b>定额推荐（推荐·待确认）</b>'+
+  r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+' 匹配度 '+x.score+'</div>').join('')+'</div>'}
+ document.getElementById('plans').innerHTML=h}
 document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
  let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';
  for(const k in r.by_rule){h+='<tr><td>'+k+'</td><td>'+r.by_rule[k]+'</td></tr>'}
@@ -101,6 +106,14 @@ def api_bills(pid: str):
 @app.get("/api/projects/{pid}/plans")
 def api_plans(pid: str, code: str, k: int = 3):
     return service.plans(pid, code, k)
+
+
+@app.get("/api/projects/{pid}/suggest")
+def api_suggest(pid: str, code: str, k: int = 5):
+    try:
+        return service.suggest(pid, code, k)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/projects/{pid}/check")

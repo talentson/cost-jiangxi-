@@ -138,3 +138,11 @@ def test_audit_export_formats_pdf():
     assert r.status_code == 200, r.text
     exts = {Path(f).suffix for f in r.json()["files"]}
     assert {".xlsx", ".pdf"} <= exts
+
+
+def test_suggest_endpoint_notes():
+    _skip_if_missing()
+    r = c.get(f"/api/projects/{DEMO}/suggest", params={"code": "041001001001"}).json()
+    assert r["items"] == [] and r["note"]
+    r2 = c.get(f"/api/projects/{DEMO}/suggest", params={"code": "999999999999"}).json()
+    assert r2["note"] == "清单不存在"
