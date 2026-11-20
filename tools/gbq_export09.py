@@ -231,6 +231,29 @@ def has_table09(xls_path):
         return False
 
 
+def collect_recent_xls(out_dir, minutes=5):
+    """GBQ 有时忽略我们设的目录，把文件写到默认 Documents\<工程名>；这里回收。"""
+    import glob
+    import shutil
+    found = find_xls(out_dir)
+    if found:
+        return found
+    root = os.path.join(os.path.expanduser("~"), "Documents")
+    cutoff = time.time() - minutes * 60
+    cands = [f for f in glob.glob(os.path.join(root, "**", "*.xls"), recursive=True)
+             if os.path.getmtime(f) >= cutoff]
+    if not cands:
+        return None
+    newest = max(cands, key=os.path.getmtime)
+    os.makedirs(out_dir, exist_ok=True)
+    dest = os.path.join(out_dir, os.path.basename(newest))
+    try:
+        shutil.move(newest, dest)
+    except Exception:
+        return newest
+    return dest
+
+
 def find_xls(out_dir):
     for root, _d, files in os.walk(out_dir):
         for f in files:
@@ -239,23 +262,63 @@ def find_xls(out_dir):
     return None
 
 
-def export_all(out_dir, combo_idx=0):
+def _close_options():
+    """关掉可能挡住「导出选中表」的「导出选项」小窗。"""
+    rows = []
+    def cb(h, _):
+        if win32gui.IsWindowVisible(h):
+            t = win32gui.GetWindowText(h)
+            if t and "导出选项" in t:
+                rows.append(h)
+    win32gui.EnumWindows(cb, None)
+    for h in rows:
+        win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+        time.sleep(1.0)
+    return len(rows)
+
+
+def _open_excel_form():
     rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
     if not rep:
-        return False
+        return None
     activate(rep)
-    click(330, 37, 3.0)     # 批量导出到 Excel
-    xl = win32gui.FindWindow("TGBQ4ReportToExcelForm", None)
+    for pt in ((330, 37), (300, 37), (360, 37), (330, 40)):
+        click(*pt, 1.5)
+        for _ in range(6):
+            xl = win32gui.FindWindow("TGBQ4ReportToExcelForm", None)
+            if xl:
+                return xl
+            time.sleep(0.5)
+    return None
+
+
+def export_all(out_dir, combo_idx=0):
+    xl = _open_excel_form()
     if not xl:
+        print("  未打开导出对话框")
         return False
     activate(xl)
+    _close_options()
     set_report_type(xl, combo_idx)
     click_child(xl, "全选")
     time.sleep(1.0)
     click_child(xl, "导出选中表")
-    time.sleep(4.0)
-    h = win32gui.FindWindow("#32770", "浏览文件夹")
+    h = None
+    for _ in range(20):
+        h = win32gui.FindWindow("#32770", "浏览文件夹")
+        if h:
+            break
+        time.sleep(0.5)
     if not h:
+        _close_options()
+        click_child(xl, "导出选中表")
+        for _ in range(20):
+            h = win32gui.FindWindow("#32770", "浏览文件夹")
+            if h:
+                break
+            time.sleep(0.5)
+    if not h:
+        print("  未出现选择文件夹对话框")
         return False
     edit = btn = None
     def cb(x, _):
@@ -269,11 +332,22 @@ def export_all(out_dir, combo_idx=0):
     win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, out_dir)
     time.sleep(0.4)
     win32gui.PostMessage(btn, win32con.BM_CLICK, 0, 0)
-    time.sleep(8.0)
+    time.sleep(10.0)
     t = win32gui.FindWindow("#32770", "提示")
     if t:
         click_child(t, "确定")
     return True
+
+
+def cleanup_forms():
+    """关掉上一次遗留的报表/导出窗体，避免挡住下一次导出。"""
+    for cls in ("TGBQ4ReportToExcelForm", "TGBQ4ReportToPDFForm",
+                "TGBQ4JobReportBatchPreviewForm"):
+        h = win32gui.FindWindow(cls, None)
+        if h:
+            win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+            time.sleep(1.0)
+    _close_options()
 
 
 def main() -> int:
@@ -282,6 +356,7 @@ def main() -> int:
         return 2
     src, out = sys.argv[1], sys.argv[2]
     os.makedirs(out, exist_ok=True)
+    cleanup_forms()
     ok_open = False
     for attempt in range(1, 4):
         subprocess.run(["taskkill", "/IM", "GBQ4.exe", "/F"], capture_output=True)
@@ -335,7 +410,7 @@ def main() -> int:
         if not ok:
             print("导出未执行，combo", idx)
             continue
-        xls = find_xls(out)
+        xls = collect_recent_xls(out)
         good = bool(xls) and has_table09(xls)
         print("combo %d -> %s 表-09=%s" % (idx, os.path.basename(xls or "-"), good))
         if good:
