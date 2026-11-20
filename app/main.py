@@ -56,7 +56,7 @@ async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bil
  if(bs.length) showPlans(bs[0].code)}
 async function showPlans(code){const ps=await j('/api/projects/'+cur+'/plans?code='+encodeURIComponent(code));
  document.getElementById('plans').innerHTML='<h3>组价方案</h3>'+(ps.length?ps.map((p,i)=>'<div class="card"><b>方案 '+(i+1)+' · 置信度 '+p.confidence+'</b><div class="muted">'+p.source+'</div>'+
- p.rows.map(r=>'<div class="muted">'+r.quota+' '+r.name+' 含量 '+r.content+' 基价 '+r.base+'</div>').join('')+'<div>直接费 '+p.cost+'</div></div>').join(''):'<div class="card muted">无历史套法</div>')}
+ p.rows.map(r=>'<div class="muted">'+r.quota+' '+r.name+' 含量 '+r.content+'（折算 '+(r.norm??'—')+'）基价 '+r.base+'</div>').join('')+'<div>直接费 '+p.cost+'</div></div>').join(''):'<div class="card muted">无历史套法</div>')}
 document.getElementById('imp').onclick=async()=>{const f=document.getElementById('up').files[0];if(!f){alert('先选文件');return}
  const fd=new FormData();fd.append('file',f);fd.append('name',f.name.replace(/\.[^.]+$/,''));
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();

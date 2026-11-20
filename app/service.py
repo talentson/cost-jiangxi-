@@ -68,6 +68,7 @@ def plans(pid: str, code: str, k: int = 3) -> list[dict]:
     for p in plans_for(code)[:k]:
         out.append({"source": p.source, "cost": float(p.cost), "confidence": p.confidence,
                     "rows": [{"quota": r.quota, "name": r.name, "content": float(r.content),
+                              "norm": float(getattr(r, "norm", r.content)),
                               "base": float(r.base), "cost": float(r.cost)} for r in p.rows]})
     return out
 
