@@ -115,7 +115,7 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
         <option value="2024s">2024 简易计税（待核实）</option>
       </select>
       <button class="act" id="btn-recalc">重算（只读，不落库）</button>
-      <button class="act" id="btn-import" title="上传清单 CSV / 广联达导出 xlsx，导入到新建工程（或当前空工程）">导入清单…</button>
+      <button class="act" id="btn-import" title="导入已导出的表-08/表-09（.xls / .xlsx），在本页绑定体系并查看清单">导入清单…</button>
       <button class="act" id="btn-open-gbq" title="直接打开广联达 GBQ4 导出件 .xls（BIFF8 直读）或导出报表 .xlsx，只读预览工程树">打开广联达件…</button>
       <input type="text" id="dir-open" placeholder="工程目录（含 project.db）" style="width:250px"
              title="打开任意位置的工程目录：不在下拉列表里的工程（例如验收夹具）用它">
@@ -301,19 +301,22 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 
 <!-- 导入清单 -->
 <div class="ovl" id="impdlg">
-  <div class="modal">
+  <div class="modal" style="width:min(1000px,96vw)">
     <h2>导入清单</h2>
-    <div class="small">支持 <span class="mono">.csv</span>（编码/名称/单位/工程量）与广联达导出 <span class="mono">.xlsx</span>。
-      导入会写工程库，所以只落在「新建工程」或「空工程」；真实源表工程不覆盖。</div>
-    <div class="row" style="margin-top:10px"><input type="file" id="imp-file" accept=".csv,.xlsx"></div>
+    <div class="small">编制台导入已导出的 <span class="mono">.xls</span> / <span class="mono">.xlsx</span>（表-08/表-09）。
+      在本页选择计价体系后查看清单和已有套法。尚未组价，源表金额不是本软件组价结果。不写只读定额库。</div>
+    <div class="row" style="margin-top:10px"><input type="file" id="imp-file" accept=".xls,.xlsx"></div>
     <div class="row">
-      <label class="small"><input type="radio" name="imp-target" value="new" checked> 新建工程（推荐）</label>
-      <label class="small"><input type="radio" name="imp-target" value="current"> 导入当前空工程</label>
+      <label class="small">计价体系
+        <select id="imp-system">
+          <option value="jx-2013-2017">jx-2013-2017（2013 清单 / 2017 费用，正式结果待核实）</option>
+          <option value="jx-2008-2004">jx-2008-2004（2008 清单 / 2004 定额）</option>
+          <option value="jx-2024-pending">jx-2024-pending（2024，一律待核实）</option>
+        </select>
+      </label>
     </div>
     <div class="row">
       <input type="text" id="imp-name" placeholder="工程名称（留空用文件名）" style="width:270px">
-      <select id="imp-boq"><option value="2013">2013 清单（可用）</option><option value="2024">2024 清单（待核实·不出审定件）</option></select>
-      <select id="imp-tax"><option>一般</option><option>简易</option></select>
     </div>
     <div class="row">
       <button class="act" id="imp-go">开始导入</button>
@@ -1573,43 +1576,49 @@ $("#btn-import").onclick = ()=>{
 $("#imp-close").onclick = ()=> $("#impdlg").classList.remove("on");
 $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
   const f = $("#imp-file").files[0];
-  if(!f) throw uiErr({code:"E_NO_FILE", message:"先选一个 .csv 或 .xlsx 文件", hint:"点「选择文件」再点开始导入"});
+  if(!f) throw uiErr({code:"E_NO_FILE", message:"先选一个已导出的表-08/表-09 文件", hint:"支持 .xls 或 .xlsx"});
+  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  if(ext !== "xls" && ext !== "xlsx") throw uiErr({code:"E_BAD_EXT", message:"编制台导入请使用 .xls 或 .xlsx", hint:"需要广联达已导出的表-08/表-09"});
   if(f.size > 20*1024*1024) throw uiErr({code:"E_TOO_BIG",
-    message:`文件 ${(f.size/1048576).toFixed(1)} MB，超过 20 MB 上限`, hint:"先在 Excel 里拆成几份再导"});
+    message:`文件 ${(f.size/1048576).toFixed(1)} MB，超过 20 MB 上限`, hint:"先拆小再导"});
+  const systemId = ($("#imp-system")||{}).value || "";
+  if(!systemId) throw uiErr({code:"E_NO_SYSTEM", message:"请先选择一套计价体系", hint:"体系冲突时不会覆盖或混算"});
   const b64 = await new Promise((res, rej)=>{
     const r = new FileReader();
     r.onload = ()=> res(String(r.result).split(",")[1] || "");
-    r.onerror = ()=> rej(uiErr({code:"E_READ", message:"读这个文件失败", hint:"换个文件或另存为 CSV"}));
+    r.onerror = ()=> rej(uiErr({code:"E_READ", message:"读这个文件失败", hint:"换个文件或另存一份后再试"}));
     r.readAsDataURL(f);
   });
-  const target = (document.querySelector('input[name="imp-target"]:checked')||{}).value || "new";
-  $("#imp-state").textContent = "导入中…（解析 + 写库，几秒）";
-  const r = await j("/api/import/file", {method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({name:f.name, data_b64:b64, target, dir:DIR,
-                          project_name:$("#imp-name").value, boq:$("#imp-boq").value,
-                          tax:$("#imp-tax").value})});
-  const p = r.project || {};
-  const s = r.summary || {};
-  $("#imp-state").textContent = r.ok ? "导入完成" : "导入未通过（rc=" + r.rc + "）";
+  $("#imp-state").textContent = "导入中…";
+  $("#imp-result").innerHTML = "";
+  const r = await j("/api/v1/import", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({name:f.name, data_b64:b64, system_id:systemId,
+                          project_name:($("#imp-name")||{}).value})});
+  const bills = await j("/api/v1/projects/" + encodeURIComponent(r.project_id) + "/bills");
+  $("#imp-state").textContent = "导入完成";
+  const rows = (bills.bills || []).map(b => {
+    const quotas = (b.quotas && b.quotas.length)
+      ? b.quotas.map(q => esc(q.no) + " × " + esc(q.qty)).join("；")
+      : "缺套法";
+    const qcell = b.quota_status === "缺套法"
+      ? '<span style="color:var(--warn)">缺套法</span>'
+      : quotas;
+    return `<tr>
+      <td class="mono">${esc(b.code||"")}</td>
+      <td>${esc(b.name||"")}</td>
+      <td>${esc(b.unit||"")}</td>
+      <td class="num">${esc(b.qty||"")}</td>
+      <td>${qcell}</td>
+      <td class="num">${esc(b.source_amount||"")}</td>
+    </tr>`;
+  }).join("");
   $("#imp-result").innerHTML = `
-    <div class="${r.ok?"okbox":"warnbox"}">${r.note} · 工程 <b>${esc(p.name||"")}</b>
-      （清单 ${p.items||0} / 子目 ${p.subitems||0}）· 文件 ${esc(r.file)} ${(r.bytes/1024).toFixed(1)} KB
-      ${s.imported!=null?`· 导入 ${s.imported} 条`:""}${s.rejected?` · 拒收 ${s.rejected} 条`:""}</div>
-    <table><thead><tr><th>硬校验</th><th>结论</th><th>明细</th></tr></thead><tbody>
-      ${(r.checks||[]).map(c=>`<tr><td>${esc(c.name)}</td>
-        <td><span class="tag ${c.verdict==="PASS"?"ok":"q"}">${c.verdict}</span></td>
-        <td class="mono">${esc(c.detail||"")}</td></tr>`).join("")}
-    </tbody></table>
-    <div class="row" style="margin-top:8px">
-      <button class="act" id="imp-open">打开这个工程</button>
-      <span class="small mono">${esc(r.command||"")}</span>
-    </div>
-    <pre class="mono" style="max-height:150px;overflow:auto;font-size:11px;background:#f7f9fc;border:1px solid var(--line);border-radius:6px;padding:6px;margin:6px 0 0">${esc((r.output||"").slice(-1500))}</pre>`;
-  $("#imp-open").onclick = ()=> withBusy($("#imp-open"), async ()=>{
-    await selectDir(r.dir);
-    $("#impdlg").classList.remove("on");
-    showOk("已打开导入的工程：" + (p.name||""));
-  });
+    <div class="okbox">工程 <b>${esc(r.name||"")}</b> 已绑定 ${esc(r.system_id||"")}，状态 ${esc(r.status||"")}。
+      清单 <b>${r.bill_count}</b> 条，已挂套法 <b>${r.quota_attached}</b> 条，未挂 <b>${r.quota_missing}</b> 条。</div>
+    <div class="small">${esc(r.preflight||"")} 下表「源表金额」来自导出件，不是本软件组价结果。</div>
+    <table style="margin-top:8px"><thead><tr>
+      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
 });
 
 /* ---- 打开广联达工程文件（只读预览，不写库）---- */
@@ -1695,7 +1704,7 @@ $("#w-create").onclick = ()=> withBusy($("#w-create"), async ()=>{
   $("#w-name").value = "";
   await selectDir(r.dir);
   closeWelcome();
-  showOk(`已新建工程：${r.name}（${r.boq} 口径 / ${r.tax}）· 清单请用 CLI 导入，未组价不可取费`);
+  showOk(`已新建工程：${r.name}（${r.boq} 口径 / ${r.tax}）· 请用「导入清单」在本页导入表-08/表-09，未组价不可取费`);
 });
 $("#w-name") && ($("#w-name").onkeydown = e => { if(e.key==="Enter") $("#w-create").click(); });
 

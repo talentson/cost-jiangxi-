@@ -2473,6 +2473,13 @@ def material_coverage():
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 
 
+# v1 编制台：导入与清单展示（不写 gld.sqlite）
+if WS not in sys.path:
+    sys.path.insert(0, WS)
+from tools.web.v1_workbench import router as v1_router
+app.include_router(v1_router)
+
+
 @app.get("/")
 def index():
     return FileResponse(os.path.join(HERE, "static", "index.html"))
