@@ -113,7 +113,7 @@ th,td{padding:7px 10px;border-bottom:1px solid #f1f4f8;text-align:left}th{backgr
 <div class="wrap"><label>送审 <select id="send"></select></label>
 <label>审定 <select id="audit"></select></label>
 <button id="run">开始对比</button><button id="xls" style="background:#0f766e;margin-left:8px">导出审减表</button>
-<table><thead><tr><th>清单编码</th><th>送审</th><th>审定</th><th>审减</th></tr></thead><tbody id="rows"></tbody></table></div>
+<table><thead><tr><th>清单编码</th><th>配对依据</th><th>送审</th><th>审定</th><th>审减</th></tr></thead><tbody id="rows"></tbody></table></div>
 <script>
 async function j(u){const r=await fetch(u);return r.json()}
 (async()=>{const ps=await j('/api/projects');const opts=ps.map(p=>'<option value="'+p.id+'">'+p.name+'（'+p.id+'）</option>').join('');
@@ -124,7 +124,7 @@ document.getElementById('xls').onclick=async()=>{const s=document.getElementById
 document.getElementById('run').onclick=async()=>{const s=document.getElementById('send').value,a=document.getElementById('audit').value;
  const r=await j('/api/audit?send='+encodeURIComponent(s)+'&audit='+encodeURIComponent(a));
  document.getElementById('sum').textContent='送审 '+r.sum_send+'　审定 '+r.sum_audit+'　审减 '+r.diff_sum+'　校验 '+(r.balanced?'PASS':'FAIL');
- document.getElementById('rows').innerHTML=r.rows.map(x=>'<tr><td>'+x.code+'</td><td>'+x.send+'</td><td>'+x.audit+'</td><td>'+x.diff+'</td></tr>').join('')||'<tr><td colspan=4 class=k>两版无差异</td></tr>'};
+ document.getElementById('rows').innerHTML=r.rows.map(x=>'<tr><td>'+x.code+'</td><td class=k>'+(x.basis||'')+'</td><td>'+x.send+'</td><td>'+x.audit+'</td><td>'+x.diff+'</td></tr>').join('')||'<tr><td colspan=5 class=k>两版无差异</td></tr>'};
 </script></body></html>"""
 
 
