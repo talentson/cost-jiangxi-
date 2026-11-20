@@ -27,3 +27,16 @@ def test_diff_balanced_and_positive(tmp_path):
     r = diff_projects(str(s), str(a))
     assert r["balanced"] is True, r
     assert float(r["diff_sum"]) > 0
+
+
+def test_name_based_pairing_when_codes_differ(tmp_path):
+    s = _mk(tmp_path, "send2", 10)
+    a = _mk(tmp_path, "audit2", 5)
+    # 改 audti 侧编码，名称保持一致
+    import sqlite3
+    con = sqlite3.connect(a / "project.db")
+    con.execute("UPDATE boq_item SET code='010101003002'")
+    con.commit(); con.close()
+    r = diff_projects(str(s), str(a))
+    assert any(row["basis"] == "名称≈" for row in r["rows"]), r["rows"]
+    assert r["balanced"] is True
