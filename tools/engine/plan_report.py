@@ -29,7 +29,7 @@ def build(project_dir: str) -> tuple[str, dict]:
     ws = wb.active
     ws.title = "组价方案"
     ws.append(["清单编码", "清单名称", "单位", "工程量", "方案序", "方案来源",
-               "定额子目", "子目名称", "含量", "定额基价", "小计", "方案直接费",
+               "定额子目", "子目名称", "含量", "折算含量", "定额基价", "小计", "方案直接费",
                "区间下限", "区间上限", "置信度"])
     have = multi = 0
     for r in rows:
@@ -52,7 +52,7 @@ def build(project_dir: str) -> tuple[str, dict]:
                 ws.append([r["code"], r["name"], r["unit"], float(r["qty"] or 0),
                            i if j == 0 else "", p.source if j == 0 else "",
                            row.quota, row.name, float(row.content), float(row.base),
-                           float(row.cost), float(p.cost) if j == 0 else "",
+                           float(row.norm), float(row.cost), float(p.cost) if j == 0 else "",
                            lo if j == 0 else "", hi if j == 0 else "",
                            p.confidence if j == 0 else ""])
     out_dir = os.path.join(project_dir, "out")

@@ -17,10 +17,11 @@ DB = r"D:\dsh\计价软件\out\sjms_quota.sqlite"
 class PlanRow:
     quota: str
     name: str
-    content: Decimal      # 含量（定额单位/清单单位）
+    content: Decimal      # 原始含量（定额单位/清单单位，用于算钱）
     base: Decimal         # 定额基价
     cost: Decimal         # 基价 × 含量 = 每清单单位直接费
     source: str
+    norm: Decimal = Decimal("1")   # 折算含量（物理量，仅用于合理性判断）
 
 
 @dataclass
@@ -38,7 +39,7 @@ class Plan:
         score = 0.5
         if len(self.rows) >= 2:
             score += 0.2
-        bad = [r for r in self.rows if not (0.0001 <= float(r.content) <= 10)]
+        bad = [r for r in self.rows if not (0.0001 <= float(r.norm) <= 10)]
         if bad:
             score -= 0.3
         if self.cost > 0:
@@ -87,7 +88,8 @@ def plans_for(code9: str, db: str = DB, limit_sources: int = 12) -> list[Plan]:
         src = r["来源文件"] or "?"
         plan = buckets.setdefault(src, Plan(source=src))
         plan.rows.append(PlanRow(quota=r["定额编号"], name=r["定额名称"] or "",
-                                 content=qty, base=base, cost=(base * qty).quantize(Decimal("0.01")),
+                                 content=qty, norm=norm,
+                                 base=base, cost=(base * qty).quantize(Decimal("0.01")),
                                  source=src))
     plans = [p for p in buckets.values() if p.rows]
     plans.sort(key=lambda p: (len(p.rows), str(p.cost)))

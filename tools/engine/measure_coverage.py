@@ -41,6 +41,16 @@ have = sum(1 for c in sample if plans_for(c))
 multi_s = sum(1 for c in sample if len(plans_for(c)) >= 2)
 sim_only = sum(1 for c in sample if not plans_for(c) and similar_bills(c, "", "", k=1))
 
+# 分层抽样：按章（前 4 位）各取 20 条，避免只测开头几章
+chapters = sorted({c[:4] for c in codes01})
+strat = []
+for ch in chapters:
+    cs = [c for c in codes01 if c.startswith(ch)][:20]
+    if not cs:
+        continue
+    h = sum(1 for c in cs if plans_for(c))
+    strat.append((ch, h, len(cs)))
+
 
 lines = [
     "# 覆盖统计（自动生成）",
@@ -79,6 +89,12 @@ lines = [
     f"- 其中 ≥2 套法：**{multi_s}** 条",
     f"- 无套法但有相似历史清单：**{sim_only}** 条"
     f"（{sim_only/len(sample):.1%}）",
+    "",
+    "### 分层抽样（按章各取 20 条）",
+    "",
+    "| 章 | 有套法 | 抽样 | 覆盖 |",
+    "|---|---|---|---|",
+] + ["| %s | %d | %d | %.0f%% |" % (ch, h, n, 100.0 * h / n) for ch, h, n in strat] + [
     "",
     "## 五、GBQ 工程清单（80 本）",
     "",

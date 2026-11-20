@@ -1257,6 +1257,13 @@ def cmd_export_pack(a):
     return 0
 
 
+def cmd_plan_gap(a):
+    """调用 engine/plan_gap.py 生成缺口清单。"""
+    import runpy
+    runpy.run_path(os.path.join(WS, "tools", "engine", "plan_gap.py"), run_name="__main__")
+    return 0
+
+
 def cmd_fee_trace(a):
     """取费追溯：把总造价拆到「基数 × 费率 = 金额」，每层标依据。"""
     import sys as _sys
@@ -2458,6 +2465,9 @@ def main():
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
     p.set_defaults(func=cmd_plan_price)
+
+    p = sub.add_parser("plan-gap", help="组价缺口清单（按章列出无历史套法的标准编码）")
+    p.set_defaults(func=cmd_plan_gap)
 
     p = sub.add_parser("fee-trace", help="取费追溯（基数×费率=金额）")
     p.add_argument("--dir", required=True); p.add_argument("--profession", default="建筑工程")
