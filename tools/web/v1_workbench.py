@@ -299,3 +299,249 @@ def list_bills(project_id: str):
         "status": project.status,
         "bills": bills,
     }
+
+
+def _load_payload(project_id: str) -> tuple[Path, dict]:
+    dest = _project_dir(project_id)
+    data = json.loads((dest / "project.json").read_text(encoding="utf-8"))
+    return dest, data
+
+
+def _rewrite(project_id: str, project: Project) -> None:
+    dest, data = _load_payload(project_id)
+    original = _project_from_payload(data)
+    if project.system_id != original.system_id:
+        raise HTTPException(400, "不允许在编辑中改计价体系")
+    project.status = "未组价"
+    data["project"] = _jsonable(asdict(project))
+    (dest / "project.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _find_bill(project: Project, bill_code: str):
+    for unit, section, bill in _iter_bills(project):
+        if bill.code == bill_code:
+            return unit, section, bill
+    raise HTTPException(404, "找不到该清单")
+
+
+def _bill_view(unit, section, bill) -> dict:
+    return {
+        "code": bill.code,
+        "name": bill.name,
+        "unit": bill.unit,
+        "qty": format(bill.qty, "f"),
+        "quotas": [
+            {
+                "no": q.no,
+                "name": q.name,
+                "unit": q.unit,
+                "qty": format(q.qty, "f"),
+            }
+            for q in bill.quotas
+        ],
+        "quota_status": "已挂" if bill.quotas else "缺套法",
+        "unit_name": unit.name,
+        "section_name": section.name,
+        "source_price": format(bill.price, "f"),
+        "source_amount": format(bill.amount, "f"),
+    }
+
+
+def _parse_quotas(raw) -> list[QuotaItem]:
+    if raw is None:
+        raise HTTPException(400, "缺少套法列表")
+    if not isinstance(raw, list):
+        raise HTTPException(400, "套法必须是列表")
+    out: list[QuotaItem] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise HTTPException(400, "套法条目格式不对")
+        no = str(item.get("no") or "").strip()
+        if not no:
+            raise HTTPException(400, "定额号不能为空")
+        qty_raw = item.get("qty")
+        if qty_raw is None or str(qty_raw).strip() == "":
+            raise HTTPException(400, "数量必须按提交值保存，不能缺省")
+        try:
+            qty = Decimal(str(qty_raw))
+        except Exception as exc:
+            raise HTTPException(400, "数量不是合法数字：%s" % qty_raw) from exc
+        out.append(
+            QuotaItem(
+                no=no,
+                name=str(item.get("name") or ""),
+                unit=str(item.get("unit") or ""),
+                qty=qty,
+                price=Decimal("0"),
+                amount=Decimal("0"),
+            )
+        )
+    return out
+
+
+def _guard_system(project: Project, system_id) -> None:
+    chosen = (system_id or "").strip()
+    if chosen and chosen != (project.system_id or ""):
+        raise HTTPException(
+            400,
+            "工程已绑定 %s，编辑时不能改成 %s" % (project.system_id, chosen),
+        )
+
+
+def _suggested_qty(content, bill_qty) -> str | None:
+    try:
+        qty = Decimal(str(content)) * Decimal(str(bill_qty))
+    except Exception:
+        return None
+    return format(qty, "f")
+
+
+def suggest_candidates(bill: BillItem) -> list[dict]:
+    """调用层适配：历史套法优先，其次相似清单已有套法，弱补缺才用 quota_match。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(no: str, name: str, qty: str | None, source: str, score, origin: str) -> None:
+        if not no or no in seen:
+            return
+        seen.add(no)
+        item = {
+            "no": no,
+            "name": name or "",
+            "source": source,
+            "score": score,
+            "origin": origin,
+        }
+        if qty is not None:
+            item["qty"] = qty
+        out.append(item)
+
+    try:
+        from tools.engine.plan_price import plans_for
+        plans = plans_for(bill.code)
+    except Exception:
+        plans = []
+    for plan in plans:
+        for row in plan.rows:
+            _add(
+                row.quota,
+                row.name,
+                _suggested_qty(row.content, bill.qty),
+                "历史套法：%s" % (plan.source or ""),
+                plan.confidence,
+                "plans_for",
+            )
+
+    if not any(c["origin"] == "plans_for" for c in out):
+        try:
+            from tools.engine.bill_similar import similar_bills
+            sims = similar_bills(bill.code, bill.name or "", bill.feature or "", k=5)
+        except Exception:
+            sims = []
+        for sim in sims:
+            try:
+                from tools.engine.plan_price import plans_for
+                splans = plans_for(sim.code)
+            except Exception:
+                splans = []
+            for plan in splans:
+                for row in plan.rows:
+                    _add(
+                        row.quota,
+                        row.name,
+                        _suggested_qty(row.content, bill.qty),
+                        "相似清单 %s %s（%s）" % (sim.code, sim.name, sim.source),
+                        sim.score,
+                        "similar_bills",
+                    )
+
+    if not out:
+        try:
+            from tools.engine.quota_match import suggest as qm_suggest
+            for no, score in qm_suggest(bill, k=5) or []:
+                _add(
+                    no,
+                    "",
+                    None,
+                    "非历史套法（名称相似，仅供参考）",
+                    score,
+                    "quota_match",
+                )
+        except Exception:
+            pass
+    return out
+
+
+@router.get("/api/v1/projects/{project_id}/bills/{bill_code}")
+def get_bill(project_id: str, bill_code: str):
+    project = _load(project_id)
+    unit, section, bill = _find_bill(project, bill_code)
+    body = _bill_view(unit, section, bill)
+    body["project_id"] = project_id
+    body["system_id"] = project.system_id
+    body["status"] = project.status
+    return body
+
+
+@router.put("/api/v1/projects/{project_id}/bills/{bill_code}/quotas")
+def put_bill_quotas(project_id: str, bill_code: str, body: dict):
+    """保存该清单套法。只更新工程数据，不自动组价，不改体系。"""
+    project = _load(project_id)
+    _guard_system(project, (body or {}).get("system_id"))
+    _unit, _section, bill = _find_bill(project, bill_code)
+    bill.quotas = _parse_quotas((body or {}).get("quotas"))
+    _rewrite(project_id, project)
+    project = _load(project_id)
+    unit, section, bill = _find_bill(project, bill_code)
+    view = _bill_view(unit, section, bill)
+    view["project_id"] = project_id
+    view["system_id"] = project.system_id
+    view["status"] = project.status
+    return view
+
+
+@router.get("/api/v1/projects/{project_id}/bills/{bill_code}/suggest")
+def suggest_bill(project_id: str, bill_code: str):
+    """返回候选套法。推荐本身不写入工程，确认前不能用于组价。"""
+    project = _load(project_id)
+    unit, section, bill = _find_bill(project, bill_code)
+    candidates = suggest_candidates(bill)
+    note = (
+        "参考不足"
+        if not candidates
+        else "以下为候选套法，须点确认后才写入；未确认不会用于组价。"
+    )
+    return {
+        "project_id": project_id,
+        "bill_code": bill.code,
+        "name": bill.name,
+        "system_id": project.system_id,
+        "quota_status": "已挂" if bill.quotas else "缺套法",
+        "candidates": candidates,
+        "note": note,
+    }
+
+
+@router.post("/api/v1/projects/{project_id}/bills/{bill_code}/confirm")
+def confirm_bill_quotas(project_id: str, bill_code: str, body: dict):
+    """把用户勾选的套法写入该清单。未勾选的候选不会写入。"""
+    return put_bill_quotas(project_id, bill_code, body or {})
+
+
+@router.post("/api/v1/projects/{project_id}/price")
+def price_preflight(project_id: str, body: dict):
+    """阶段 3 只检查已确认套法，不调用正式组价，不把未确认候选送去算价。"""
+    project = _load(project_id)
+    _guard_system(project, (body or {}).get("system_id"))
+    missing = [bill.code for _u, _s, bill in _iter_bills(project) if not bill.quotas]
+    return {
+        "project_id": project_id,
+        "system_id": project.system_id,
+        "status": project.status,
+        "missing": missing,
+        "note": "尚未正式组价。未挂或未确认的清单不会把候选定额送去算价。",
+    }
