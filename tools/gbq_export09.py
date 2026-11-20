@@ -232,7 +232,7 @@ def has_table09(xls_path):
 
 
 def collect_recent_xls(out_dir, minutes=5):
-    """GBQ 有时忽略我们设的目录，把文件写到默认 Documents\<工程名>；这里回收。"""
+    r"""GBQ 有时忽略我们设的目录，把文件写到默认 Documents\<工程名>；这里回收。"""
     import glob
     import shutil
     found = find_xls(out_dir)
@@ -278,18 +278,45 @@ def _close_options():
 
 
 def _open_excel_form():
+    """点「批量导出到 Excel」按钮（UIA 精确取矩形；坐标兜底 276,36）。"""
     rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
     if not rep:
         return None
     activate(rep)
-    for pt in ((330, 37), (300, 37), (360, 37), (330, 40)):
+    time.sleep(0.8)
+    pts = []
+    for d in _uia_items(rep):
+        try:
+            if (d.window_text() or "").strip() == "批量导出到Excel":
+                r = d.rectangle()
+                if r.width() > 0:
+                    pts.append(((r.left + r.right) // 2, (r.top + r.bottom) // 2))
+                    break
+        except Exception:
+            continue
+    pts += [(276, 36), (300, 36), (250, 36)]
+    for pt in pts:
         click(*pt, 1.5)
-        for _ in range(6):
+        for _ in range(8):
             xl = win32gui.FindWindow("TGBQ4ReportToExcelForm", None)
             if xl:
                 return xl
             time.sleep(0.5)
     return None
+
+
+def click_named(hwnd, name, pause=1.5):
+    """在窗体里按控件名找到矩形，用真实鼠标点中心（Delphi 按钮对 BM_CLICK 时灵时不灵）。"""
+    for d in _uia_items(hwnd):
+        try:
+            if (d.window_text() or "").strip() == name:
+                r = d.rectangle()
+                if r.width() > 0:
+                    click((r.left + r.right) // 2, (r.top + r.bottom) // 2, pause)
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def export_all(out_dir, combo_idx=0):
@@ -300,9 +327,10 @@ def export_all(out_dir, combo_idx=0):
     activate(xl)
     _close_options()
     set_report_type(xl, combo_idx)
-    click_child(xl, "全选")
+    l, t = win32gui.GetWindowRect(xl)[:2]
+    click(l + 511, t + 107, 1.5)          # 「全选」
     time.sleep(1.0)
-    click_child(xl, "导出选中表")
+    click(l + 511, t + 324, 2.0)          # 「导出选中表」
     h = None
     for _ in range(20):
         h = win32gui.FindWindow("#32770", "浏览文件夹")
@@ -311,7 +339,8 @@ def export_all(out_dir, combo_idx=0):
         time.sleep(0.5)
     if not h:
         _close_options()
-        click_child(xl, "导出选中表")
+        l2, t2 = win32gui.GetWindowRect(xl)[:2]
+        click(l2 + 511, t2 + 324, 2.0)
         for _ in range(20):
             h = win32gui.FindWindow("#32770", "浏览文件夹")
             if h:
