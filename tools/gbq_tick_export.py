@@ -10,8 +10,8 @@
 已验证的几何（1440p、GBQ4 最大化）：
 - 导出对话框 TGBQ4ReportToExcelForm 左上角 (1002,471)，尺寸 557×499
 - 复选框列 x = 左 + 363；行 1 中心 y = 上 + 107，行距 16
-- `全选` 按钮 (左+511, 上+107) 不可靠（点了不变真），改用逐行点复选框
-- `导出选中表` (左+511, 上+324)
+- 复选框列 x = 左+363；`导出选中表` 按钮 (左+459, 上+246)；`全选` (左+459, 上+107)
+- `全选` 按钮点了不生效，必须逐行点复选框
 """
 from __future__ import annotations
 
@@ -63,13 +63,26 @@ def main() -> int:
     time.sleep(0.6)
     left, top = win32gui.GetWindowRect(xl)[:2]
     print("对话框 %s 左上 (%d,%d)" % (xl, left, top))
+    click(left + 459, top + 131, 1.2)          # 全不选（清空既有勾选，避免重复点变反选）
     for r in rows:
         click(left + 363, row_y(top, r))
         print("  勾选第 %d 行 y=%d" % (r, row_y(top, r)))
     if dry:
         print("dry：已勾选，未导出")
         return 0
-    click(left + 511, top + 324, 2.0)          # 导出选中表
+    btn_ok = None
+    try:
+        from pywinauto import Application
+        w = Application(backend="uia").connect(handle=xl, timeout=8).window(handle=xl)
+        for d in w.descendants():
+            if (d.window_text() or "").strip() == "导出选中表":
+                r = d.rectangle()
+                if r.width() > 0:
+                    btn_ok = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                    break
+    except Exception:
+        pass
+    click(*(btn_ok or (left + 498, top + 268)), 2.5)   # 导出选中表
     h = None
     for _ in range(20):
         h = win32gui.FindWindow(BROWSE, "浏览文件夹")
@@ -90,9 +103,16 @@ def main() -> int:
             btn = x
 
     win32gui.EnumChildWindows(h, cb, None)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)          # SHBrowseForFolder 只认已存在目录
     if out_dir and edit:
         win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, out_dir)
-        time.sleep(0.5)
+        time.sleep(0.6)
+        win32gui.SendMessage(h, win32con.WM_COMMAND, 1, btn)
+        time.sleep(2.0)
+        if win32gui.FindWindow(BROWSE, "浏览文件夹"):
+            win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")
+            time.sleep(0.4)
     if btn:
         win32gui.PostMessage(btn, win32con.BM_CLICK, 0, 0)
     time.sleep(10)
