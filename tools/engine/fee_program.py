@@ -34,6 +34,7 @@ OUT = os.path.join(WS, "out")
 FEE_CSV_2004 = os.path.join(OUT, "取费程序_江西2004.csv")
 RATES_2017 = os.path.join(OUT, "rates_2017.json")
 D0 = Decimal("0.01")
+D6 = Decimal("0.000001")
 ZERO = Decimal("0")
 
 
@@ -43,6 +44,11 @@ class FeeProgramError(ValueError):
 
 def q2(x: Decimal) -> Decimal:
     return Decimal(x).quantize(D0, rounding=ROUND_HALF_UP)
+
+
+def q6(x: Decimal) -> Decimal:
+    """量（不是钱）用 6 位收口：2 位会把 0.001 定额单位抹成 0（2026-11-19 实测的静默归零）。"""
+    return Decimal(x).quantize(D6, rounding=ROUND_HALF_UP)
 
 
 # ---------------------------------------------------------------- 表达式求值
@@ -179,7 +185,9 @@ class FeeProgram:
 class FeeOutcome:
     fee: dict[str, Decimal] = field(default_factory=dict)
     total_key: str = ""
+    total_expr: str = ""          # 总造价行的 base 原文（恒等式依据，见 pricing.check）
     missing_items: list[str] = field(default_factory=list)
+    empty_row_items: list[str] = field(default_factory=list)
     zero_assumed: list[str] = field(default_factory=list)
     program_id: str = ""
     source: str = ""
@@ -309,8 +317,10 @@ def load_rates_2017(profession: str) -> dict[str, Decimal]:
     return rates
 
 
-def program_2017(rates: dict[str, Decimal], labor: Decimal, machine: Decimal) -> FeeOutcome:
-    """2017 费用定额：措施按定额人工费，规费按定额人工费+定额机械费，税金 9%（一般计税）。"""
+def program_2017(rates: dict[str, Decimal], labor: Decimal, machine: Decimal,
+                 material: Decimal = ZERO) -> FeeOutcome:
+    """2017 费用定额：措施按定额人工费，规费按定额人工费+定额机械费，税金 9%（一般计税）。
+    分部分项 = 人工+材料+机械+管理费+利润；材料缺省为 0，兼容旧调用。"""
     missing: list[str] = []
     need = ("安全文明环保费", "临时设施费", "其他总价措施费", "企业管理费", "利润",
             "社会保险费", "住房公积金", "工程排污费")
@@ -322,7 +332,7 @@ def program_2017(rates: dict[str, Decimal], labor: Decimal, machine: Decimal) ->
                               ("安全文明环保费", "临时设施费", "其他总价措施费")), ZERO) / 100)
     guanli = q2(base_cs * rates.get("企业管理费", ZERO) / 100)
     lirun = q2(base_cs * rates.get("利润", ZERO) / 100)
-    fenbu = q2(labor + machine + guanli + lirun)      # 分部分项综合单价口径（人材机+管理+利润）
+    fenbu = q2(labor + material + machine + guanli + lirun)  # 人材机+管理+利润
     guifei = q2((labor + machine) * sum(
         (rates.get(k, ZERO) for k in ("社会保险费", "住房公积金", "工程排污费")), ZERO) / 100)
     qita = ZERO
