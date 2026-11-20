@@ -149,6 +149,96 @@ def open_report():
     return False
 
 
+def _uia_items(hwnd):
+    from pywinauto import Application
+    app = Application(backend="uia").connect(handle=hwnd, timeout=8)
+    return app.window(handle=hwnd).descendants()
+
+
+def _dblclick(x, y):
+    win32api.SetCursorPos((int(x), int(y)))
+    time.sleep(0.25)
+    for _ in range(2):
+        win32api.mouse_event(2, 0, 0, 0, 0)
+        win32api.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(0.12)
+    time.sleep(1.5)
+
+
+def expand_report_nodes():
+    """展开「投标方 / 招标控制价」节点（双击节点文字才有效）。"""
+    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
+    if not rep:
+        return 0
+    activate(rep)
+    n = 0
+    for d in _uia_items(rep):
+        try:
+            nm = (d.window_text() or "").strip()
+            r = d.rectangle()
+        except Exception:
+            continue
+        if nm in ("投标方", "招标控制价") and r.width() > 0:
+            _dblclick((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+            n += 1
+    return n
+
+
+def tick_tree_items(want=("表-08", "表-09")):
+    """勾选可见的 表-08/表-09（UIA 取行矩形，点复选框列）。"""
+    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
+    if not rep:
+        return 0
+    activate(rep)
+    n = 0
+    for d in _uia_items(rep):
+        try:
+            nm = (d.window_text() or "").strip()
+            r = d.rectangle()
+        except Exception:
+            continue
+        if r.width() == 0 or not nm.startswith(want):
+            continue
+        try:
+            if d.get_toggle_state() == 1:
+                continue
+        except Exception:
+            pass
+        click(r.left - 36, (r.top + r.bottom) // 2, 0.7)
+        n += 1
+    time.sleep(1.0)
+    return n
+
+
+def set_report_type(xl, idx):
+    combo = None
+    def cb(x, _):
+        nonlocal combo
+        if win32gui.GetClassName(x) == "TComboBox":
+            combo = x
+    win32gui.EnumChildWindows(xl, cb, None)
+    if combo:
+        win32gui.SendMessage(combo, win32con.CB_SETCURSEL, idx, 0)
+        time.sleep(0.8)
+    return combo
+
+
+def has_table09(xls_path):
+    try:
+        import xlrd
+        return any("表-09" in n for n in xlrd.open_workbook(xls_path).sheet_names())
+    except Exception:
+        return False
+
+
+def find_xls(out_dir):
+    for root, _d, files in os.walk(out_dir):
+        for f in files:
+            if f.lower().endswith(".xls"):
+                return os.path.join(root, f)
+    return None
+
+
 def export_all(out_dir, combo_idx=0):
     rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
     if not rep:
@@ -196,7 +286,7 @@ def main() -> int:
     for attempt in range(1, 4):
         subprocess.run(["taskkill", "/IM", "GBQ4.exe", "/F"], capture_output=True)
         if attempt == 1:
-            pass  # quiet_shell disabled for debug
+            print("最小化抢焦点窗口:", quiet_shell())
         time.sleep(2)
         subprocess.Popen([GBQ4, src])
         ok_open = handle_dialogs(time.time() + 120)
@@ -207,14 +297,33 @@ def main() -> int:
     if not ok_open:
         print("FAIL 未能打开工程（已重试 3 次）")
         return 1
-    print("工程已打开:", win32gui.GetWindowText(win32gui.FindWindow("TGBQ4MainForm", None))[:50])
+    _main = win32gui.FindWindow("TGBQ4MainForm", None)
+    try:
+        win32gui.ShowWindow(_main, win32con.SW_RESTORE)
+        time.sleep(0.5)
+        win32gui.PostMessage(_main, win32con.WM_SYSCOMMAND, win32con.SC_MAXIMIZE, 0)
+        time.sleep(2.0)
+        if win32gui.GetWindowRect(_main)[2] < 1500:
+            win32gui.SetWindowPos(_main, 0, -8, -8, 2576, 1416, 0x0040)
+            time.sleep(1.5)
+    except Exception as exc:
+        print("最大化失败", exc)
+    print("工程已打开:", win32gui.GetWindowText(_main)[:50],
+          win32gui.GetWindowRect(_main))
     if not open_report():
         print("FAIL 未找到报表按钮")
         return 1
     print("报表窗体:", bool(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)))
-    nodes = [d.window_text().strip() for d in _uia_items(win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None))
-             if d.rectangle().width() > 0]
-    if not any(n in ("投标方", "招标控制价") for n in nodes):
+    rep = win32gui.FindWindow("TGBQ4JobReportBatchPreviewForm", None)
+    has_node = False
+    for _ in range(10):
+        names = [(d.window_text() or "").strip() for d in _uia_items(rep)
+                 if d.rectangle().width() > 0]
+        if any(n in ("投标方", "招标控制价") for n in names):
+            has_node = True
+            break
+        time.sleep(1.0)
+    if not has_node:
         print("SKIP 该工程报表树无投标方/招标控制价节点（无表-09）")
         return 2
     print("展开节点:", expand_report_nodes())
