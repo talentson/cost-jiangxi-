@@ -106,3 +106,14 @@ def test_import_unpriced_reports_no_total():
     d = r.json()
     assert d["total"] is None
     assert "未组价" in d["note"]
+
+
+def test_delete_project_moves_to_trash():
+    r = c.post("/api/import", files={"file": ("临时删除样本.xls",
+               (ROOT / "samples" / "导出" / "t09_auto" / "19#楼室外钢梯" / "19#楼室外钢梯.xls").open("rb"),
+               "application/vnd.ms-excel")}, data={"name": "待删样本"})
+    pid = r.json()["id"]
+    d = c.delete(f"/api/projects/{pid}")
+    assert d.status_code == 200
+    assert "_trash" in d.json()["moved_to"]
+    assert pid not in [p["id"] for p in c.get("/api/projects").json()]

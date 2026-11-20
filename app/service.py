@@ -87,6 +87,19 @@ def export(pid: str) -> str:
     return export_pack(os.path.join(ROOT, pid))
 
 
+def delete_project(pid: str) -> dict:
+    """非破坏性删除：移到 out/_trash/<pid>_<时间戳>，可手工恢复。"""
+    import datetime
+    src = os.path.join(ROOT, pid)
+    if not os.path.isdir(src):
+        raise FileNotFoundError(pid)
+    trash = os.path.join(ROOT, "_trash")
+    os.makedirs(trash, exist_ok=True)
+    dest = os.path.join(trash, "%s_%s" % (pid, datetime.datetime.now().strftime("%Y%m%d_%H%M%S")))
+    shutil.move(src, dest)
+    return {"moved_to": dest}
+
+
 def fee_trace(pid: str, profession: str = "建筑工程") -> dict:
     return _fee_trace(os.path.join(ROOT, pid), profession)
 

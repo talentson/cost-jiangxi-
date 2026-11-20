@@ -42,8 +42,10 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 let cur=null;
 async function j(u){const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json()}
 async function loadProjects(){const ps=await j('/api/projects');document.getElementById('projects').innerHTML=
- ps.map(p=>'<div class="item" data-id="'+p.id+'">'+p.name+'<span class="muted"> · '+p.bills+' 条</span></div>').join('');
- [...document.querySelectorAll('.item')].forEach(el=>el.onclick=()=>loadProject(el.dataset.id,p=p))}
+ ps.map(p=>'<div class="item" data-id="'+p.id+'">'+p.name+'<span class="muted"> · '+p.bills+' 条</span><span class="del" data-id="'+p.id+'" title="删除" style="float:right;color:#b3261e;cursor:pointer">×</span></div>').join('');
+ [...document.querySelectorAll('.item')].forEach(el=>el.onclick=()=>loadProject(el.dataset.id));
+ [...document.querySelectorAll('.del')].forEach(el=>el.onclick=async(ev)=>{ev.stopPropagation();if(!confirm('删除工程 '+el.dataset.id+'？'))return;
+  await fetch('/api/projects/'+el.dataset.id,{method:'DELETE'});loadProjects()})}
 async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bills');
  document.getElementById('bh').textContent='清单（'+bs.length+' 条）';
  document.getElementById('rows').innerHTML=bs.map((b,i)=>'<tr data-code="'+b.code+'"><td>'+b.code+'</td><td>'+b.name+'</td><td>'+b.unit+'</td><td>'+(b.qty??'—')+'</td><td>'+(b.amount||'—')+'</td></tr>').join('');
@@ -137,6 +139,16 @@ def audit_page() -> str:
 def api_audit(send: str, audit: str):
     try:
         return service.audit_compare(send, audit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/projects/{pid}")
+def api_delete_project(pid: str):
+    try:
+        return service.delete_project(pid)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="工程不存在")
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
