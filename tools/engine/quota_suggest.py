@@ -35,6 +35,16 @@ CHAPTER_HINT = {
     "0105": ("A4",), "0106": ("A6",), "0107": ("A7",),
 }
 
+ALIAS = {
+    "一般抹灰": "抹灰", "墙面抹灰": "抹灰面", "天棚抹灰": "天棚抹灰",
+    "楼地面": "地面", "块料楼地面": "块料地面", "踢脚线": "踢脚",
+    "油漆": "刷漆", "涂料": "刷涂料", "喷刷涂料": "刷涂料",
+    "吊顶天棚": "天棚吊顶", "木门": "木门", "金属门": "金属门",
+    "衬里": "衬里", "防腐": "防腐", "保温": "保温", "隔热": "保温",
+}
+
+NEGATIVE = ("清除", "拆除", "剔凿", "修补", "运输", "运距")
+
 NOISE = re.compile(r"[（）()【】\[\]，,。;；:：、/\-—\s]|以内|以上|不大于|不小于")
 
 
@@ -73,7 +83,11 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         rows = con.execute(sql, args).fetchall()
     finally:
         con.close()
-    want = _tokens(name + " " + feature)
+    _expanded = name or ""
+    for _a, _b in ALIAS.items():
+        if _a in _expanded:
+            _expanded += " " + _b
+    want = _tokens(_expanded + " " + feature)
     if not want:
         return []
     try:
@@ -91,18 +105,22 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         t = NOISE.sub("", t or "")
         return {t[i:i + 2] for i in range(len(t) - 1)} or {t}
 
-    want_bg = bigrams(name or "")
+    want_bg = bigrams(_expanded)
 
     def scorer(t: str, unit: str) -> float:
         if not readable(t):
             return 0.0
-        base = max(fuzz.token_set_ratio(name or "", t),
-                   fuzz.partial_ratio(name or "", t)) if fuzz else 60.0
+        base = max(fuzz.token_set_ratio(_expanded, t),
+                   fuzz.partial_ratio(_expanded, t)) if fuzz else 60.0
         hit = sum(1 for w in want if w in t) / max(len(want), 1)
         bg = want_bg & bigrams(t)
         bg_score = len(bg) / max(len(want_bg), 1)
         unit_bonus = 10.0 if unit and unit == unit_hint else 0.0
-        return base * 0.45 + hit * 25 + bg_score * 20 + unit_bonus
+        penalty = 0.0
+        for w in NEGATIVE:
+            if w in t and w not in (name or ""):
+                penalty += 12.0
+        return max(0.0, base * 0.45 + hit * 25 + bg_score * 20 + unit_bonus - penalty)
 
     cands = [Suggest(q[0], q[1] or "", q[2] or "", float(q[3] or 0),
                      round(scorer(q[1] or "", q[2] or ""), 1)) for q in rows]
