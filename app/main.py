@@ -32,6 +32,7 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 <header><b>计价工作台</b><span id="hdr" class="muted"></span>
 <input id="up" type="file" accept=".xlsx,.xls" style="margin-left:12px">
 <button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
+<button id="sum" style="padding:6px 12px;border:0;border-radius:6px;background:#334155;color:#fff;cursor:pointer">体检汇总</button>
 <button id="pipe" style="padding:6px 12px;border:0;border-radius:6px;background:#b45309;color:#fff;cursor:pointer">一键计价导出</button>
 <button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
 <button id="exp" style="padding:6px 12px;border:0;border-radius:6px;background:#3b82f6;color:#fff;cursor:pointer">一键导出</button></header>
@@ -61,6 +62,10 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){alert('导入失败：'+d.detail);return}
  document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id+(d.total?('｜总造价 '+d.total):('｜'+ (d.note||'未计价')));loadProjects()};
+document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
+ let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';
+ for(const k in r.by_rule){h+='<tr><td>'+k+'</td><td>'+r.by_rule[k]+'</td></tr>'}
+ h+='</tbody></table>';document.getElementById('plans').innerHTML=h};
 document.getElementById('pipe').onclick=async()=>{if(!cur)return;
  const r=await fetch('/api/projects/'+cur+'/pipeline?formats=xlsx,ods,pdf',{method:'POST'});
  const d=await r.json();document.getElementById('hdr').textContent='总造价 '+d.total+'｜产物 '+d.files.length+' 个：'+d.files.map(f=>f.split('\\').pop()).join('、')};
@@ -167,6 +172,23 @@ def api_pipeline(pid: str, profession: str = "建筑工程", formats: str = "xls
     try:
         fmts = tuple(x.strip() for x in formats.split(",") if x.strip())
         return service.pipeline(pid, profession, fmts)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/check-summary")
+def api_check_summary(pid: str):
+    try:
+        return service.check_summary(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audit/export-formats")
+def api_audit_export_formats(send: str, audit: str, formats: str = "xlsx"):
+    try:
+        fmts = tuple(x.strip() for x in formats.split(",") if x.strip())
+        return service.audit_export_formats(send, audit, fmts)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

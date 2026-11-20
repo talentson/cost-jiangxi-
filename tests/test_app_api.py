@@ -117,3 +117,24 @@ def test_delete_project_moves_to_trash():
     assert d.status_code == 200
     assert "_trash" in d.json()["moved_to"]
     assert pid not in [p["id"] for p in c.get("/api/projects").json()]
+
+
+def test_check_summary_by_rule():
+    _skip_if_missing()
+    r = c.get(f"/api/projects/{DEMO}/check-summary").json()
+    assert r["total"] == 58
+    assert r["issues"] >= 0
+    assert isinstance(r["by_rule"], dict)
+    if r["by_rule"]:
+        assert r["issues"] == sum(r["by_rule"].values())
+
+
+def test_audit_export_formats_pdf():
+    _skip_if_missing()
+    if not Path(r"C:\Program Files\LibreOffice\program\soffice.exe").is_file():
+        pytest.skip("缺 LibreOffice")
+    r = c.post("/api/audit/export-formats",
+               params={"send": DEMO, "audit": DEMO, "formats": "xlsx,pdf"})
+    assert r.status_code == 200, r.text
+    exts = {Path(f).suffix for f in r.json()["files"]}
+    assert {".xlsx", ".pdf"} <= exts

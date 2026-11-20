@@ -83,6 +83,35 @@ def check(pid: str) -> dict:
                         "message": f.message} for f in rep.findings]}
 
 
+def check_summary(pid: str) -> dict:
+    """体检汇总：按规则号计数 + 按专业计数，供界面概览。"""
+    con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    try:
+        rep = check_db(con)
+    finally:
+        con.close()
+    by_rule: dict[str, int] = {}
+    for f in rep.findings:
+        by_rule[f.rule] = by_rule.get(f.rule, 0) + 1
+    return {"total": rep.total, "issues": len(rep.findings),
+            "by_rule": dict(sorted(by_rule.items(), key=lambda kv: -kv[1]))}
+
+
+def audit_export_formats(send_id: str, audit_id: str, formats: tuple[str, ...] = ("xlsx",)) -> dict:
+    """审减表：xlsx 必出，另可按需转 ods/pdf。"""
+    xlsx = export_audit_xlsx(os.path.join(ROOT, send_id), os.path.join(ROOT, audit_id))
+    outs = [xlsx]
+    for fmt in ("ods", "pdf"):
+        if fmt not in formats:
+            continue
+        subprocess.run([SOFFICE, "--headless", "--convert-to", fmt, "--outdir",
+                        os.path.dirname(xlsx), xlsx], capture_output=True, timeout=180)
+        cand = os.path.splitext(xlsx)[0] + "." + fmt
+        if os.path.isfile(cand):
+            outs.append(cand)
+    return {"files": outs}
+
+
 def export(pid: str) -> str:
     return export_pack(os.path.join(ROOT, pid))
 

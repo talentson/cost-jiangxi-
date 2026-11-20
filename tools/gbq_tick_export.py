@@ -63,7 +63,25 @@ def main() -> int:
     time.sleep(0.6)
     left, top = win32gui.GetWindowRect(xl)[:2]
     print("对话框 %s 左上 (%d,%d)" % (xl, left, top))
-    click(left + 459, top + 131, 1.2)          # 全不选（清空既有勾选，避免重复点变反选）
+    # 优先「全选」（幂等：不会把已勾的取消）；找不到再逐行点
+    allbtn = None
+    try:
+        from pywinauto import Application
+        w = Application(backend="uia").connect(handle=xl, timeout=8).window(handle=xl)
+        for d in w.descendants():
+            if (d.window_text() or "").strip() == "全选":
+                r = d.rectangle()
+                if r.width() > 0:
+                    allbtn = ((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+                    break
+    except Exception:
+        pass
+    if allbtn:
+        click(*allbtn, 1.5)
+        print("  已点全选")
+        rows = ()
+    else:
+        click(left + 459, top + 131, 1.2)
     for r in rows:
         click(left + 363, row_y(top, r))
         print("  勾选第 %d 行 y=%d" % (r, row_y(top, r)))
