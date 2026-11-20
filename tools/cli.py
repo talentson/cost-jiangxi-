@@ -1251,7 +1251,8 @@ def cmd_export_pack(a):
     if _ws not in _sys.path:
         _sys.path.insert(0, _ws)
     from tools.engine.export_pack import export_pack
-    out = export_pack(a.dir, a.out or None)
+    sheets = tuple(x.strip() for x in (a.sheets or "清单,组价方案,体检,取费依据").split(",") if x.strip())
+    out = export_pack(a.dir, a.out or None, sheets=sheets, profession=a.profession)
     print("EXPORT_PACK=" + out)
     return 0
 
@@ -2447,8 +2448,11 @@ def main():
                    help="显式演示：生成固定合成样例 XML（文件名带「演示合成」，非交付件）")
     p.set_defaults(func=cmd_export_xml)
 
-    p = sub.add_parser("export-pack", help="一键导出包（清单+方案+体检）")
+    p = sub.add_parser("export-pack", help="一键导出包（可选用哪些表）")
     p.add_argument("--dir", required=True); p.add_argument("--out", default="")
+    p.add_argument("--sheets", default="清单,组价方案,体检,取费依据",
+                   help="逗号分隔：清单,组价方案,体检,取费依据")
+    p.add_argument("--profession", default="建筑工程")
     p.set_defaults(func=cmd_export_pack)
 
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")

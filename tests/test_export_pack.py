@@ -33,3 +33,11 @@ def test_export_pack_has_three_sheets(tmp_path):
     ws = wb["清单"]
     assert ws.max_row == 3  # 表头 + 2 条清单
     assert wb["组价方案"].max_row >= 2
+
+
+def test_export_pack_sheet_subset(tmp_path):
+    """只出指定表：清单 + 取费依据。"""
+    d = _mk(tmp_path)
+    out = export_pack(str(d), sheets=("清单", "取费依据"), profession="建筑工程")
+    wb = openpyxl.load_workbook(out)
+    assert wb.sheetnames == ["清单", "取费依据"], wb.sheetnames
