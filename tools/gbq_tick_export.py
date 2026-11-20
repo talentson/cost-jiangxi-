@@ -114,7 +114,10 @@ def main() -> int:
             win32gui.SendMessage(edit, win32con.WM_SETTEXT, 0, "")
             time.sleep(0.4)
     if btn:
-        win32gui.PostMessage(btn, win32con.BM_CLICK, 0, 0)
+        try:
+            win32gui.PostMessage(btn, win32con.BM_CLICK, 0, 0)
+        except Exception:
+            pass          # 目录对话框可能已被 IDOK 关闭，句柄失效属正常
     time.sleep(10)
     t = win32gui.FindWindow(BROWSE, "提示")
     if t:
