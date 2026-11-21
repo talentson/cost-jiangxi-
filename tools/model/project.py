@@ -2,6 +2,7 @@
 """工程模型：Project → Unit → Section → BillItem → QuotaItem。
 
 口径：金额一律 Decimal；层级关系保持"清单挂多定额"（换/配比不拍平）。
+Project 可绑定计价体系（system_id），但不在模型里做组价。
 """
 from __future__ import annotations
 
@@ -57,6 +58,9 @@ class Project:
 
     name: str
     units: list[Unit] = field(default_factory=list)
+    system_id: str | None = None
+    contract_type: str | None = None
+    status: str | None = None
 
     def total(self) -> Decimal:
         """全部清单合价之和（Decimal，不经 float）。"""

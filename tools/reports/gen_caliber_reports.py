@@ -315,7 +315,10 @@ def rows_t10(cal, d, h):
     if not rows:
         rows.append(["（本轮无单价调整）"] + [""] * (len(h) - 1))
     elif cal == "2013":
-        tot = money(sum((x["reduce_price"] * x["qty_to"] for x in price_rows), D(0)))
+        # 合计口径 A：逐项（单价 × 数量）先取 2 位再求和，与表-04 同口径。
+        # 原写法是「全精度累加后取整」＝口径 B，两者在个别数据上会差几分钱；
+        # Chief 2026-11-19 定：凡报合计必须标口径，且本组统一走 A。
+        tot = money(sum((money(x["reduce_price"] * x["qty_to"]) for x in price_rows), D(0)))
         rows.append(["", "", "核减单价×审定工程量 合计", "", "", tot, "", "", ""])
         exp.append(fm(tot))
     else:
@@ -1009,6 +1012,10 @@ def foot_lines(cal, key, h, n_money, n_pending=0):
                      "Decimal 两位四舍五入；无手抄数字。")
         lines.append("同源自检：本表 %d 处金额取自 caliber_data.json（sha256 前 8 位 %s），"
                      "回读差 0.00；出件级别=%s。" % (n_money, h, c["issue_level"]))
+        # 合计口径声明（Chief 2026-11-19 定）：只写「合计」不标 A/B 不算证据。
+        lines.append("合计口径：A —— 逐项（单价×数量）各取 2 位后再求和，与表-04 同口径；"
+                     "不是全精度累加后一次取整（口径 B）。两种口径在个别数据上会差几分钱，"
+                     "跨表比较前必须先确认对方用哪种。")
     else:
         lines.append("2024 口径：九册费率与计量单位待核实，金额列一律「待核实」，"
                      "本表只出结构，不得作为审定依据（不出审定件）。")

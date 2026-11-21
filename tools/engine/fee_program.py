@@ -26,8 +26,11 @@ import csv
 import io
 import json
 import os
+import sqlite3
 from dataclasses import dataclass, field
 from decimal import Decimal, ROUND_HALF_UP
+
+from tools.engine.errors import PricingError
 
 WS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(WS, "out")
@@ -38,8 +41,20 @@ D6 = Decimal("0.000001")
 ZERO = Decimal("0")
 
 
-class FeeProgramError(ValueError):
+class FeeProgramError(PricingError):
     """取费程序不可用（文件缺失、专业无程序、公式无法解析）。"""
+
+    cause = "fee_program"
+
+
+class RateMissingError(FeeProgramError):
+    """费率缺源：费率文件/费率表里没有该专业（不是映射缺失，也不是混体系）。
+
+    单独成类（外援 D3，2026-11-19）：出件层要按病因分文案，
+    靠中文串猜会在改文案时静默失效。
+    """
+
+    cause = "rate_missing"
 
 
 def q2(x: Decimal) -> Decimal:
@@ -185,9 +200,12 @@ class FeeProgram:
 class FeeOutcome:
     fee: dict[str, Decimal] = field(default_factory=dict)
     total_key: str = ""
-    total_expr: str = ""          # 总造价行的 base 原文（恒等式依据，见 pricing.check）
+    total_expr: str = ""          # 总造价行的 base **原文**（恒等式的依据，见 pricing.check）
     missing_items: list[str] = field(default_factory=list)
     empty_row_items: list[str] = field(default_factory=list)
+    # ↑ 与 missing_items 同源的那部分**源件空行**（程序里 rate=None 且 base=''）。
+    #   Chief 2026-11-19 裁决：这是源件本来就没有的项（市政/园林的「其他组织措施项目费」
+    #   「工程排污费、其他规费」），按 0 计、要披露，但**不算缺源**、不据此拒出数。
     zero_assumed: list[str] = field(default_factory=list)
     program_id: str = ""
     source: str = ""
@@ -215,12 +233,25 @@ def _ratio(v: str) -> Decimal | None:
 # 工料法是基价法直接费口径，A/B/C 由引擎按定额基价给出，不在程序里重算。
 INPUT_CODES_2004 = ("A", "A1", "B", "B1", "C")
 
+# 造价行的名称在 181 个费用文件里**不统一**（2026-11-18 实测）：
+#   工程造价 17 个程序 ｜ 总造价 27 ｜ 工程总造价 25 ｜ 无造价行 112（分包费/估价项目类，本就不完整）
+# 旧写法只认 `name.startswith("总造价")`，于是 市政建筑/市政安装/园林绿化/装饰/安装
+# 这 5 个专业 × 2 种计税 = 16 个组合**根本组不了价**（报「缺总造价行」）。按含义取，不按字面。
+TOTAL_WORDS_2004 = ("总造价", "工程造价")
+
 
 def _rows_2004() -> list[dict]:
     if not os.path.isfile(FEE_CSV_2004):
-        raise FeeProgramError("缺少 2004 取费程序：%s（不得改用 2017 费率）" % FEE_CSV_2004)
+        raise RateMissingError("缺少 2004 取费程序：%s（不得改用 2017 费率）" % FEE_CSV_2004)
     with io.open(FEE_CSV_2004, encoding="utf-8-sig", newline="") as f:
         return list(csv.DictReader(f))
+
+
+def _summary_steps(rows: list[dict], file_key: str) -> list:
+    """该费用文件的 Summary 行里**有 CostCode** 的那些（空串行不是可执行步骤）。"""
+    return [r for r in rows
+            if _clean(r["__file"]) == file_key and _clean(r["__table"]) == "Summary"
+            and _clean(r["CostCode"])]
 
 
 def pick_2004_file(profession: str, rows: list[dict] | None = None,
@@ -232,12 +263,21 @@ def pick_2004_file(profession: str, rows: list[dict] | None = None,
     """
     rows = rows if rows is not None else _rows_2004()
     prefix = "定额计价工料法__费用文件__%s__13清单04定额__" % tax_method
-    files = sorted({_clean(r["__file"]) for r in rows if _clean(r["__file"]).startswith(prefix)})
-    if not files:
+    all_files = sorted({_clean(r["__file"]) for r in rows
+                        if _clean(r["__file"]).startswith(prefix)})
+    if not all_files:
         raise FeeProgramError(
             "2004 取费程序里没有「%s」这一族（共 %d 个程序）；不得改用 2017 费率。"
             % (prefix, len({_clean(r["__file"]) for r in rows})))
-    exact = [f for f in files if f.rsplit("__", 1)[-1].split(".")[0] == profession]
+    # **可解析的文件**才有资格当候选：`多专业汇总.FY` 的 Summary 行 CostCode/Output 原文都是空串，
+    # 选它会报「没有 Summary 行」，把「专业名不认识」伪装成「文件坏」。
+    files = [f for f in all_files if _summary_steps(rows, f)]
+    if not files:
+        raise FeeProgramError(
+            "2004 取费程序里 %s 这一族没有任何可解析的 Summary 行；候选：%s"
+            % (prefix, "；".join(all_files)))
+    stem = lambda f: f.rsplit("__", 1)[-1].split(".")[0]      # noqa: E731
+    exact = [f for f in files if stem(f) == profession]
     if exact:
         return exact[0]
     try:
@@ -246,14 +286,16 @@ def pick_2004_file(profession: str, rows: list[dict] | None = None,
         BASE_ALIAS = {}
     names = BASE_ALIAS.get(profession, [profession])
     for name in names:
-        hit = [f for f in files if f.rsplit("__", 1)[-1].split(".")[0] == name]
+        hit = [f for f in files if stem(f) == name]
         if hit:
             return hit[0]
     multi = [f for f in files if "多专业汇总" in f]
     if multi:
         return multi[0]
     raise FeeProgramError(
-        "2004 取费程序里没有专业「%s」的费用文件；候选：%s" % (profession, "；".join(files)))
+        "2004 取费程序里没有专业「%s」的费用文件（不是文件坏，是专业名不在表里）；"
+        "本族可用的专业：%s"
+        % (profession, "；".join(sorted({stem(f) for f in files}))))
 
 
 def load_program_2004(profession: str, tax_method: str = "一般计税") -> FeeProgram:
@@ -275,9 +317,11 @@ def load_program_2004(profession: str, tax_method: str = "一般计税") -> FeeP
         ))
     if not steps:
         raise FeeProgramError("2004 费用文件 %s 没有 Summary 行" % file_key)
-    totals = [s.code for s in steps if s.name.startswith("总造价")]
+    totals = [s.code for s in steps if any(w in s.name for w in TOTAL_WORDS_2004)]
     if not totals:
-        raise FeeProgramError("2004 费用文件 %s 缺「总造价」行，无法闭合" % file_key)
+        raise FeeProgramError(
+            "2004 费用文件 %s 没有造价行（该文件可能是分包费/估价项目类，不是完整取费程序；"
+            "也可能是新出现的行名——先看文件里带「造价」的行）" % file_key)
     return FeeProgram(
         program_id="jx-2004-fee",
         series="江西2004序列定额",
@@ -290,6 +334,233 @@ def load_program_2004(profession: str, tax_method: str = "一般计税") -> FeeP
     )
 
 
+# ---------------------------------------------------------------- 2004 序列级费率对账
+# 序列级费率表落 `out\gld_derived.sqlite`（引擎自有派生库），由
+# `tools\engine\load_fee_rate_2004.py` 从数据侧抽取产物装载。
+RATE_DB_2004 = os.path.join(OUT, "gld_derived.sqlite")
+
+# 程序行名 → 字典费率名。**带依据**：这些别名是实测同值（2026-11-18 建筑工程/一类工程），
+# 不是猜的。名字对不上不代表数字不同，但也不许悄悄跳过——没映射上的会进 `unmapped`。
+RATE_ALIAS_2004 = {
+    "企业管理费(含税)": "管理费",
+    "企业管理费（含税）": "管理费",
+    "企业管理费": "管理费",                 # 简易计税里 F 行就叫「企业管理费」
+    "临时设施费明细": "临时设施费",
+    "夜间施工等六项费明细": "夜间施工等六项费",
+    "危险作业意外伤害保险": "危险作业意外伤害险",
+    "环保、文明、安全施工费明细": "环保文明施工费",
+    "环保、文明、安全施工费": "环保文明施工费",     # 简易计税里 I 行没有「明细」后缀
+    "增值税（销项税额)": "销项税额",
+    "增值税(销项税额)": "销项税额",
+    "七项组织措施项目费": "七项组织措施费",
+    "其他组织措施项目费": "其他组织措施费",
+    # 市政/园林的程序行叫「安全防护、文明施工措施费」，字典叫「安全文明施工费」；
+    # 实测同值（市政建筑 3 = 3、园林 12.44 = 12.44、市政安装 12.61 = 12.61）。
+    "安全防护、文明施工措施费": "安全文明施工费",
+}
+
+SITE_IDS = {"市区": "1", "县、镇": "2", "非市区、县、镇": "3"}
+CLASS_IDS = {"一类工程": "1", "二类工程": "2", "三类工程": "3", "四类工程": "4"}
+
+
+def _norm_rate_name(name: str) -> str:
+    s = (name or "").strip()
+    if s.endswith("明细"):
+        s = s[: -len("明细")]
+    return s.replace("（", "(").replace("）", ")").strip()
+
+
+def _dict_rates(profession: str, tax_method: str, site: str, project_class: str,
+                db_path: str | None = None) -> dict[str, list[dict]]:
+    """该专业/计税/所在地/工程类别下的字典费率：费率名 → [{rate,key,cond}]。
+
+    所在地与工程类别用**名称**传参，ID 从静态表读（不硬编码）。
+
+    两条实测口径（2026-11-18）：
+      ① 条件串有两种形态：`ProjectSiteDictID=1,ProjectTypeID=1`（所在地区+类别）与
+         **只有** `ProjectSiteDictID=1`（761 行，费率不按类别分档）；带 `#` 前缀也已见到。
+         所以查询按「所在地」取，再在 Python 侧优先类别精确匹配、类别为空的行兜底。
+      ② 更具体的维度优先：同一费率名既有类别精确值又有不分档值时，用精确值。
+    """
+    path = db_path or RATE_DB_2004
+    if not os.path.isfile(path):
+        raise FeeProgramError(
+            "缺序列级费率库：%s（先跑 tools\\engine\\load_fee_rate_2004.py）" % path)
+    site_id = SITE_IDS.get(site)
+    class_id = CLASS_IDS.get(project_class)
+    if site_id is None or class_id is None:
+        raise FeeProgramError("工程所在地/工程类别无法映射：%s / %s" % (site, project_class))
+    con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            "select ratio_name,ratio_key,cond,rate,site_id,project_class_id "
+            "from fee_rate_2004 where specialty=? and tax_method=?",
+            (profession, tax_method)).fetchall()
+    except sqlite3.Error as exc:
+        raise RateMissingError("读序列级费率失败（表缺失？先跑装载脚本）：%s" % exc) from exc
+    finally:
+        con.close()
+
+    # 三档维度，按具体程度分桶（实测：同一张表里三种条件形态并存）
+    #   ① 所在地 + 工程类别    `ProjectSiteDictID=x,ProjectTypeID=y`
+    #   ② 只有所在地           `ProjectSiteDictID=x`（761 行，费率不按类别分档）
+    #   ③ 政策档（无地无类）     `高值` / `计取扬尘费` / `不计取扬尘费`（扬尘费口径开关）
+    buckets = {"class": {}, "site": {}, "policy": {}}
+    for r in rows:
+        name = (r["ratio_name"] or "").strip()
+        rate = (r["rate"] or "").strip()
+        if not name or rate == "":
+            continue
+        rs, rc = r["site_id"], r["project_class_id"]
+        if rc == class_id and rs == site_id:
+            scope = "class"
+        elif rc is None and rs is None:
+            scope = "policy"
+        elif rc is None and rs == site_id:
+            scope = "site"
+        else:
+            continue
+        bucket = buckets[scope].setdefault(name, [])
+        if not any(x["rate"] == rate for x in bucket):
+            bucket.append({"rate": rate, "key": r["ratio_key"], "cond": r["cond"],
+                           "scope": scope})
+    out: dict[str, list[dict]] = dict(buckets["policy"])
+    for scope in ("site", "class"):                    # 越具体越优先
+        for name, items in buckets[scope].items():
+            out[name] = items
+    return out
+
+
+def _dict_holds(profession: str, tax_method: str, site: str, project_class: str,
+                db_path: str | None = None) -> dict[str, list[dict]]:
+    """**已列明的待核实格**（费率留空、带原因与旁证）：费率名 → [记录]。
+
+    与 `_dict_rates` 分开：这是「没定」，不是「没配」。混进未映射就会从此没人再管，
+    混进不符又会拿一个空值去比——两种都不对。
+    """
+    path = db_path or RATE_DB_2004
+    if not os.path.isfile(path):
+        return {}
+    site_id = SITE_IDS.get(site)
+    class_id = CLASS_IDS.get(project_class)
+    con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = con.execute(
+            "select ratio_name,ratio_key,cond,site_id,project_class_id,status,reason,evidence "
+            "from fee_rate_2004 where specialty=? and tax_method=? "
+            "and status is not null and status <> ''",
+            (profession, tax_method)).fetchall()
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+    out: dict[str, list[dict]] = {}
+    for r in rows:
+        # 待核实格是三维键：所在地/类别匹配的才算这一档（数据侧故意列了三档）
+        if r["site_id"] is not None and r["site_id"] != site_id:
+            continue
+        if r["project_class_id"] is not None and r["project_class_id"] != class_id:
+            continue
+        name = (r["ratio_name"] or "").strip()
+        if not name:
+            continue
+        out.setdefault(name, []).append({
+            "key": r["ratio_key"], "cond": r["cond"], "status": r["status"],
+            "reason": r["reason"], "evidence": r["evidence"]})
+    return out
+
+
+def crosscheck_2004_rates(profession: str, tax_method: str = "一般计税",
+                          site: str = "市区", project_class: str = "一类工程",
+                          db_path: str | None = None) -> dict:
+    """对账：程序里**带费率**的行 vs 序列级字典同维度费率。
+
+    返回 {compared, mismatches, unmapped, rate_rows, dict_names}。
+    三条纪律：
+      ① 同名多值不挑一个：字典同维度同费率名出现多个不同值 → 记 mismatch（不是任选其一）
+      ② 没映射上的行进 `unmapped`，绝不静默跳过（compared + unmapped == rate_rows）
+      ③ 只比带费率的行；汇总/穿透行本就无费率，不在比的范围
+    """
+    program = load_program_2004(profession, tax_method)
+    rate_steps = [s for s in program.steps if s.ratio is not None]
+    # 字典按**取费专业名**建键，而它常与调用方的专业名不同：
+    # 程序文件 `…__园林工程.ZYFY` 的专业名是「园林工程」，调用方传的是「园林绿化工程」
+    # （靠 fee_registry.BASE_ALIAS 才选到该文件）。用调用方名字查字典 → 整专业 0 命中。
+    dict_specialty = program.file_key.rsplit("__", 1)[-1].rsplit(".", 1)[0] or profession
+    dict_map = _dict_rates(dict_specialty, tax_method, site, project_class, db_path)
+    if not dict_map:
+        dict_map = _dict_rates(profession, tax_method, site, project_class, db_path)
+    flat: dict[str, list[dict]] = {}
+    for name, items in dict_map.items():
+        flat[name] = items
+        flat.setdefault(_norm_rate_name(name), items)
+
+    holds_map = _dict_holds(dict_specialty, tax_method, site, project_class, db_path)
+    if not holds_map:
+        holds_map = _dict_holds(profession, tax_method, site, project_class, db_path)
+    flat_holds: dict[str, list[dict]] = {}
+    for name, items in holds_map.items():
+        flat_holds[name] = items
+        flat_holds.setdefault(_norm_rate_name(name), items)
+
+    compared, mismatches, unmapped, ambiguous, holds = 0, [], [], [], []
+    for s in rate_steps:
+        key = RATE_ALIAS_2004.get(s.name)
+        cand = flat.get(key) if key else None
+        if cand is None:
+            cand = flat.get(s.name) or flat.get(_norm_rate_name(s.name))
+        if cand is None:
+            hkey = RATE_ALIAS_2004.get(s.name)
+            hcand = (flat_holds.get(hkey) if hkey else None) \
+                or flat_holds.get(s.name) or flat_holds.get(_norm_rate_name(s.name))
+            if hcand:
+                # 已列明的待核实：既不是「没配」也不是「值不符」
+                holds.append({"code": s.code, "name": s.name,
+                              "program_rate": str(s.ratio),
+                              "status": hcand[0].get("status") or "待核实",
+                              "reason": hcand[0].get("reason"),
+                              "evidence": hcand[0].get("evidence"),
+                              "key": hcand[0].get("key"),
+                              "why": "该档已列明但解析不通（费率留空）；不拿空值去比、也不当缺配"})
+                continue
+            unmapped.append({"code": s.code, "name": s.name,
+                             "program_rate": str(s.ratio),
+                             "why": "字典无同维度同名费率（可能换了费率名或该专业无此项）"})
+            continue
+        if len(cand) > 1:
+            # 政策档（如扬尘费「计取/不计取/高值」）本身多值：不挑一个，交人按实际口径选
+            hit = [c["rate"] for c in cand if c["rate"] == str(s.ratio)]
+            ambiguous.append({"code": s.code, "name": s.name,
+                              "program_rate": str(s.ratio),
+                              "dict_rate": [c["rate"] for c in cand],
+                              "dict_name": _norm_rate_name(s.name),
+                              "scope": cand[0]["scope"],
+                              "conds": [c["cond"] for c in cand],
+                              "program_matches": hit,
+                              "reason": "字典同费率名多档（政策档），不挑一个；程序值与其中 %d 档相同"
+                                        % len(hit)})
+            continue
+        dv = cand[0]
+        compared += 1
+        if Decimal(str(s.ratio)) != Decimal(dv["rate"]):
+            mismatches.append({"code": s.code, "name": s.name,
+                               "program_rate": str(s.ratio), "dict_rate": dv["rate"],
+                               "dict_name": _norm_rate_name(s.name),
+                               "ratio_key": dv["key"], "cond": dv["cond"],
+                               "scope": dv["scope"],
+                               "reason": "程序烘死值与字典同维度值不同"})
+    return {"profession": profession, "tax_method": tax_method,
+            "site": site, "project_class": project_class,
+            "program_id": program.program_id, "file_key": program.file_key,
+            "dict_specialty": dict_specialty,
+            "rate_rows": len(rate_steps), "compared": compared,
+            "mismatches": mismatches, "unmapped": unmapped, "ambiguous": ambiguous,
+            "holds": holds,
+            "dict_names": sorted(dict_map)}
+
+
 # ---------------------------------------------------------------- 2013 程序
 # 2017 费用定额：基数见 rates_2017.json 的 _基数_措施 / _基数_规费。
 PROGRAM_2017_ID = "jx-2017-fee"
@@ -297,12 +568,13 @@ FEE_KEYS_2017 = ("分部分项", "措施", "其他", "规费", "税金", "总造
 
 
 def load_rates_2017(profession: str) -> dict[str, Decimal]:
+    """2017 费用定额费率表（rates_2017.json）。"""
     if not os.path.isfile(RATES_2017):
-        raise FeeProgramError("缺少 2017 费率表：%s" % RATES_2017)
+        raise RateMissingError("缺少 2017 费率表：%s" % RATES_2017)
     data = json.load(io.open(RATES_2017, encoding="utf-8"))
     raw = data.get("professions", {}).get(profession)
     if raw is None:
-        raise FeeProgramError("2017 费率表里没有专业：%s" % profession)
+        raise RateMissingError("2017 费率表里没有专业：%s" % profession)
     rates = {}
     for k, v in raw.items():
         if k.startswith("_"):
@@ -380,6 +652,7 @@ def evaluate(program: FeeProgram, inputs: dict[str, Decimal]) -> FeeOutcome:
     zero_assumed: set[str] = set()
     visiting: set[str] = set()
     missing: list[str] = []
+    empty_rows: list[str] = []
 
     def resolve(code: str) -> Decimal:
         if code in memo:
@@ -395,6 +668,9 @@ def evaluate(program: FeeProgram, inputs: dict[str, Decimal]) -> FeeOutcome:
                 memo[code] = ZERO
                 if step.output and step.ratio is None and step.name:
                     missing.append(step.name)
+                    # 同一件事两个性质：对读者是「这项没参与计算」（披露），
+                    # 对判定是「源件本来就没有这行」（按 0，不算缺源）。见 empty_row_items 注释。
+                    empty_rows.append(step.name)
                 return memo[code]
             base = _Expr(step.base, lookup, zero_assumed).run()
             value = base if step.ratio is None else base * step.ratio / 100
@@ -418,7 +694,9 @@ def evaluate(program: FeeProgram, inputs: dict[str, Decimal]) -> FeeOutcome:
     return FeeOutcome(
         fee=fee,
         total_key=program.total_key,
+        total_expr=(steps[program.total_key].base if program.total_key in steps else ""),
         missing_items=sorted(set(missing)),
+        empty_row_items=sorted(set(empty_rows)),
         zero_assumed=sorted(zero_assumed),
         program_id=program.program_id,
         source=program.source,

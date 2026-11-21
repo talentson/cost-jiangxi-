@@ -6,6 +6,13 @@
 再跑：
   & 'D:\\工作\\audit\\.venv\\Scripts\\python.exe' D:\\dsh\\计价软件\\tools\\web\\selftest.py
 退出码 0 = 全过。
+
+失败留证（2026-11-18 起）：每次运行把全部 check 落一份
+  out\\qa\\web_selftest_runs\\<时间戳>.jsonl
+失败时另把失败明细追加到跨运行台账
+  out\\qa\\web_selftest_failures.jsonl
+（字段：run_at / base / seq / name / result / observed / elapsed_ms；台账另加本次 pass/fail/skip 与服务启动时刻）
+落盘只记录、不参与判定；落盘出错只在 stderr 提一句，退出码与输出不变。
 """
 import csv as _csv
 import io
@@ -31,6 +38,80 @@ def get(path, timeout=90):
         return json.loads(r.read().decode("utf-8"))
 
 
+# ---- 失败留证（2026-11-18，需求见 out\qa\需求_自测失败留证_20261118.md）-----------
+# 起因：12:50 报过一次 `153/1`，失败**连检查名都没捕获到** → 那次抖动不可追溯，
+# 下次还会一模一样地抓不到。这里只**落盘**，判定逻辑与阈值一个字不动（需求判据 4）。
+RUN_AT = time.strftime("%Y-%m-%d %H:%M:%S")
+_RUN_TS = time.strftime("%Y%m%d_%H%M%S")
+_RECORDS = []          # 本次运行的全部 check
+_SEQ = 0
+_LAST_T = [None]       # 上一条记录的时刻，用来算「距上一条的耗时」
+_SERVER_STARTED_AT = None
+
+
+def _server_started_at():
+    """服务进程启动时刻：best-effort，取不到返回 None（不编）。"""
+    try:
+        import psutil
+        for c in psutil.net_connections(kind="inet"):
+            if c.laddr and c.laddr.port == 8765 and c.status == psutil.CONN_LISTEN:
+                return time.strftime("%Y-%m-%d %H:%M:%S",
+                                     time.localtime(psutil.Process(c.pid).create_time()))
+    except Exception:
+        return None
+    return None
+
+
+def _record(name, result, observed):
+    """记一条。elapsed_ms = 距上一条记录的耗时（含本 check 之前那次请求）——
+    这样「是不是它慢」才判得出来：check() 自身求值几乎不耗时，慢在请求上。"""
+    global _SEQ
+    now = time.perf_counter()
+    ms = 0 if _LAST_T[0] is None else int((now - _LAST_T[0]) * 1000)
+    _LAST_T[0] = now
+    _SEQ += 1
+    _RECORDS.append({
+        "run_at": RUN_AT,
+        "base": BASE,
+        "seq": _SEQ,
+        "name": name,
+        "result": result,
+        "observed": "" if observed is None else str(observed),
+        "elapsed_ms": ms,
+    })
+
+
+def _flush(status, rc):
+    """本次运行全量落盘 + 失败滚动台账（只失败那几条）。
+
+    **任何异常都不得改变判定与退出码**（需求判据 5）：最多在 stderr 提一句。
+    """
+    try:
+        d = os.path.join(WS_DIR, "out", "qa")
+        runs = os.path.join(d, "web_selftest_runs")
+        os.makedirs(runs, exist_ok=True)
+        fn = os.path.join(runs, _RUN_TS + ".jsonl")
+        if os.path.exists(fn):                      # 同一秒跑两次不许互相覆盖
+            fn = os.path.join(runs, "%s_%d.jsonl" % (_RUN_TS, os.getpid()))
+        with io.open(fn, "w", encoding="utf-8") as f:
+            for rec in _RECORDS:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        fails = [r for r in _RECORDS if r["result"] == "FAIL"]
+        if fails:                                   # 全绿不写台账，免得台账变噪声
+            led = os.path.join(d, "web_selftest_failures.jsonl")
+            with io.open(led, "a", encoding="utf-8") as f:
+                for rec in fails:
+                    row = dict(rec)
+                    row.update({"pass": len(OK), "fail": len(BAD), "skip": len(SKIPPED),
+                                "status": status, "rc": rc,
+                                "server_started_at": _SERVER_STARTED_AT})
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        return fn
+    except Exception as exc:
+        print("（失败留证落盘失败：%s —— 不影响本次判定与退出码）" % exc, file=sys.stderr)
+        return None
+
+
 def skip(name, why, kind=SKIP_UNKNOWN):
     """判不了就 SKIP：不计 PASS（默认通过正是假绿的形状），也不计 FAIL。
 
@@ -39,11 +120,14 @@ def skip(name, why, kind=SKIP_UNKNOWN):
     """
     SKIPPED.append((name, why, kind))
     print("%-46s %s %s" % (name, "SKIP-" + kind.upper(), why))
+    _record(name, kind, why)          # 留证：na/unknown 也记，判「哪类多」时用得上
 
 
 def check(name, cond, detail=""):
     (OK if cond else BAD).append(name)
     print("%-46s %s %s" % (name, "PASS" if cond else "FAIL", detail if not cond else ""))
+    # 留证只记结果，**不参与判定**：条件表达式与阈值都在上面这行，一行未改（需求判据 4）
+    _record(name, "PASS" if cond else "FAIL", detail)
 
 
 def main():
@@ -53,6 +137,12 @@ def main():
     h = get("/api/health")
     check("health.ok", h.get("ok") is True)
     check("health.gld_readonly", h.get("gld_readonly") is True)
+
+    # 故障注入：证明「失败留证」这条机制真的会记下名字与实测值（需求判据 1/2 的自证口）。
+    # 只在显式设了这个环境变量时触发，平时一行不影响。
+    if os.environ.get("JXJIA_SELFTEST_FORCE_FAIL") == "1":
+        check("自证：强制注入的失败（JXJIA_SELFTEST_FORCE_FAIL=1）", False,
+              "observed=INJECTED 这个名字与实测值都必须出现在 web_selftest_failures.jsonl")
 
     m = get("/api/meta")
     c = m["conv"]
@@ -98,6 +188,15 @@ def main():
     check("2013 其他项目费/单价措施费 = 0.00（示例工程无该汇总行，不许常量）",
           str(p13.get("O")) == "0.00" and str(p13.get("B")) == "0.00",
           "O=%s B=%s" % (p13.get("O"), p13.get("B")))
+    # Chief 2026-11-18：费用行不得用 0.00 冒充「算出来是 0」——表内每个 0.00 都要能答
+    # 「它是算出来的 0，还是没算」。缺源的行（工程库无对应 project_summary 汇总行）
+    # 必须发 None，让页面已有的那条规则渲染成「缺源」；发 0.00 会被读成「本工程没有这项费用」。
+    _misrow13 = [(x[1], x[2]) for x in _r13
+                 if isinstance(x[1], str)
+                 and any((str(m) in x[1] or x[1] in str(m)) for m in _miss13)]
+    check("2013 缺源的费用行不得写 0.00（发 None → 页面「缺源」）",
+          bool(_misrow13) and all(v is None for _, v in _misrow13),
+          "缺源行=%s 缺源=%s" % (_misrow13, _miss13))
     check("2013 缺源清单点明「其他项目」「单价措施」",
           all(x in json.dumps(_miss13, ensure_ascii=False)
               for x in ("其他项目", "单价措施")), str(_miss13)[:180])
@@ -913,6 +1012,12 @@ def main():
         print("SKIPPED（未验，逐条列名）:")
         for _n, _w, _k in SKIPPED:
             print("  - [%s] %s —— %s" % (_k, _n, _w))
+    # 留证落盘放在最后：判定与退出码都已定，落盘只写文件、不改结论。
+    # 成功**不打印任何东西**——输出必须与「落盘失败」那次一致（需求判据 5 的口径：
+    # 只有 stderr 允许提一句；stdout 多一行就等于两次输出不同）。
+    global _SERVER_STARTED_AT
+    _SERVER_STARTED_AT = _server_started_at()
+    _flush(status, rc)
     return rc
 
 

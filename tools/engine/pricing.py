@@ -239,7 +239,8 @@ def check_fee_keys(system_id: str, fee: dict[str, Decimal]) -> list[str]:
     中文体系里冒出字母键、或者 2024 里冒出「规费」。这几种一出现，说明另一套体系被借过来了。
     """
     problems: list[str] = []
-    if system_id == "jx-2008-2004":
+    if system_id in ("jx-2008-2004", "jx-2013-2004"):
+        # 两套都走 2004 费用文件（字母键 A–M、总键 M），所以键空间同一套
         bad = sorted(k for k in fee if k in CN_FEE_KEYS)
         if bad:
             problems.append("2008 体系出现中文费用键（混用了中文体系）：%s" % "、".join(bad))
@@ -292,6 +293,15 @@ class PriceResult:
     labor_series_missing: list[str] = field(default_factory=list)
     # ↑ 本次没给人工单价的库：**留定额价、不硬套别系列倍数**，在 labor_note 里点名。
     #   与「禁止跨套借价」同一纪律：没有出处就不套，写待核实，不默认。
+    bill_rules_used: bool = False
+    # ↑ 清单规则（bill_rules）有没有参与本次取价。**结构性恒为 False**：
+    #   取价路径只按体系选定额库与费用文件，本文件全文不 import bill_rules；
+    #   编码合规/项目特征/计量单位校验由清单层单独消费。
+    #   所以 8,634.87 是「过了定额与取费」的数，**不是**「过了 2013 清单校验」的数。
+    #   没有任何代码路径可以把它置 True——置 True 就等于替清单层作证。
+    labor_source: str = ""
+    # ↑ 人工单价从哪来（按件工程参数 / 预设常量 / 未接）。空串 = 未接，由
+    #   labor_source_note() 写成「定额基期价」，不留给读者猜。
 
     def price_diff_note(self) -> str:
         """价差口径一句话，给出件层照抄——**永不为空**（2026-11-19，计价界面 的出件开关）。
@@ -314,6 +324,29 @@ class PriceResult:
         return "%s。在材料/机械接上之前，本表仍不可与真实报价直接比较" % self.labor_note
     # ↑ 人工价差（2026-11-19 最小实现）：倍数、人工费差额、披露句。
     #   只改人工费，不重算费率基数——价差进不进取费基数是另一个口径问题。
+
+    def bill_rules_note(self) -> str:
+        """清单规则有没有参与取价，一句话给出件层照抄——**永不为空**。
+
+        为什么必须写反向披露（Chief 2026-11-20）：
+        这本 19#楼出数时 2013 清单规则并没有被消费。出件抬头若只写「已出数」，
+        读者会以为 8,634.87 是过了 2013 清单校验（编码合规、项目特征、计量单位）的数。
+        那两件事一件都没跑，所以要把「没跑」说出来。
+        """
+        if self.bill_rules_used:
+            return "清单规则已参与本次取价"
+        return ("清单规则未参与本次取价：取价只按体系选定额库与费用文件，"
+                "编码合规/项目特征/计量单位校验由清单层单独跑")
+
+    def labor_source_note(self) -> str:
+        """人工单价从哪来，一句话给出件层照抄——**永不为空**。
+
+        空串会被出件层当成「引擎没这话」，整行吞掉；留定额价也是一种口径，
+        必须写出来，不能让读者以为这件没人工费。
+        """
+        if self.labor_source:
+            return self.labor_source
+        return "人工费按定额基期价（未接市场人工单价）"
     # ↑ 其中会把总造价算高的那一类（进项税额）。取 0 时 J=0、销项与总造价偏高——
     #   今天反复防的「看起来正常的数」正是这种，故单独列出来给抬头/报告披露。
     cross_lib_hits: list[tuple[str, str, str, str]] = field(default_factory=list)
@@ -338,6 +371,20 @@ class PriceResult:
     material: Decimal = ZERO       # 定额材料费合计
     machine: Decimal = ZERO        # 定额机械费合计
     bills: int = 0
+    quota_count: int = 0
+    # ↑ 挂了几个定额（含取不到价的）
+    priced_quotas: int = 0
+    missing_unmapped: list[str] = field(default_factory=list)
+    # ↑ **未挂套法**的清单编码（清单下一条定额都没有）。与「挂了但取不到价」是两件事：
+    #   2026-11-20 门禁 2 发现：原 `missing` 混着两种语义，界面据此把
+    #   「已挂、取不到价」的清单显示成「已挂、已计价」。
+    unpriced: list[tuple[str, str, str, str]] = field(default_factory=list)
+    # ↑ **挂了但没取到价**：(清单编码, 定额编号, 原因码, 原因原文)。
+    #   原因码只有这几个：not_found / parse_fail / ambiguous / unit_missing / name_mismatch
+    official_rejected: list[tuple[str, str, str, str]] = field(default_factory=list)
+    # ↑ 2017 官方库编号命中但名称/单位不符：(定额号, 源名称|单位, 库名称|单位, 原因)。**不进金额**
+    official_unverified: list[tuple[str, str]] = field(default_factory=list)
+    # ↑ 命中放行但缺名称/单位、无法校验：(定额号, 说明)。放行要留痕，不许悄悄过
     note: str = ""
     fee_labels: dict[str, str] = field(default_factory=dict)
     # ↑ 费项键 → 费用文件里的行名原文（只有 jx-2008-2004 有；别的体系留空，回落到出件层自己的表）
@@ -346,6 +393,21 @@ class PriceResult:
 
     def total(self) -> Decimal:
         return self.fee.get(self.total_key, ZERO)
+
+    def total_usable(self) -> bool:
+        """总造价能不能当造价用：**组成项齐 且 至少取到一条定额价**。
+
+        2026-11-20（阶段 4）新增。为什么不能只看 total_complete()：
+        一个编号全错的 2008 工程，missing 记了 1 条（「定额库无此编号」），
+        而 missing 按既有契约不参与 total_complete（缺定额 ≠ 组成项不齐），
+        于是 total=0.00 且 total_complete()=True —— 页面就会写成「可用 · 0.00」。
+
+        所以闸门要两条一起判，两条都是**判事实**：
+          total_complete()  组成项有没有没算的
+          priced_quotas > 0 到底有没有取到过一条定额价
+        页面/出件层只许用 total_usable() 决定「出数还是出『缺源·不出数』」。
+        """
+        return self.total_complete() and self.priced_quotas > 0
 
     def total_complete(self) -> bool:
         """总造价是否由**全部组成项**算出（判事实，不判 status 字符串）。
@@ -456,7 +518,11 @@ class PriceResult:
           2013 —— 分部分项+措施+其他+规费+税金
           2024 —— 分部分项+措施+其他+增值税（无「规费」）
         """
-        if self.system_id == "jx-2008-2004":
+        if self.system_id in ("jx-2008-2004", "jx-2013-2004"):
+            # 第四套（2013 清单 + 2004 定额）同样走 _price_2008 取价、同一份 2004 费用文件，
+            # 总造价行公式同源。2026-11-20 文书在真件上抓到：原先只在 2008 分支重放
+            # total_expr，第四套落进 else 去求中文键 → 得 0 → total−0 ≡ total，
+            # 于是「数是对的却判成恒等式不闭合」→ 出件层拒件。
             if not (self.total_expr or "").strip():
                 raise fee_program.FeeProgramError(
                     "2008 恒等式没有依据：total_expr 为空（应由费用文件总造价行给出）。"
@@ -470,6 +536,16 @@ class PriceResult:
         else:
             implied = sum((self.fee.get(k, ZERO) for k in
                            ("分部分项", "措施", "其他", "规费", "税金")), ZERO)
+        if implied == ZERO and self.total() != ZERO:
+            # 判据自检（2026-11-20，D6 教训）：字母键体系（2004 费用文件）落进中文键分支，
+            # 组成的每一项都不存在 → implied=0 → check 恰等于 total，被静默算成「不闭合」，
+            # 而原因串指向一个根本不存在的金额错误。新增体系忘了加分支时，要**报判据缺分支**，
+            # 不能报成金额不符。
+            raise fee_program.FeeProgramError(
+                "恒等式判据缺体系分支：%s 的总造价 %.2f 非 0，但按组成项重算得 0"
+                "（费用键：%s）。这是 check() 的体系分支缺失，不是金额错误——"
+                "新增体系必须同时补 check() 分支。"
+                % (self.system_id, self.total(), "、".join(sorted(self.fee)) or "无"))
         return self.total() - implied
 
 
@@ -585,7 +661,8 @@ def fee_total_name(profession: str, tax: str = "一般计税") -> str:
 
 
 def _price_2008(project: Project, profession: str, db_path: str | None,
-                result: PriceResult, labor_price=None) -> None:
+                result: PriceResult, labor_price=None,
+                labor_price_source: str = "") -> None:
     program = fee_program.load_program_2004(profession)
     # 行名与行序跟着结果走：出件层直接用，不必（也不许）按代号自己写死
     result.fee_labels = {step.code: step.name for step in program.steps}
@@ -600,11 +677,14 @@ def _price_2008(project: Project, profession: str, db_path: str | None,
             "因此取不到价、也不去借别的专业的库。已配置的专业：%s。"
             % (profession, "、".join(sorted(PROFESSION_LIB))))
     labor = material = machine = ZERO
+    n_quota = 0          # 挂了几条定额
+    n_priced = 0         # 其中真正取到价的条数——「取到价 0 条」是判事实，不是判字符串
     con = sqlite3.connect("file:%s?mode=ro" % (db_path or DB).replace("\\", "/"), uri=True)
     try:
         for bill in _bill_loop(project):
             result.bills += 1
             for quota in bill.quotas:
+                n_quota += 1
                 row, hit_lib, amb = _lookup_quota_with_fallback(con, lib, quota.no)
                 if amb:
                     result.ambiguous_quota.append(
@@ -613,9 +693,13 @@ def _price_2008(project: Project, profession: str, db_path: str | None,
                         (bill.code, quota.no,
                          "歧义：库 %s 内同编号多行且基价不同 %s，不取任意一条"
                          % (hit_lib, "/".join(amb))))
+                    result.unpriced.append(
+                        (bill.code, quota.no, "ambiguous",
+                         "库 %s 内同编号多行且基价不同 %s" % (hit_lib, "/".join(amb))))
                     continue
                 if row is None:
                     result.missing.append((bill.code, quota.no, "定额库无此编号"))
+                    result.unpriced.append((bill.code, quota.no, "not_found", "定额库无此编号"))
                     continue
                 if hit_lib != lib:
                     # 跨库命中分两种（外援 2026-11-19 提，2026-11-19 落）：
@@ -653,6 +737,7 @@ def _price_2008(project: Project, profession: str, db_path: str | None,
                     result.labor_by_lib.get(hit_lib, ZERO) + labor_row)
                 material += _num(row[2]) * qty
                 machine += _num(row[3]) * qty
+                n_priced += 1
     finally:
         con.close()
 
@@ -664,13 +749,16 @@ def _price_2008(project: Project, profession: str, db_path: str | None,
     result.labor_base = q2(labor)                    # 层1 定额价人工，永远保留
     labor_priced = labor
     if labor_price is not None:
-        labor_priced = _apply_labor_price(result, labor_price, base_labor=result.labor_base)
+        labor_priced = _apply_labor_price(result, labor_price,
+                                          base_labor=result.labor_base,
+                                          source=labor_price_source)
     result.labor = q2(labor_priced)
     result.material, result.machine = q2(material), q2(machine)
     inputs = {"A": q2(labor_priced + material + machine), "A1": q2(labor_priced),
               "B": ZERO, "B1": ZERO, "C": ZERO}
     outcome = fee_program.evaluate(program, inputs)
     _absorb(result, outcome)
+    result.quota_count, result.priced_quotas = n_quota, n_priced
     result.status = "可用" if not result.missing_items else "费率部分缺源"
 
 
@@ -692,11 +780,69 @@ def _in_2017_index(con: sqlite3.Connection, code: str) -> bool:
         return False
 
 
+NAME_MATCH_MIN = Decimal("0.50")
+_NAME_STRIP = re.compile(r"[\s\u3000（）()【】\[\]、，,。.·:：;；\-—_/|]+")
+_UNIT_ALIKE = (("m³", "m3"), ("立方米", "m3"), ("m²", "m2"), ("平方米", "m2"), ("㎡", "m2"),
+               ("吨", "t"), ("kg", "kg"), ("千克", "kg"), ("米", "m"), ("个", "个"))
+
+
+def _name_key(text: str) -> str:
+    """名称归一：去空白/括号/标点，只留字与数字。不做同义词替换（不猜）。"""
+    return _NAME_STRIP.sub("", str(text or ""))
+
+
+def _unit_key(unit) -> str:
+    """单位归一：m³→m3、立方米→m3、㎡→m2、吨→t，其余去标点小写。"""
+    text = _NAME_STRIP.sub("", str(unit or "")).lower()
+    for raw, norm in _UNIT_ALIKE:
+        text = text.replace(raw, norm)
+    return text
+
+
+def name_similarity(source: str, official: str) -> Decimal:
+    """名称相似度（字符二元组 Dice），0–1；任一侧短于 2 字返回 0。"""
+    a, b = _name_key(source), _name_key(official)
+    if len(a) < 2 or len(b) < 2:
+        return ZERO
+    gram_a = {a[i:i + 2] for i in range(len(a) - 1)}
+    gram_b = {b[i:i + 2] for i in range(len(b) - 1)}
+    if not gram_a or not gram_b:
+        return ZERO
+    return (Decimal(2 * len(gram_a & gram_b)) / Decimal(len(gram_a) + len(gram_b))).quantize(
+        Decimal("0.0001"))
+
+
+def _official_row_check(quota, row) -> tuple[str, str]:
+    """编号命中后比名称与单位：返回 (原因码, 原文)；通过返回 ("", "")。
+
+    这条是硬门禁（2026-11-20）：跨版本「去字母后同号」1,705 个里同名 0 个，
+    编号撞上不代表同一条定额。实测清单「011503001001 镀锌钢管 (m)」挂
+    「6-29 钢天窗架 (t)」名称/单位/量纲三样全不对，却照常出数（total 7,088.29）。
+
+    口径：**可比就比，比不过就否；缺字段不否但必须留痕**（历史夹具名称/单位为空，
+    一律否会把它们全打红，那不是发现缺陷，是制造噪声）。
+    """
+    official_name = row[8] if len(row) > 8 else ""
+    official_unit = row[1] if len(row) > 1 else ""
+    if (quota.name or "").strip() and (official_name or "").strip():
+        sim = name_similarity(quota.name, official_name)
+        if sim < NAME_MATCH_MIN:
+            return ("name_mismatch",
+                    "编号命中·名称不符·待核实（源件「%s」／库内「%s」·相似度 %s，不出数）"
+                    % (quota.name, official_name, sim))
+    if (quota.unit or "").strip() and (official_unit or "").strip():
+        if _unit_key(quota.unit) != _unit_key(official_unit):
+            return ("unit_missing",
+                    "编号命中·单位不符·待核实（源件「%s」／库内「%s」，不出数）"
+                    % (quota.unit, official_unit))
+    return ("", "")
+
+
 def _lookup_official_2017(con: sqlite3.Connection, code: str):
     """只读官方统一基价。parse_ok!=1 或同号多价都不出数。"""
     try:
         rows = con.execute(
-            "SELECT code, unit, unit_factor, base_price, labor, material, machine, parse_ok "
+            "SELECT code, unit, unit_factor, base_price, labor, material, machine, parse_ok, name "
             "FROM official_quota_2017 WHERE code=?",
             (code,),
         ).fetchall()
@@ -734,6 +880,20 @@ def _price_2013(project: Project, profession: str, db_path: str | None,
                 if official_con is not None:
                     row, kind = _lookup_official_2017(official_con, quota.no)
                 if kind == "ok" and row is not None:
+                    code, why = _official_row_check(quota, row)
+                    if code:
+                        # 名称/单位不符：**不进金额**，但要能定位到清单+定额+原因码
+                        result.official_rejected.append((
+                            quota.no,
+                            "%s|%s" % (quota.name or "", quota.unit or ""),
+                            "%s|%s" % ((row[8] if len(row) > 8 else "") or "", row[1] or ""),
+                            why))
+                        result.missing.append((bill.code, quota.no, why))
+                        result.unpriced.append((bill.code, quota.no, code, why))
+                        continue
+                    if not (quota.name or "").strip() or not ((row[8] if len(row) > 8 else "") or "").strip():
+                        result.official_unverified.append(
+                            (quota.no, "名称缺一侧，无法校验，按原样放行（须人工核）"))
                     factor = row[2]
                     if factor in (None, "") or _num(factor) == ZERO:
                         result.unit_factor_missing.append(
@@ -749,15 +909,19 @@ def _price_2013(project: Project, profession: str, db_path: str | None,
                     continue
                 if kind == "parse_fail":
                     reason = "官方统一基价身份校验未通过，不采用印出数字"
+                    rcode = "parse_fail"
                 elif kind == "ambiguous":
                     reason = "官方统一基价同编号多行且基价不同，不取任意一条"
+                    rcode = "ambiguous"
                 else:
                     hit = _in_2017_index(gld_con, quota.no) if gld_con is not None else False
                     reason = (
                         "2017 序列有编号但官方统一基价未入账"
                         if hit else "不在江西2017序列"
                     )
+                    rcode = "not_found"
                 result.missing.append((bill.code, quota.no, reason))
+                result.unpriced.append((bill.code, quota.no, rcode, reason))
     finally:
         if official_con is not None:
             official_con.close()
@@ -765,6 +929,7 @@ def _price_2013(project: Project, profession: str, db_path: str | None,
             gld_con.close()
 
     rates = fee_program.load_rates_2017(profession)
+    result.quota_count, result.priced_quotas = n_quota, n_priced
     result.labor_base = q2(labor)
     result.labor, result.material, result.machine = q2(labor), q2(material), q2(machine)
     outcome = fee_program.program_2017(rates, q2(labor), q2(machine), q2(material))
@@ -790,8 +955,11 @@ def _price_2024(project: Project, profession: str, db_path: str | None,
         for quota in bill.quotas:
             n_quota += 1
             result.missing.append((bill.code, quota.no, "2024 口径无定额序列（待核实）"))
+            result.unpriced.append((bill.code, quota.no, "not_found",
+                                    "2024 口径无定额序列（待核实）"))
     outcome = fee_program.program_2024(ZERO, ZERO, ZERO)
     _absorb(result, outcome)
+    result.quota_count, result.priced_quotas = n_quota, 0
     result.status = "待核实"
     # 同 _price_2013：一条定额都没挂也算「没算」（见那里的注释）
     if n_quota <= len(result.missing):
@@ -872,7 +1040,8 @@ def price_std17_project(
 
 def _apply_labor_price(result: "PriceResult",
                        labor_price: "tuple[Decimal, Decimal] | dict[str, tuple[Decimal, Decimal]]",
-                       base_labor: Decimal | None = None) -> Decimal:
+                       base_labor: Decimal | None = None,
+                       source: str = "") -> Decimal:
     """把层1 人工换成市场价，回填披露字段，**返回市场价人工**（不直接改 result.labor）。
 
     为什么要返回值而不是自己赋值（2026-11-19 Chief 派「人工进 M」之后改的）：
@@ -896,20 +1065,26 @@ def _apply_labor_price(result: "PriceResult",
         return (m / b) if b > ZERO else ZERO
 
     before = q2(base_labor if base_labor is not None else result.labor)
+    src = (source or "").strip() or "来源未标注（调用方未说明是工程参数还是预设常量）"
+    detail: list[str] = []
     if uniform is not None:
         if uniform[0] <= ZERO:
             result.labor_ratio = ZERO
             result.labor_note = "人工价差未生效：定额人工单价为 0/空"
+            result.labor_source = "人工单价来源：%s；未生效（定额人工单价为 0/空）" % src
             return before
         factors = {"*": _factor(uniform)}
         missing = []
         after = q2(before * factors["*"])
         ratio = factors["*"]
+        detail = ["定额 %s → 市场 %s（全件 ×%s）"
+                  % (uniform[0], uniform[1], factors["*"].quantize(Decimal("0.000001")))]
     else:
         if not result.labor_by_lib:
             # 一件定额价都没取到：没有可放大的人工费，不编一个倍数出来
             result.labor_ratio = ZERO
             result.labor_note = "人工价差未生效：本次未取到任何定额人工费"
+            result.labor_source = "人工单价来源：%s；未生效（本次未取到任何定额人工费）" % src
             return before
         missing, factors = [], {}
         for lib in sorted(result.labor_by_lib):
@@ -919,6 +1094,8 @@ def _apply_labor_price(result: "PriceResult",
                 missing.append(lib)
                 continue
             factors[lib] = _factor(pair)
+            detail.append("%s %s → %s（×%s）"
+                          % (lib, pair[0], pair[1], factors[lib].quantize(Decimal("0.000001"))))
         raw = sum((result.labor_by_lib[lib] * factors.get(lib, Decimal("1"))
                    for lib in result.labor_by_lib), ZERO)
         after = q2(raw)
@@ -938,6 +1115,8 @@ def _apply_labor_price(result: "PriceResult",
     result.labor_note = ("人工价差已接入：%s，人工费 %s → %s，差额 %s；材料/机械未接"
                          "（逐项替换，规则未定）%s"
                          % ("，".join(parts), before, after, result.labor_diff, miss_note))
+    result.labor_source = ("人工单价来源：%s；%s，人工费 %s → %s"
+                           % (src, "，".join(detail) if detail else "未生效", before, after))
     return after
 
 
@@ -949,6 +1128,7 @@ def price_project(
     db_path: str | None = None,
     official_db_path: str | None = None,
     labor_price: "tuple[Decimal, Decimal] | dict[str, tuple[Decimal, Decimal]] | None" = None,
+    labor_price_source: str = "",
 ) -> PriceResult:
     """按体系组价。清单、定额、费用程序必须同属一套，否则 raise。
 
@@ -961,6 +1141,10 @@ def price_project(
     为什么必须支持分系列（2026-11-19 实测）：人工单价不是一个数——建筑走综合工日 23.5→60，
     装饰走装饰人工 33.5→73。用单一 2.5532 会把装饰行多算 17.17%，nas 本件 +700.96。
     没给单价的库不套倍数、留定额价并记 `labor_series_missing`。
+
+    `labor_price_source`：这批人工单价**从哪来**（如「按件：InfoPriceDesc.xml」
+    或「预设常量 LABOR_PRICE_SERIES」）。引擎不猜来源，调用方不写就记「来源未标注」。
+    它是披露字段，不进金额——目的只有一个：别让下一个人以为选了某套体系就自带 64/78。
     """
     system = get_system(system_id)          # 未知体系 → UnknownSystemError
     bound = getattr(project, "system_id", None)
@@ -971,12 +1155,13 @@ def price_project(
         project.status = "待核实"
 
     result = PriceResult(profession=profession, system_id=system_id,
-                         status=system.status, total_key=TOTAL_KEY_2008
-                         if system_id == "jx-2008-2004" else "总造价")
+                         status=system.status, total_key=system.total_key)
     try:
-        if system_id == "jx-2008-2004":
-            # 2008 体系：价差在费用程序求值**之前**换进 A1/A（否则 M 不动）
-            _price_2008(project, profession, db_path, result, labor_price=labor_price)
+        if system_id in ("jx-2008-2004", "jx-2013-2004"):
+            # 两套都走 2004 取价路径（jx-2013-2004 = 2013 清单 + 2004 定额，混合口径）
+            # 价差在费用程序求值**之前**换进 A1/A（否则 M 不动）
+            _price_2008(project, profession, db_path, result, labor_price=labor_price,
+                        labor_price_source=labor_price_source)
         elif system_id == "jx-2013-2017":
             _price_2013(project, profession, db_path, result,
                         official_db_path=official_db_path)
@@ -986,9 +1171,9 @@ def price_project(
         result.status = "费率缺源"
         result.note = str(exc)
         raise
-    if labor_price is not None and system_id != "jx-2008-2004":
+    if labor_price is not None and system_id not in ("jx-2008-2004", "jx-2013-2004"):
         # 2017/2024 取不到定额价，人工费恒为 0 → 这里只会得到「未生效」，不会编一个倍数
-        result.labor = _apply_labor_price(result, labor_price)
+        result.labor = _apply_labor_price(result, labor_price, source=labor_price_source)
         # 出件层（表-04 抬头）靠 result.price_diff_note() 自动切换披露口径：
         # 方法始终有值、且会随接线进度变真话；界面侧那条自毁开关就验这个串。
     problems = check_fee_keys(system_id, result.fee)
@@ -996,4 +1181,6 @@ def price_project(
         # 键空间混用是体系级错误：直接失败，不返回一个「看起来能对账」的结果
         result.status = "体系混用"
         raise FeeProgramError("；".join(problems))
+    # 未挂套法的清单：一条定额都没有。与「挂了取不到价」分开记（门禁 2 的落点）
+    result.missing_unmapped = [b.code for b in _bill_loop(project) if not b.quotas]
     return result

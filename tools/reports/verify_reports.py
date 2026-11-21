@@ -58,6 +58,7 @@ def main():
         doc.close()
     print("P4_VERIFY_RESULT=%s bad=%d 共 %d 份" % ("PASS" if bad == 0 else "FAIL", bad,
                                                 len(CHECKS)))
+    print("效力：自洽性检查（P4 十份报表 vs 同源数据）——不证明与源件一致。")
     return 0 if bad == 0 else 1
 
 

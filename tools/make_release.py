@@ -22,6 +22,7 @@ r"""打包 MVP release/：可移植目录（相对路径）+ 示例工程 + 自�
 复现：python tools\\make_release.py
 """
 import ast
+import hashlib
 import io
 import json
 import os
@@ -1118,6 +1119,52 @@ def write_manifest(dst):
     return n1, n2
 
 
+def write_package_manifest(dst):
+    """包内状态清单（Chief 2026-11-19 第 1 条）。
+
+    没有它，包里跑出的任何结论都挂不到具体状态上——「这份包是哪个 HEAD、工作树脏不脏」
+    只能靠猜，又是一个没有范围的数字。**包是快照，不是验收**：dirty 就明写 dirty。
+    """
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    head, dirty = "", True
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                              capture_output=True, text=True).stdout.strip()
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT,
+                            capture_output=True, text=True).stdout.strip()
+        dirty = bool(st)
+    except Exception:                                  # 没有 git 也不能让打包失败
+        head = ""
+    tools_py = {}
+    base = os.path.join(dst, "tools")
+    for root, dirs, fs in os.walk(base):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        for fn in sorted(fs):
+            if not fn.endswith(".py"):
+                continue
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, dst).replace("\\", "/")
+            h = hashlib.sha256()
+            with open(p, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            tools_py[rel] = h.hexdigest()[:8]
+    doc = {
+        "generated_at": stamp,
+        "git_head": head or "unknown",
+        "git_state": "dirty" if dirty else "clean",
+        "git_note": ("包是快照，不是验收：dirty 表示打包时工作树有未提交改动，"
+                     "包内结论只对这份快照成立；包内自测绿只证明包自洽，不证明 git 里的状态"),
+        "tools_py_count": len(tools_py),
+        "tools_py_sha8": tools_py,
+    }
+    io.open(os.path.join(dst, "PACKAGE_MANIFEST.json"), "w", encoding="utf-8").write(
+        json.dumps(doc, ensure_ascii=False, indent=2))
+    print("  PACKAGE_MANIFEST.json（git=%s/%s ｜ tools/*.py %d 个 sha8）"
+          % ((head[:8] or "unknown"), doc["git_state"], len(tools_py)))
+    return doc
+
+
 def sweep_bytecode():
     """删掉 release 内的 __pycache__ 与 .pyc/.pyo（入口脚本会在这里落缓存）。"""
     n_pyc = n_dir = 0
@@ -1256,6 +1303,8 @@ def main():
     print("  verify_package.py（独立核验两份清单，可单独发人）")
     os.makedirs(os.path.join(REL, "_tmp"), exist_ok=True)
     n_pyc, n_dir = sweep_bytecode()
+    # 清单要在 PACKAGE_MANIFEST.json 之前写，否则 verify_package 会把新件当「清单外多余文件」
+    pkg = write_package_manifest(REL)
     n_code, n_data = write_manifest(REL)
     total = sum(os.path.getsize(os.path.join(r, f))
                 for r, _, fs in os.walk(REL) for f in fs)

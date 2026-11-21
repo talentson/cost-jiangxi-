@@ -222,6 +222,7 @@ def main():
 
     print("CALIBER_VERIFY_RESULT=%s pass=%d fail=%d na=%d"
           % ("PASS" if not BAD else "FAIL", len(OK), len(BAD), len(NA)))
+    print("效力：自洽性检查（出件 vs caliber_data.json，同源）——不证明与源件一致。")
     return 0 if not BAD else 1
 
 

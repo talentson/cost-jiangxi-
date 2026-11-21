@@ -1215,6 +1215,22 @@ def project(regime: str = Query("2013"), dir: str = Query(None)):
             r["direct"] = {"error": str(e)}
         finally:
             con2.close()
+    # 费用行不得用 0.00 冒充「算出来是 0」（Chief 2026-11-18，与 CLI 表-04「缺源·不出数」同一口径）：
+    #   ① 全部清单未组价 → 每一行都是「没算」；
+    #   ② 行名命中「缺源」（工程库无对应 project_summary 汇总行，按契约记 0 但不出总造价）→ 该行金额无源。
+    # 两种都发 None：前端已有统一规则（None → 「缺源」），不新增第二套写法。
+    # 反面：**算出来的 0 照旧发 0.00**（示例工程 B/C/E/J 有源那几行），不许把这些也抹成缺源。
+    _miss_names = [str(x) for x in (r.get("缺源") or [])]
+
+    def _uncomputed(name) -> bool:
+        if not r.get("has_priced"):
+            return True
+        n = str(name)
+        return any((m in n or n in m) for m in _miss_names)
+
+    if r.get("rows"):
+        r["rows"] = [[row[0], row[1], (None if _uncomputed(row[1]) else row[2])]
+                     for row in r["rows"]]
     if not r.get("has_priced"):
         r["total"] = None
         r["caliber_status"] = "未组价"

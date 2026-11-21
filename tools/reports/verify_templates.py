@@ -342,6 +342,7 @@ def main():
 
     print("TEMPLATE_VERIFY_RESULT=%s pass=%d fail=%d warn=%d"
           % ("PASS" if not BAD else "FAIL", len(OK), len(BAD), len(WARN)))
+    print("效力：自洽性检查（模板 vs 出件同构）——结构一致，不含金额核对。")
     return 0 if not BAD else 1
 
 

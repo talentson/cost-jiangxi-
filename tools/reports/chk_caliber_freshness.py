@@ -60,8 +60,12 @@ def _sha8(obj):
 
 def main(argv=()):
     data_json = DATA_JSON
-    if "--json" in argv:
-        data_json = argv[argv.index("--json") + 1]
+    from argv_strict import parse
+    opt = parse(argv, {"--json": 1},
+                usage="chk_caliber_freshness.py [--json PATH]",
+                prog="chk_caliber_freshness.py")
+    if opt.get("--json"):
+        data_json = opt["--json"]
     if not os.path.exists(data_json):
         print("用法错误：找不到 %s（先跑 gen_caliber_reports.py）" % data_json)
         return 2

@@ -305,6 +305,7 @@ def main():
 
     print("\nAMOUNT_DIMS=%s pass=%d fail=%d na=%d"
           % ("PASS" if not BAD else "FAIL", len(OK), len(BAD), len(NA)))
+    print("效力：自洽性检查（件内恒等式与量纲关系）——各项对得上，不等于金额来源正确。")
     return 0 if not BAD else 1
 
 

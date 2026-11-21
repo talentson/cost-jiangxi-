@@ -281,12 +281,37 @@ def rk_value(rk):
     return num
 
 
-def read_xls(path):
-    """全表合并的 cells（兼容接口）。多表件请用 read_workbook —— 合并会把各表叠在一张网格上。"""
-    merged = {}
-    for s in read_workbook(path)["sheets"]:
-        merged.update(s["cells"])
-    return merged
+BILL_SHEET_PREFIX = "表-08"
+
+
+def read_xls(path, sheet=None):
+    """单张表的 cells（兼容接口）：默认取「表-08 分部分项…清单与计价表」那一页。
+
+    为什么不再合并：GBQ4 每张报表的行都从 (0,0) 起，多页件合并会把表-11/表-13/表-21
+    的格子盖到表-08 的同一坐标上。2026-11-17 批量导出开了 5 张报表之后，
+    `19#楼室外钢梯.xls` 从 1 页变 5 页，合并结果里表头三行被别页清空，
+    `gccp_xlsx._header_map_rows` 直接抛「表-08 未找到表头」——就是这条路。
+    合并结果从来不是任何消费者想要的（它们要的都是清单页），所以这里改成选页：
+      1) 指定 sheet —— 精确名优先，其次前缀匹配；
+      2) 未指定 —— 取名字以「表-08」开头的页；
+      3) 都没有 —— 取第一张表（单表件的等价行为）。
+    要多页请显式用 read_workbook。
+    """
+    sheets = read_workbook(path)["sheets"]
+    if not sheets:
+        return {}
+    if sheet:
+        for s in sheets:
+            if s["name"] == sheet:
+                return s["cells"]
+        for s in sheets:
+            if str(s["name"]).startswith(sheet):
+                return s["cells"]
+        raise KeyError("工作簿里没有表「%s」：%s" % (sheet, path))
+    for s in sheets:
+        if str(s["name"]).startswith(BILL_SHEET_PREFIX):
+            return s["cells"]
+    return sheets[0]["cells"]
 
 
 def to_rows(cells):

@@ -36,13 +36,74 @@ def q2(v):
     return D(str(v)).quantize(D("0.01"), rounding=ROUND_HALF_UP)
 
 
+def selftest(real_data_path):
+    """三件事必须同时成立：
+       ① 传错参数 → exit 2（Chief 2026-11-19 立规：参数没生效却给 PASS 比咬错对象更难发现）
+       ② 子目量被 /5（模拟「单位系数除两次」）→ exit 1
+       ③ 真实数据 → exit 0
+    """
+    import subprocess
+    import tempfile
+    from decimal import Decimal as _D
+
+    me = os.path.abspath(__file__)
+    py = sys.executable
+    base = os.path.dirname(os.path.dirname(os.path.dirname(me)))
+
+    def run(args):
+        return subprocess.run([py, me] + args, capture_output=True, text=True,
+                              cwd=base, env=dict(os.environ)).returncode
+
+    fails = 0
+    cases = []
+
+    # ① 错参数三型
+    cases.append(("错参数 --bogus", run(["--bogus"]), 2))
+    cases.append(("错参数 位置参数（我今天踩的那个）",
+                  run([r"_tmp\随便.json"]), 2))
+    cases.append(("错参数 --data 缺值", run(["--data"]), 2))
+
+    # ② 量被 /5
+    tmpdir = tempfile.mkdtemp(prefix="t09_st_")
+    try:
+        obj = json.load(io.open(real_data_path, encoding="utf-8"))
+        a0 = (obj["payload"]["core"]["analyses"] or [])[0]
+        s0 = (a0.get("subs") or [])[0]
+        s0["qty"] = str((_D(str(s0["qty"])) / _D("5")).quantize(_D("0.0001")))
+        mut = os.path.join(tmpdir, "div5.json")
+        io.open(mut, "w", encoding="utf-8").write(json.dumps(obj, ensure_ascii=False))
+        cases.append(("子目量被 /5", run(["--data", mut]), 1))
+    finally:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    # ③ 真数据
+    cases.append(("真实数据", run([]), 0))
+
+    print("=== 自测：错参数必须非 0；量错必须红；真数据必须绿 ===")
+    for name, got, want in cases:
+        ok = got == want
+        fails += 0 if ok else 1
+        print("  %-34s rc=%-2d 期望 %-2d %s" % (name, got, want, "✔" if ok else "✘"))
+    print("\nT09_RECONCILE_SELFTEST=%s fail=%d" % ("PASS" if fails == 0 else "FAIL", fails))
+    return 0 if fails == 0 else 1
+
+
 def main(argv):
     path = DATA
     out_json = None
-    if "--data" in argv:
-        path = argv[argv.index("--data") + 1]
-    if "--json" in argv:
-        out_json = argv[argv.index("--json") + 1]
+    # 严格解析（Chief 2026-11-19 立规）：不认识/缺值的参数必须 exit 2，
+    # 不许静默忽略后照旧跑默认数据给出完整 PASS（今天真实踩到过）。
+    from argv_strict import parse
+    opt = parse(argv, {"--data": 1, "--json": 1, "--selftest": 0},
+                usage="chk_t09_reconcile.py [--data PATH] [--json OUT] [--selftest]",
+                prog="chk_t09_reconcile.py")
+    if opt.get("--data"):
+        path = opt["--data"]
+    if opt.get("--json"):
+        out_json = opt["--json"]
+    if opt.get("--selftest"):
+        return selftest(path)
     if not os.path.exists(path):
         print("MISSING %s（先跑 gen_caliber_reports.py）" % path)
         return 2
@@ -106,6 +167,9 @@ def main(argv):
                        ensure_ascii=False, indent=1))
     print("T09_RECONCILE=%s 行=%d 差额行=%d"
           % ("PASS" if not bad else "FAIL", len(rows), bad))
+    # 效力词（06 文档 §19）：本判据两侧同出 caliber_data.json，无外部锚。
+    print("效力：自洽性检查（比较两侧同出 caliber_data.json）——"
+          "能抓 payload 内部字段关系被改坏，不证明与源件一致。")
     return 0 if not bad else 1
 
 

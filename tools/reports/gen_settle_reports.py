@@ -351,7 +351,10 @@ def gen_table10(sess, rows_v12):
                           x["reduce_price"], x["reduce_qty"], x["reason_code"],
                           x["basis"]], FM, wrap_cols=(2, 8))
         r += 1
-    tot = money(sum((x["reduce_price"] * x["qty_to"] for x in price_rows), D(0)))
+    # 合计口径 A：逐项（单价 × 数量）先取 2 位再求和，与表-04 同口径。
+    # 原写法是「全精度累加后取整」＝口径 B，两者在个别数据上会差几分钱；
+    # Chief 2026-11-19 定：凡报合计必须标口径，且本组统一走 A。
+    tot = money(sum((money(x["reduce_price"] * x["qty_to"]) for x in price_rows), D(0)))
     _put(sh, doc, r, ["", "", "核减单价×审定工程量 合计", "", "", "", "", "", ""],
          FM, wrap_cols=(2,))
     c = sh.getCellByPosition(5, r)

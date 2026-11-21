@@ -50,15 +50,26 @@ def main():
         return 2
     from openpyxl import load_workbook
     sh = load_workbook(XLSX).active
-    heads = [sh.cell(row=7, column=c).value for c in range(1, 16)]
-    if "来源行（id｜期次｜页｜seq｜city｜scope）" not in [str(h) for h in heads]:
-        chk("S0 明细页含「来源行」列", False, str(heads[-2:]))
+    HEAD = "来源行（id｜期次｜页｜seq｜city｜scope）"
+    # 表头行**按内容定位**，不写死 row=7：
+    # 2026-11-19 实测该文件说明行有 6 行、表头在第 7 行，但表-05 的说明/抬头行数改过几次；
+    # 一旦行数变，「row=7」会静默读到数据行，判据仍然"通过"——这是按行位取数的典型失效。
+    hdr = None
+    for r in range(1, min(sh.max_row, 30) + 1):
+        vals = [str(sh.cell(row=r, column=c).value) for c in range(1, 16)]
+        if HEAD in vals:
+            hdr, heads = r, vals
+            break
+    if hdr is None:
+        chk("S0 明细页含「来源行」列（表头按内容定位）", False,
+            "前 30 行内找不到该列名")
         print("T05_SOURCE_CHECK=FAIL 无来源行列")
         return 1
-    col = [str(h) for h in heads].index("来源行（id｜期次｜页｜seq｜city｜scope）") + 1
+    chk("S0 表头按内容定位成功（在第 %d 行）" % hdr, True)
+    col = heads.index(HEAD) + 1
 
     rows, blank, badfmt = [], [], []
-    for r in range(8, sh.max_row + 1):
+    for r in range(hdr + 1, sh.max_row + 1):
         name = sh.cell(row=r, column=3).value
         if not name or str(name).startswith("合计"):
             continue

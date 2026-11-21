@@ -236,7 +236,10 @@ def pairs_with_feature_from_book(path: str) -> list[tuple[str, str, str, Decimal
     if not path or not os.path.isfile(path):
         raise FileNotFoundError("计价书不存在：%s" % path)
     out: list[tuple[str, str, str, Decimal, str]] = []
-    seen: set[tuple[str, str]] = set()
+    # 2026-11-19：不再按 (清单, 定额) 去重。源件里同一条定额挂两次是**正当做法**
+    # （「刷防锈漆两遍」= 一遍的定额挂两次；「找平+保护层」= 找平层挂两次），
+    # 去重会把两遍合成一遍，少算钱且不报错。已核：命中表页只有 1 张，
+    # 不存在「含风险/不含风险」变体页被双读的风险（tools\real\probe_pair_duplicates.py）。
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         for ws in _iter_fb11_sheets(wb):
@@ -259,46 +262,78 @@ def pairs_with_feature_from_book(path: str) -> list[tuple[str, str, str, Decimal
                 name = _cell_text(row[2]) if len(row) > 2 else ""
                 if _is_skip_name(name):
                     continue
-                key = (current_bill, quota)
-                if key in seen:
-                    continue
-                seen.add(key)
                 out.append((current_bill, quota, name, _dec(row[5] if len(row) > 5 else None), feature))
     finally:
         wb.close()
     return out
 
 
+def _sheet_variant(title: str) -> str:
+    """把一个表页标题归成「变体签名」：去掉页码/序号后缀，保留变体关键词。
+
+    表-09 是**按清单分页**的（nas 那本 48 页），所以不能只挑一张页；
+    要区分的是「含风险 / 不含风险 / 招投标专用」这几种**整组变体**。
+    """
+    t = (title or "").strip()
+    t = re.sub(r"[\s\-_]*[（(]?\s*\d{1,3}\s*[)）]?$", "", t)   # 去掉尾部页码
+    t = re.sub(r"\s+", " ", t)
+    return t
+
+
+def _pick_variant_sheets(sheets: list) -> list:
+    """按变体分组，选一组，返回该组**全部页**（不是一页）。
+
+    优先级：含风险（且不含「不含风险」）> 不含风险 > 第一组。
+    本件若只有一种变体，直接原样返回。
+    """
+    groups: dict[str, list] = {}
+    for ws in sheets:
+        groups.setdefault(_sheet_variant(ws.title or ""), []).append(ws)
+    if len(groups) == 1:
+        return sheets
+
+    def prefer(sig: str) -> bool:
+        return ("含风险" in sig) and ("不含风险" not in sig)
+
+    for sig, group in groups.items():
+        if prefer(sig):
+            return group
+    for sig, group in groups.items():
+        if "不含风险" in sig:
+            return group
+    return next(iter(groups.values()))
+
+
 def pairs_from_book(path: str) -> list[tuple[str, str, str, Decimal]]:
     """打开一本已转换的 NAS 计价书 xlsx，按表-09 顺序抽取配对。
 
     两种布局都支持：表-09 综合单价分析表；附表-11 分部分项…（含子目）。
-    去重键为「清单编码+定额编号」，保留首次出现（含量与名称一并保留）。
+
+    **重复的两种含义必须分开**（2026-11-19，外援定位 + Chief 立规）：
+      页内重复  同一张表页里同编号出现两次＝「刷两遍」**必须保留**（本件 67 行）；
+      跨页重复  含风险版与不含风险版各有一份＝**变体重复**，按变体整组选一组，不翻倍。
+    判据两条并列：① 行数 67 ② 唯一 (清单,定额) 对 64；只验一条会被另一种错蒙过去。
     """
     if not path or not os.path.isfile(path):
         raise FileNotFoundError("计价书不存在：%s" % path)
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
-        raw: list[tuple[str, str, str, Decimal]] = []
-        sheets = list(_iter_table09_sheets(wb))
-        for ws in sheets:
-            raw.extend(_pairs_from_sheet(ws))
-        if not raw:
-            for ws in _iter_fb11_sheets(wb):
-                raw.extend(pairs_from_fb11(ws))
-        if not sheets and not _iter_fb11_sheets(wb):
-            raise ValueError("工作簿里既没有表-09 综合单价分析表，也没有附表-11（含子目）：%s" % path)
+        t09 = list(_iter_table09_sheets(wb))
+        if t09:
+            chosen = _pick_variant_sheets(t09)
+            out: list[tuple[str, str, str, Decimal]] = []
+            for ws in chosen:
+                out.extend(_pairs_from_sheet(ws))       # 页内不去重
+            return out
+        fb11 = list(_iter_fb11_sheets(wb))
+        if fb11:
+            out = []
+            for ws in _pick_variant_sheets(fb11):
+                out.extend(pairs_from_fb11(ws))         # 页内不去重
+            return out
+        raise ValueError("工作簿里既没有表-09 综合单价分析表，也没有附表-11（含子目）：%s" % path)
     finally:
         wb.close()
-    deduped: list[tuple[str, str, str, Decimal]] = []
-    seen: set[tuple[str, str]] = set()
-    for bill, quota, name, qty in raw:
-        key = (bill, quota)
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append((bill, quota, name, qty))
-    return deduped
 
 
 BILL_NAME_LABELS = ("项目名称", "清单名称", "名称")

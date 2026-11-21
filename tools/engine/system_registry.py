@@ -5,14 +5,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-SystemId = Literal["jx-2008-2004", "jx-2013-2017", "jx-2024-pending"]
+from tools.engine.errors import PricingError
 
-class UnknownSystemError(ValueError):
+SystemId = Literal["jx-2008-2004", "jx-2013-2004", "jx-2013-2017", "jx-2024-pending"]
+
+class UnknownSystemError(PricingError):
     """system_id 不在登记表中。"""
 
+    cause = "unknown_system"
 
-class MixedSystemError(ValueError):
-    """清单、定额、费用不属于同一套合法组合。"""
+
+class MixedSystemError(PricingError):
+    """清单、定额、费用不属于同一套合法组合。
+
+    与 `FeeProgramError` **平级**挂在 `PricingError` 下：它不是「取费程序错误」，
+    但出件层应该用同一个 `except PricingError` 接住（Chief 2026-11-19 定）。
+    """
+
+    cause = "mixed_system"
 
 
 @dataclass(frozen=True)
@@ -36,6 +46,19 @@ SYSTEMS: dict[str, PricingSystem] = {
         # D 总价措施／E 价差／F 企业管理费／G 利润／H 规费／I 环保文明安全施工／J 其他费／
         # K 增值税进项税额／L 增值税销项税额／M 总造价。
         # 注意：该文件里 K 不是总造价，M 才是——总键取 M，不能沿用「K 即总造价」的旧假设。
+        fee_keys=("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"),
+        status="可用",
+        total_key="M",
+    ),
+    "jx-2013-2004": PricingSystem(
+        system_id="jx-2013-2004",
+        bill_standard="GB50500-2013",
+        quota_series="jx-2004",
+        fee_schedule="jx-2004-fee",
+        # 混合口径（2013 清单 + 2004 定额）：19#楼室外钢梯的归档注释外层写明
+        # BQAccordingAs=工程量清单项目计量规范(2013-江西)、AccordingAs=…消耗量定额及统一基价表(2004)。
+        # 取费仍走 2004 费用文件（A–M，总键 M），取价走 _price_2008 那条 2004 路径，
+        # 不新写第三个算价函数。
         fee_keys=("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"),
         status="可用",
         total_key="M",
@@ -67,8 +90,8 @@ def get_system(system_id: str) -> PricingSystem:
         return SYSTEMS[system_id]
     except KeyError as exc:
         raise UnknownSystemError(
-            "未知计价体系：%s。合法 id 为 jx-2008-2004、jx-2013-2017、jx-2024-pending。"
-            % system_id
+            "未知计价体系：%s。合法 id 为 %s。"
+            % (system_id, "、".join(SYSTEMS))
         ) from exc
 
 
@@ -93,6 +116,9 @@ def system_id_from_caliber(caliber: str | None) -> str | None:
         return None
     text = str(caliber)
     hits: list[str] = []
+    # 混合口径先判：两轴同时出现时，任何单轴命中都会指向错的那一套
+    if "2013" in text and "2004" in text:
+        return "jx-2013-2004"
     if "2024" in text:
         hits.append("jx-2024-pending")
     if "2013" in text:
