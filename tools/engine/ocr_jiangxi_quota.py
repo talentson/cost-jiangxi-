@@ -29,6 +29,7 @@ from rapidocr_onnxruntime import RapidOCR  # noqa: E402
 BOOKS = r"D:/dsh/计价软件/standards/jiangxi2017"
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
 CODE = re.compile(r"^\d{1,2}(?:-\d{1,3}){1,2}$")
+CODE_NUM = re.compile(r"^\d{4,6}$")
 
 
 def ocr_page(eng, page) -> list[tuple[str, float]]:
@@ -51,7 +52,8 @@ def parse_page(items) -> list[dict]:
         if m:
             unit_page = m.group(1).replace(" ", "")
             break
-    codes = [(t, cx, cy) for t, cx, cy, _ in items if CODE.match(t)]
+    code_re = CODE_NUM if os.environ.get("OCR_CODE_STYLE") == "numeric" else CODE
+    codes = [(t, cx, cy) for t, cx, cy, _ in items if code_re.match(t)]
     if not codes:
         return []
     drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
@@ -108,10 +110,14 @@ def main() -> int:
             vols = sys.argv[i + 1].split(",")
         if a == "--pages":
             limit = int(sys.argv[i + 1])
-    alias = {"房建": "房屋建筑", "安装": "通用安装"}
+    alias = {"房建": "房屋建筑", "安装": "通用安装",
+             "机械台班": "施工机械台班", "仪表台班": "仪器仪表台班"}
     pat = alias.get(book, book)
     files = sorted(glob.glob(os.path.join(BOOKS, "*%s*" % pat)))
-    files = [f for f in files if "消耗量定额" in f]
+    if book in ("机械台班", "仪表台班"):
+        pass                    # 台班定额书名不含「消耗量定额」
+    else:
+        files = [f for f in files if "消耗量定额" in f]
     CN = {"1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七",
           "8": "八", "9": "九", "10": "十", "11": "十一", "12": "十二"}
     if vols:
