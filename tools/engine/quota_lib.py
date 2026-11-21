@@ -87,18 +87,29 @@ def _unit_factor(unit: str) -> str:
         return "1"
 
 
-def _lookup_book(con, code: str) -> dict | None:
-    """旧序列库/定额书条目：编号形如「市政2002-0076」，基价取 quota_book.基价。"""
+def _lookup_book(_con, code: str) -> dict | None:
+    """旧序列库/定额书条目：编号形如「市政2002-0001」，基价取 quota_book.基价。
+
+    调用方传入的连接此时可能已关闭，这里自己开只读连接。
+    """
+    con = _db()
+    if con is None:
+        return None
     try:
         r = con.execute(
             "select 书,编号,名称,单位,基价 from quota_book where 编号=? and ifnull(基价,0)>0 "
             "order by 书 limit 1", (code,)).fetchone()
     except Exception:
         return None
+    finally:
+        con.close()
     if r is None:
         return None
-    return {"lib": r["书"], "code": r["编号"], "name": r["名称"], "unit": r["单位"],
-            "unit_factor": "1", "base": str(r["基价"] or 0),
+    unit = (r["单位"] or "").strip()
+    m = re.match(r"^((?:10|100|1000)?(?:m2|m3|m|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元))", unit)
+    clean_unit = m.group(1) if m else unit
+    return {"lib": r["书"], "code": r["编号"], "name": r["名称"], "unit": clean_unit,
+            "unit_factor": _unit_factor(clean_unit), "base": str(r["基价"] or 0),
             "labor": "0", "material": "0", "machine": "0", "work": ""}
 
 
