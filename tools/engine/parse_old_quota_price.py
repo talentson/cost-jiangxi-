@@ -21,9 +21,17 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOTS = [r"D:/Program Files/Glodon/数据库30.0/江西/定额库",
          r"D:/Program Files (x86)/GrandSoft/数据库/江西/定额库"]
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
-REC = re.compile(
-    rb"([\x81-\xfe][^\x00\x02\x04]{2,80})[\x02\x04]([^\x00]{1,12})\x00"
-    rb"\xff\xff\xff\xff(.{8})", re.S)
+PATTERNS = [
+    # P1：name \x04 unit \x00 ff*4 double（市政2006/园林2006/轨道/养护）
+    re.compile(rb"([\x81-\xfe][^\x00\x02\x04\x05]{2,80})\x04([^\x00]{1,12})\x00"
+               rb"\xff\xff\xff\xff(.{8})", re.S),
+    # P2：name \x05 ascii-unit \x02 .. \x00+ double（市政2002 等）
+    re.compile(rb"([\x81-\xfe][^\x00\x02\x04\x05]{2,60})\x05([\x20-\x7e]{1,10})\x02"
+               rb"[^\x00]{0,6}\x00{1,3}(.{8})", re.S),
+    # P3：name \x02 unit \x00 ff*4 double（安装2004 等）
+    re.compile(rb"([\x81-\xfe][^\x00\x02\x04\x05]{2,80})\x02([^\x00]{1,12})\x00"
+               rb"\xff\xff\xff\xff(.{8})", re.S),
+]
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -52,20 +60,31 @@ def main() -> int:
     if not files:
         print("未找到 dat：", a.lib)
         return 2
+    # 逐个模式试，取「有效价（0<价<1e6）条数」最多的那一版
     best: dict[tuple[str, str], float] = {}
-    for f in files:
-        b = open(f, "rb").read()
-        for m in REC.finditer(b):
-            name = clean(m.group(1).decode("gb18030", "ignore"))
-            unit = CTRL.sub("", m.group(2).decode("gb18030", "ignore")).strip()[:10]
-            price = struct.unpack("<d", m.group(3))[0]
-            if len(re.findall(r"[\u4e00-\u9fff]", name)) < 3 or len(name) > 60:
-                continue
-            if not (0 <= price < 1e7):
-                continue
-            key = (name, unit)
-            if key not in best or (best[key] == 0 and price):
-                best[key] = round(price, 2)
+    best_hits = -1
+    raw = [(f, open(f, "rb").read()) for f in files]
+    for pat in PATTERNS:
+        cur: dict[tuple[str, str], float] = {}
+        hits = 0
+        for _f, b in raw:
+            for m in pat.finditer(b):
+                name = clean(m.group(1).decode("gb18030", "ignore"))
+                unit = CTRL.sub("", m.group(2).decode("gb18030", "ignore")).strip()[:10]
+                try:
+                    price = struct.unpack("<d", m.group(3))[0]
+                except Exception:
+                    continue
+                if len(re.findall(r"[\u4e00-\u9fff]", name)) < 3 or len(name) > 60:
+                    continue
+                if not (0 < price < 1e6):
+                    continue
+                hits += 1
+                key = (name, unit)
+                if key not in cur or (cur[key] == 0 and price):
+                    cur[key] = round(price, 2)
+        if hits > best_hits:
+            best, best_hits = cur, hits
     rows = sorted(best.items())
     if not rows:                       # 解析不出内容时不动原表，避免清空既有数据
         print("%s：解析 0 条，保留原表不动" % a.book)

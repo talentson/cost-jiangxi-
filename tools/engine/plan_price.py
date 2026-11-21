@@ -68,6 +68,13 @@ def load_base(con) -> dict[str, Decimal]:
                 out.setdefault(no, _d(price))
     except Exception:
         pass
+    # 旧序列库（quota_book）也有真实基价：按「书-序号」作为定额号进入基价表
+    try:
+        for no, base in con.execute(
+                "SELECT 编号, 基价 FROM quota_book WHERE ifnull(基价,0)>0"):
+            out.setdefault(no, _d(base))
+    except Exception:
+        pass
     for no, no2, base in con.execute("SELECT 编号, 编号2, 基价 FROM quota"):
         if base is None:
             continue
