@@ -1,0 +1,128 @@
+# -*- coding: utf-8 -*-
+"""OCR 江西省 2017 定额书（市政/安装/房建）→ 定额编号 + 名称 + 计量单位。
+
+背景：2017 定额 PDF 的文本层是私有字体编码（乱码），只能用 OCR。
+策略：按页 OCR，用文字框的 x 中心把「定额编号」列与下方「名称/单位」列对齐。
+
+用法：
+    python tools/engine/ocr_jiangxi_quota.py --book 市政 [--volumes 1,2] [--pages 20]
+"""
+from __future__ import annotations
+
+import glob
+import io
+import json
+import os
+import re
+import sqlite3
+import sys
+
+sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
+sys.path.insert(0, r"D:/dsh/计价软件")
+sys.stdout.reconfigure(encoding="utf-8")
+
+import numpy as np          # noqa: E402
+import pymupdf              # noqa: E402
+from PIL import Image       # noqa: E402
+from rapidocr_onnxruntime import RapidOCR  # noqa: E402
+
+BOOKS = r"D:/dsh/计价软件/standards/jiangxi2017"
+DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
+CODE = re.compile(r"^\d{1,2}-\d{1,3}-\d{1,3}$")
+
+
+def ocr_page(eng, page) -> list[tuple[str, float]]:
+    pix = page.get_pixmap(dpi=200)
+    im = np.array(Image.open(io.BytesIO(pix.tobytes("png"))))
+    res, _ = eng(im)
+    out = []
+    for box, txt, score in (res or []):
+        cx = sum(p[0] for p in box) / 4.0
+        cy = sum(p[1] for p in box) / 4.0
+        out.append((txt.strip(), cx, cy, float(score)))
+    return out
+
+
+def parse_page(items) -> list[dict]:
+    """同页：编号所在列的下方多行文字合并为名称；页面「计量单位：X」作为单位。"""
+    unit_page = ""
+    for t, cx, cy, _ in items:
+        m = re.search(r"计量单位[:：]?\s*([0-9]*\s?[a-zA-Z0-9²³㎡m]+)", t)
+        if m:
+            unit_page = m.group(1).replace(" ", "")
+            break
+    codes = [(t, cx, cy) for t, cx, cy, _ in items if CODE.match(t)]
+    if not codes:
+        return []
+    drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
+    texts = [(t, cx, cy) for t, cx, cy, _ in items if not CODE.match(t)]
+    rows = []
+    for code, cx, cy in codes:
+        parts = []
+        for t, tx, ty in texts:
+            if abs(tx - cx) > 90:
+                continue
+            if not (cy < ty < cy + 320):
+                continue
+            if drops.search(t) or not re.search(r"[\u4e00-\u9fff]|\d", t):
+                continue
+            parts.append((ty, t))
+        parts.sort()
+        raw = " ".join(x[1] for x in parts[:3]).strip()
+        raw = re.sub(r"\d+\.\d+|\b\d{2,}\b", " ", raw)          # 去掉基价/工日数字
+        raw = re.sub(r"^[、,，。.\s]+", "", raw)
+        name = re.sub(r"\s{2,}", " ", raw).strip()
+        rows.append({"code": code, "name": name, "unit": unit_page})
+    return rows
+
+
+def main() -> int:
+    book = "市政"
+    vols = None
+    limit = 0
+    for i, a in enumerate(sys.argv):
+        if a == "--book":
+            book = sys.argv[i + 1]
+        if a == "--volumes":
+            vols = sys.argv[i + 1].split(",")
+        if a == "--pages":
+            limit = int(sys.argv[i + 1])
+    files = sorted(glob.glob(os.path.join(BOOKS, "*%s*" % book, )))
+    files = [f for f in files if "消耗量定额" in f]
+    CN = {"1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七",
+          "8": "八", "9": "九", "10": "十", "11": "十一", "12": "十二"}
+    if vols:
+        want = [CN.get(v, v) for v in vols]
+        files = [f for f in files if any(("第%s册" % c) in f for c in want)]
+    eng = RapidOCR()
+    con = sqlite3.connect(DB)
+    con.execute("""CREATE TABLE IF NOT EXISTS quota_book_ocr(
+        书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT)""")
+    total = 0
+    for f in files:
+        vol = re.search(r"第(.+?)册", os.path.basename(f))
+        vol = vol.group(1) if vol else "?"
+        d = pymupdf.open(f)
+        pages = d.page_count if not limit else min(limit, d.page_count)
+        rows = []
+        for pno in range(pages):
+            try:
+                items = ocr_page(eng, d[pno])
+                for r in parse_page(items):
+                    rows.append((book, vol, pno + 1, r["code"], r["name"], r["unit"]))
+            except Exception as exc:
+                print("页 %d OCR 失败：%s" % (pno + 1, exc), flush=True)
+            if (pno + 1) % 10 == 0:
+                print("  %s 第%s册 已处理 %d/%d 页，累计条目 %d"
+                      % (book, vol, pno + 1, pages, len(rows)), flush=True)
+        con.executemany("INSERT INTO quota_book_ocr VALUES (?,?,?,?,?,?)", rows)
+        con.commit()
+        total += len(rows)
+        print("册 %s 完成：%d 条" % (vol, len(rows)), flush=True)
+    con.close()
+    print("OCR 合计", total, "条")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
