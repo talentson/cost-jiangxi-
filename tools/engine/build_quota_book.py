@@ -116,9 +116,20 @@ def main() -> int:
             quarantined += 1
             continue
         seen.add(key)
-        con.execute("INSERT INTO quota_book VALUES (?,?,?,?,?,?)",
+        con.execute("INSERT INTO quota_book(书,册,页,编号,名称,单位) VALUES (?,?,?,?,?,?)",
                     (book, vol, page, code, name, unit))
         kept += 1
+    # 基价回填（来自旧序列 dat 的 8 字节 double，见 parse_old_quota_price.py）
+    con.execute("""UPDATE quota_book SET 基价=(
+        SELECT p.基价 FROM quota_book_price p
+        WHERE p.书=quota_book.书
+          AND replace(replace(p.名称,' ',''),'（','(')=replace(replace(quota_book.名称,' ',''),'（','(')
+          AND ifnull(p.单位,'')=ifnull(quota_book.单位,'') LIMIT 1)
+        WHERE EXISTS (SELECT 1 FROM quota_book_price p
+        WHERE p.书=quota_book.书
+          AND replace(replace(p.名称,' ',''),'（','(')=replace(replace(quota_book.名称,' ',''),'（','(')
+          AND ifnull(p.单位,'')=ifnull(quota_book.单位,''))""")
+
     # 候选表 = 原表中「未进生产表」的条目（去重后），供界面分级展示
     con.execute("""INSERT INTO quota_book_cand(书,册,页,编号,名称,单位)
         SELECT 书,册,页,编号,名称,单位 FROM (

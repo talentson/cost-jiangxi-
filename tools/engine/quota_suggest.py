@@ -79,7 +79,7 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         vol = SZ_VOL.get(code9[:4], "")
-        sql = ("SELECT 编号, 名称, 单位, 册, 页 FROM quota_book "
+        sql = ("SELECT 编号, 名称, 单位, 册, 页, ifnull(基价,0) FROM quota_book "
                "WHERE 书=? AND trim(ifnull(名称,''))<>''")
         args: tuple = (book,)
         if vol:
@@ -105,8 +105,8 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         if _a in exp:
             exp += " " + _b
     best = []
-    for code, nm, unit, vol, page, tier in ([(c, n, u, v, p, "生产") for c, n, u, v, p in rows]
-                                           + [(c, n, u, v, p, "候选") for c, n, u, v, p in cand_rows]):
+    for code, nm, unit, vol, page, base, tier in ([(c, n, u, v, p, b, "生产") for c, n, u, v, p, b in rows]
+                                           + [(c, n, u, v, p, 0.0, "候选") for c, n, u, v, p in cand_rows]):
         sc = fuzz.token_set_ratio(exp, nm) * 0.8 if fuzz else 50.0
         if tier == "候选":
             sc -= 10
@@ -115,7 +115,7 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         src = ("定额库:%s" % book) if not vol and not page else \
               ("%s %s %s册 p%s" % ("定额书" if tier == "生产" else "候选(待核实)",
                                    book, vol, page))
-        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1), src))
+        best.append(Suggest(code, nm, unit or "", float(base or 0), round(sc, 1), src))
     best.sort(key=lambda x: -x.score)
     return best[:k]
 
