@@ -57,6 +57,34 @@ def _tokens(text: str) -> set[str]:
     return out
 
 
+def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: str,
+                      db: str, book: str) -> list["Suggest"]:
+    """用 OCR 出来的定额书条目做匹配（市政/园林）。"""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT 编号, 名称, 单位 FROM quota_book_ocr WHERE 书=? AND trim(ifnull(名称,''))<>''",
+            (book,)).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        con.close()
+    if not rows:
+        return []
+    try:
+        from rapidfuzz import fuzz
+    except Exception:
+        fuzz = None
+    best = []
+    for code, nm, unit in rows:
+        sc = fuzz.token_set_ratio(name or "", nm) * 0.8 if fuzz else 50.0
+        if unit_hint and unit and unit_hint in unit:
+            sc += 10
+        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1)))
+    best.sort(key=lambda x: -x.score)
+    return best[:k]
+
+
 @dataclass
 class Suggest:
     quota: str
@@ -71,7 +99,11 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
     libs = CHAPTER_LIB.get(code9[:4]) or ({"01": ("tj2005",), "02": ("zs2005",),
                                           "03": ("az2005",)}.get(code9[:2]))
     if not libs:
-        return []          # 04 市政 / 05 园林：定额名称在库里是加密串，暂不可用
+        # 04 市政 / 05 园林：神机妙算库名称加密，改用定额书 OCR 结果（quota_book_ocr）
+        book = {"04": "市政", "05": "园林"}.get(code9[:2])
+        if not book:
+            return []
+        return _suggest_from_ocr(code9, name, feature, k, unit_hint, db, book)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         hints = CHAPTER_HINT.get(code9[:4], ())
