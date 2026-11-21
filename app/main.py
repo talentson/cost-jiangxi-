@@ -34,6 +34,7 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 <button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
 <select id="ed" title="推荐版次" style="padding:5px 8px;border-radius:6px;border:1px solid #c9d4e2">
 <option value="">全部版次</option><option value="2006">2006</option><option value="2017">2017</option><option value="2023">2023</option></select>
+<button id="q" style="padding:6px 12px;border:0;border-radius:6px;background:#475569;color:#fff;cursor:pointer">定额库质量</button>
 <button id="sum" style="padding:6px 12px;border:0;border-radius:6px;background:#334155;color:#fff;cursor:pointer">体检汇总</button>
 <button id="pipe" style="padding:6px 12px;border:0;border-radius:6px;background:#b45309;color:#fff;cursor:pointer">一键计价导出</button>
 <button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
@@ -77,6 +78,11 @@ async function attach(code,quota){const r=await fetch('/api/projects/'+cur+'/att
  let msg='已采用 '+d.quota+'（该清单 '+d.subitems+' 子目）';
  try{const t=await j('/api/projects/'+cur+'/fee-trace');msg+='｜当前总造价 '+t.total+'（Σ校验 '+(t.balanced?'PASS':'FAIL')+'）'}catch(e){}
  document.getElementById('hdr').textContent=msg;}
+document.getElementById('q').onclick=async()=>{const r=await j('/api/quota-quality');
+ let h='<h3>定额库质量（生产 '+r.total_ok+' 条 / 隔离 '+r.total_quarantined+' 条）</h3>'+
+  '<table><thead><tr><th>库/版次</th><th>可用</th><th>隔离</th></tr></thead><tbody>'+
+  r.books.map(b=>'<tr><td>'+b.book+'</td><td>'+b.ok+'</td><td>'+b.quarantined+'</td></tr>').join('')+
+  '</tbody></table>';document.getElementById('plans').innerHTML=h};
 document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
  let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';
  for(const k in r.by_rule){h+='<tr><td>'+k+'</td><td>'+r.by_rule[k]+'</td></tr>'}
