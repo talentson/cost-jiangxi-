@@ -34,6 +34,7 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 <button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
 <select id="ed" title="推荐版次" style="padding:5px 8px;border-radius:6px;border:1px solid #c9d4e2">
 <option value="">全部版次</option><option value="2006">2006</option><option value="2017">2017</option><option value="2023">2023</option></select>
+<button id="cand" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">候选核对</button>
 <button id="q" style="padding:6px 12px;border:0;border-radius:6px;background:#475569;color:#fff;cursor:pointer">定额库质量</button>
 <button id="sum" style="padding:6px 12px;border:0;border-radius:6px;background:#334155;color:#fff;cursor:pointer">体检汇总</button>
 <button id="pipe" style="padding:6px 12px;border:0;border-radius:6px;background:#b45309;color:#fff;cursor:pointer">一键计价导出</button>
@@ -78,6 +79,16 @@ async function attach(code,quota){const r=await fetch('/api/projects/'+cur+'/att
  let msg='已采用 '+d.quota+'（该清单 '+d.subitems+' 子目）';
  try{const t=await j('/api/projects/'+cur+'/fee-trace');msg+='｜当前总造价 '+t.total+'（Σ校验 '+(t.balanced?'PASS':'FAIL')+'）'}catch(e){}
  document.getElementById('hdr').textContent=msg;}
+document.getElementById('cand').onclick=async()=>{const q=prompt('按名称搜索候选（留空列出前 20 条）','');
+ const r=await j('/api/quota/candidates?limit=20'+(q?('&q='+encodeURIComponent(q)):''));
+ let h='<h3>候选条目（待人工核对，'+r.count+' 条）</h3>';
+ h+=r.items.map(x=>'<div class="card"><b>'+x.名称+'</b> <span class="muted">'+x.书+' '+(x.册||'')+'册 p'+x.页+
+  ' 单位 '+(x.单位||'—')+'</span> <a href="#" onclick="promote(\''+x.书+'\',\''+encodeURIComponent(x.名称)+'\',\''+
+  encodeURIComponent(x.单位||'')+'\',\''+x.编号+'\','+(x.页||0)+');return false" style="color:#0f766e">确认为可用</a></div>').join('');
+ document.getElementById('plans').innerHTML=h};
+async function promote(book,name,unit,code,page){const r=await fetch('/api/quota/promote?book='+encodeURIComponent(book)+
+ '&name='+name+'&unit='+unit+'&code='+encodeURIComponent(code)+'&page='+page,{method:'POST'});
+ const d=await r.json(); document.getElementById('hdr').textContent='已升级：'+d.name+'（生产表共 '+d.production_total+' 条）';}
 document.getElementById('q').onclick=async()=>{const r=await j('/api/quota-quality');
  let h='<h3>定额库质量（生产 '+r.total_ok+' 条 / 隔离 '+r.total_quarantined+' 条）</h3>'+
   '<table><thead><tr><th>库/版次</th><th>可用</th><th>隔离</th></tr></thead><tbody>'+
