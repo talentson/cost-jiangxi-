@@ -90,7 +90,8 @@ def suggest(pid: str, code: str, k: int = 5) -> dict:
         return {"items": [], "note": "清单不存在"}
     rows = _suggest(code, row["name"] or "", feat, k=k, unit_hint=row["unit"] or "")
     return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
-                       "base": r.base, "score": r.score} for r in rows],
+                       "base": r.base, "score": r.score,
+                       "src": getattr(r, "src", "")} for r in rows],
             "note": "" if rows else "无匹配候选（该专业定额名称可能不可用）"}
 
 

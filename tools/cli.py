@@ -1269,8 +1269,8 @@ def cmd_plan_suggest(a):
     print("清单 %s %s → 推荐 %d 条（推荐·待确认，不得直接作为审定依据）"
           % (a.code, a.name, len(rows)))
     for r in rows:
-        print("  %-10s %-28s 单位 %-6s 基价 %10.2f 匹配度 %.1f" %
-              (r.quota, r.name[:26], r.unit, r.base, r.score))
+        print("  %-10s %-26s 单位 %-6s 基价 %9.2f 匹配度 %5.1f  %s" %
+              (r.quota, r.name[:24], r.unit, r.base, r.score, getattr(r, "src", "")))
     return 0
 
 

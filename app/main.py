@@ -65,7 +65,7 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
 async function showSuggest(code){const r=await j('/api/projects/'+cur+'/suggest?code='+encodeURIComponent(code));
  let h='<h3>组价方案</h3><div class="card muted">无历史套法'+(r.note?('：'+r.note):'')+'</div>';
  if(r.items&&r.items.length){h+='<div class="card"><b>定额推荐（推荐·待确认）</b>'+
-  r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+' 匹配度 '+x.score+'</div>').join('')+'</div>'}
+  r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+' 匹配度 '+x.score+' <span style="color:#8a97a8">'+(x.src||'')+'</span></div>').join('')+'</div>'}
  document.getElementById('plans').innerHTML=h}
 document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
  let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';

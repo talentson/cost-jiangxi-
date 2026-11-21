@@ -63,8 +63,8 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         rows = con.execute(
-            "SELECT 编号, 名称, 单位 FROM quota_book_ocr WHERE 书=? AND trim(ifnull(名称,''))<>''",
-            (book,)).fetchall()
+            "SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_ocr "
+            "WHERE 书=? AND trim(ifnull(名称,''))<>''", (book,)).fetchall()
     except sqlite3.OperationalError:
         rows = []
     finally:
@@ -76,11 +76,12 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     except Exception:
         fuzz = None
     best = []
-    for code, nm, unit in rows:
+    for code, nm, unit, vol, page in rows:
         sc = fuzz.token_set_ratio(name or "", nm) * 0.8 if fuzz else 50.0
         if unit_hint and unit and unit_hint in unit:
             sc += 10
-        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1)))
+        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1),
+                            "定额书OCR %s册 p%s" % (vol, page)))
     best.sort(key=lambda x: -x.score)
     return best[:k]
 
@@ -92,6 +93,7 @@ class Suggest:
     unit: str
     base: float
     score: float
+    src: str = ""      # 来源：定额库名 或 定额书OCR(册/页)
 
 
 def suggest(code9: str, name: str, feature: str = "", k: int = 5,
@@ -155,6 +157,7 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         return max(0.0, base * 0.45 + hit * 25 + bg_score * 20 + unit_bonus - penalty)
 
     cands = [Suggest(q[0], q[1] or "", q[2] or "", float(q[3] or 0),
-                     round(scorer(q[1] or "", q[2] or ""), 1)) for q in rows]
+                     round(scorer(q[1] or "", q[2] or ""), 1), "定额库:" + ",".join(libs))
+             for q in rows]
     cands.sort(key=lambda s: -s.score)
     return cands[:k]
