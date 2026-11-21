@@ -55,7 +55,13 @@ def parse_page(items) -> list[dict]:
     if not codes:
         return []
     drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
-    # 左侧「子目标签」列：x 明显小于编号列的中文行，作为名称主体前缀
+    # 左侧「子目标签」列（两种版式）：x 明显偏左；或与编号行同一 y 带的行标签（房建/园林版式）
+    band = [t for t, cx, cy, _ in items
+            if any(abs(cy - c[2]) < 14 for c in codes)
+            and len(re.findall(r"[\u4e00-\u9fff]", t)) >= 2
+            and cx < min(c[1] for c in codes) - 40
+            and not drops.search(t)]
+    band_label = (band[0] if band else "").strip()
     min_cx = min(c[1] for c in codes)
     cy_lo, cy_hi = min(c[2] for c in codes) - 80, max(c[2] for c in codes) + 320
     labels = sorted(((cy, t) for t, cx, cy, _ in items
@@ -65,7 +71,7 @@ def parse_page(items) -> list[dict]:
                      and not drops.search(t)
                      and len(re.findall(r"[\u4e00-\u9fff]", t)) >= 2),
                     key=lambda x: (-len(x[1]), x[0]))[:2]
-    label = " ".join(t for _, t in labels[:2]).strip()
+    label = " ".join([band_label] + [t for _, t in labels[:2]]).strip()
     label = re.sub(r"费\s?\(元\)|价（元）|\(元\)|（元）|单\s?位|项\s?目", " ", label).strip()
     texts = [(t, cx, cy) for t, cx, cy, _ in items if not CODE.match(t)]
     rows = []
@@ -102,7 +108,9 @@ def main() -> int:
             vols = sys.argv[i + 1].split(",")
         if a == "--pages":
             limit = int(sys.argv[i + 1])
-    files = sorted(glob.glob(os.path.join(BOOKS, "*%s*" % book, )))
+    alias = {"房建": "房屋建筑", "安装": "通用安装"}
+    pat = alias.get(book, book)
+    files = sorted(glob.glob(os.path.join(BOOKS, "*%s*" % pat)))
     files = [f for f in files if "消耗量定额" in f]
     CN = {"1": "一", "2": "二", "3": "三", "4": "四", "5": "五", "6": "六", "7": "七",
           "8": "八", "9": "九", "10": "十", "11": "十一", "12": "十二"}

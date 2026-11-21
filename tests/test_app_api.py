@@ -146,3 +146,24 @@ def test_suggest_endpoint_notes():
     assert (r["items"] and not r["note"]) or (r["items"] == [] and r["note"])
     r2 = c.get(f"/api/projects/{DEMO}/suggest", params={"code": "999999999999"}).json()
     assert r2["note"] == "清单不存在"
+
+
+def test_attach_writes_subitem_and_is_idempotent(tmp_path, monkeypatch):
+    """采用推荐：写入 boq_subitem；同一定额重复采用不重复插入。"""
+    src = ROOT / "out" / DEMO / "project.db"
+    if not src.is_file():
+        pytest.skip("缺演示工程")
+    import shutil
+    proj = tmp_path / "attach_demo"
+    proj.mkdir()
+    shutil.copy(src, proj / "project.db")
+    import app.service as svc
+    monkeypatch.setattr(svc, "ROOT", str(tmp_path))
+    r1 = svc.attach("attach_demo", "041001001001", "2-1-88", 1.0)
+    r2 = svc.attach("attach_demo", "041001001001", "2-1-88", 1.0)
+    assert r1["subitems"] == r2["subitems"]
+    import sqlite3
+    con = sqlite3.connect(proj / "project.db")
+    n = con.execute("SELECT COUNT(*) FROM boq_subitem WHERE quota_code='2-1-88'").fetchone()[0]
+    con.close()
+    assert n == 1

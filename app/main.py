@@ -65,8 +65,12 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
 async function showSuggest(code){const r=await j('/api/projects/'+cur+'/suggest?code='+encodeURIComponent(code));
  let h='<h3>组价方案</h3><div class="card muted">无历史套法'+(r.note?('：'+r.note):'')+'</div>';
  if(r.items&&r.items.length){h+='<div class="card"><b>定额推荐（推荐·待确认）</b>'+
-  r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+' 匹配度 '+x.score+' <span style="color:#8a97a8">'+(x.src||'')+'</span></div>').join('')+'</div>'}
+  r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+
+ ' 匹配度 '+x.score+' <span style="color:#8a97a8">'+(x.src||'')+'</span> '+
+ '<a href="#" onclick="attach(\''+code+'\',\''+x.quota+'\');return false" style="color:#0f766e">采用</a></div>').join('')+'</div>'}
  document.getElementById('plans').innerHTML=h}
+async function attach(code,quota){const r=await fetch('/api/projects/'+cur+'/attach?code='+encodeURIComponent(code)+'&quota='+encodeURIComponent(quota)+'&content=1',{method:'POST'});
+ const d=await r.json(); document.getElementById('hdr').textContent='已采用 '+d.quota+'（该清单现有 '+d.subitems+' 个子目）';}
 document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
  let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';
  for(const k in r.by_rule){h+='<tr><td>'+k+'</td><td>'+r.by_rule[k]+'</td></tr>'}
@@ -112,6 +116,16 @@ def api_plans(pid: str, code: str, k: int = 3):
 def api_suggest(pid: str, code: str, k: int = 5):
     try:
         return service.suggest(pid, code, k)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/projects/{pid}/attach")
+def api_attach(pid: str, code: str, quota: str, content: float = 1.0):
+    try:
+        return service.attach(pid, code, quota, content)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

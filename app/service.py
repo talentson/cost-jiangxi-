@@ -95,6 +95,25 @@ def suggest(pid: str, code: str, k: int = 5) -> dict:
             "note": "" if rows else "无匹配候选（该专业定额名称可能不可用）"}
 
 
+def attach(pid: str, code: str, quota: str, content: float = 1.0) -> dict:
+    """把推荐定额写入该清单（人工确认后调用）。同一定额重复写入视为覆盖。"""
+    db = _db(pid)
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT id FROM boq_item WHERE code=? LIMIT 1", (code,)).fetchone()
+        if not row:
+            raise ValueError("清单不存在：%s" % code)
+        item_id = row[0]
+        con.execute("DELETE FROM boq_subitem WHERE item_id=? AND quota_code=?", (item_id, quota))
+        con.execute("INSERT INTO boq_subitem(item_id, quota_code, content) VALUES (?,?,?)",
+                    (item_id, quota, content))
+        con.commit()
+        n = con.execute("SELECT COUNT(*) FROM boq_subitem WHERE item_id=?", (item_id,)).fetchone()[0]
+    finally:
+        con.close()
+    return {"code": code, "quota": quota, "content": content, "subitems": n}
+
+
 def check(pid: str) -> dict:
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
     try:
