@@ -1299,7 +1299,7 @@ def cmd_plan_suggest(a):
     if WS not in sys.path:
         sys.path.insert(0, WS)
     from tools.engine.quota_suggest import suggest
-    rows = suggest(a.code, a.name, a.feature, k=a.k, unit_hint=a.unit)
+    rows = suggest(a.code, a.name, a.feature, k=a.k, unit_hint=a.unit, edition=a.edition)
     if not rows:
         print("无可推荐候选（该专业定额名称在库内不可读或库缺失）")
         return 2
@@ -2532,6 +2532,7 @@ def main():
     p.add_argument("--code", required=True); p.add_argument("--name", required=True)
     p.add_argument("--feature", default=""); p.add_argument("--unit", default="")
     p.add_argument("--k", type=int, default=5)
+    p.add_argument("--edition", default="", help="限定版次，如 2006 / 2023（园林）")
     p.set_defaults(func=cmd_plan_suggest)
 
     p = sub.add_parser("plan-gap", help="组价缺口清单（按章列出无历史套法的标准编码）")

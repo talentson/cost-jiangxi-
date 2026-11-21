@@ -116,7 +116,7 @@ class Suggest:
 
 
 def suggest(code9: str, name: str, feature: str = "", k: int = 5,
-            unit_hint: str = "", db: str = DB) -> list[Suggest]:
+            unit_hint: str = "", db: str = DB, edition: str = "") -> list[Suggest]:
     libs = CHAPTER_LIB.get(code9[:4]) or ({"01": ("tj2005",), "02": ("zs2005",),
                                           "03": ("az2005",)}.get(code9[:2]))
     if not libs:
@@ -125,6 +125,8 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         books = {"04": ("市政",), "05": ("园林2006", "园林2023")}.get(code9[:2])
         if not books:
             return []
+        if edition:
+            books = tuple(b for b in books if edition in b) or books
         merged: list[Suggest] = []
         for book in books:
             merged.extend(_suggest_from_ocr(code9, name, feature, k, unit_hint, db, book))
