@@ -130,6 +130,47 @@ def quota_quality() -> dict:
     return {"total_ok": sum(ok.values()), "total_quarantined": sum(bad.values()), "books": rows}
 
 
+def quota_candidates(book: str = "", q: str = "", limit: int = 30) -> dict:
+    """候选层检索（待人工核对后升级为生产条目）。"""
+    db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "out", "sjms_quota.sqlite")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    sql = "SELECT 书,册,页,编号,名称,单位 FROM quota_book_cand WHERE 1=1"
+    args: list = []
+    if book:
+        sql += " AND 书=?"
+        args.append(book)
+    if q:
+        sql += " AND 名称 LIKE ?"
+        args.append("%" + q + "%")
+    sql += " LIMIT ?"
+    args.append(limit)
+    rows = [dict(r) for r in con.execute(sql, args).fetchall()]
+    con.close()
+    return {"items": rows, "count": len(rows)}
+
+
+def quota_promote(book: str, name: str, unit: str = "", code: str = "",
+                  vol: str = "", page: int = 0) -> dict:
+    """人工确认：把候选条目升级进生产表（记录来源为「人工确认」）。"""
+    db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "out", "sjms_quota.sqlite")
+    if len((name or "").strip()) < 4:
+        raise ValueError("名称太短，拒绝升级")
+    con = sqlite3.connect(db)
+    try:
+        con.execute("INSERT INTO quota_book(书,册,页,编号,名称,单位) VALUES (?,?,?,?,?,?)",
+                    (book, vol, page, code, name.strip(), unit))
+        con.execute("DELETE FROM quota_book_cand WHERE 书=? AND 名称=? AND ifnull(单位,'')=?",
+                    (book, name.strip(), unit))
+        con.commit()
+        n = con.execute("SELECT COUNT(*) FROM quota_book").fetchone()[0]
+    finally:
+        con.close()
+    return {"book": book, "name": name, "production_total": n}
+
+
 def check(pid: str) -> dict:
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
     try:

@@ -124,6 +124,25 @@ def api_plans(pid: str, code: str, k: int = 3):
     return service.plans(pid, code, k)
 
 
+@app.get("/api/quota/candidates")
+def api_quota_candidates(book: str = "", q: str = "", limit: int = 30):
+    try:
+        return service.quota_candidates(book, q, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/quota/promote")
+def api_quota_promote(book: str, name: str, unit: str = "", code: str = "",
+                      vol: str = "", page: int = 0):
+    try:
+        return service.quota_promote(book, name, unit, code, vol, page)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/quota-quality")
 def api_quota_quality():
     try:

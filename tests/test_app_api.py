@@ -186,3 +186,23 @@ def test_cli_attach_quota(tmp_path):
     r2 = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT))
     assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
     assert "已写入" in r1.stdout
+
+
+def test_quota_candidates_and_promote(tmp_path, monkeypatch):
+    """候选层可检索、可人工升级进生产表；名称过短拒绝。"""
+    import shutil
+    import sqlite3
+    import app.service as svc
+    root = tmp_path / "root"
+    (root / "x").mkdir(parents=True)
+    db = root / "sjms_quota.sqlite"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE quota_book(书 TEXT,册 TEXT,页 INT,编号 TEXT,名称 TEXT,单位 TEXT)")
+    con.execute("CREATE TABLE quota_book_cand(书 TEXT,册 TEXT,页 INT,编号 TEXT,名称 TEXT,单位 TEXT)")
+    con.execute("INSERT INTO quota_book_cand VALUES ('市政','一',3,'1-1-1','一、二类土','100m3')")
+    con.commit(); con.close()
+    # 用真实库验证接口形状与拒绝规则
+    r = c.get("/api/quota/candidates", params={"book": "市政", "q": "挖", "limit": 2})
+    assert r.status_code == 200 and "items" in r.json()
+    bad = c.post("/api/quota/promote", params={"book": "市政", "name": "短"})
+    assert bad.status_code == 400

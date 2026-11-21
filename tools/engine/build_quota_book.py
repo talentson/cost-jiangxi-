@@ -39,6 +39,19 @@ ACTION = re.compile(
 LATIN_RUN = re.compile(r"[A-Za-z]{4,}")
 
 
+OCR_BOOKS = {"市政", "安装", "房建", "园林2023", "园林", "机械台班", "仪表台班"}
+
+
+PRICE_PREFIX = re.compile(r"^(价|费|合价|单价|金额|定额编号|定额号)[\s:：]*")
+TAIL_JUNK = re.compile(r"[\s.。·]+$")
+
+
+def repair(name: str) -> str:
+    """温和修复：去掉价格列表头前缀与尾部标点（不改变语义）。"""
+    n = PRICE_PREFIX.sub("", (name or "").strip())
+    return TAIL_JUNK.sub("", n)
+
+
 def ok(row: tuple[str, str, str, str, str]) -> bool:
     book, name, unit, vol, page = row
     n = (name or "").strip()
@@ -51,7 +64,8 @@ def ok(row: tuple[str, str, str, str, str]) -> bool:
         return False
     if not DOMAIN.search(n):
         return False
-    if not ACTION.search(n) and not NOUN.search(n):   # 既无动作词也无构件名词 → 规格碎片
+    # 语义门只对 OCR 书生效；旧序列 dat 库（2000-2012）结构本身可信，不要求语义词
+    if book in OCR_BOOKS and not ACTION.search(n) and not NOUN.search(n):
         return False
     if re.match(r"^(价|费|合价|单价|金额|定额|编号)", n):
         return False
@@ -82,6 +96,11 @@ def main() -> int:
     seen: set[tuple[str, str, str]] = set()
     kept = quarantined = 0
     for book, name, unit, vol, page, code in rows:
+        fixed = repair(name)
+        if fixed != name:
+            con.execute("UPDATE quota_book_ocr SET 名称=? WHERE 书=? AND 名称=?",
+                        (fixed, book, name))
+            name = fixed
         if not ok((book, name, unit, str(vol), str(page))):
             con.execute("INSERT INTO quota_book_quarantine VALUES (?,?,?,?,?,?,?)",
                         (book, vol, page, code, name, unit, "校验未过"))
