@@ -16,16 +16,29 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-DAT = (r"D:/Program Files (x86)/GrandSoft/数据库/江西/定额库/江西2004序列定额/定额库/"
-       r"江西省园林工程消耗量定额及单位估价表(2006)/数据/子目数据1.dat")
+DATS = [
+    (r"D:/Program Files/Glodon/数据库30.0/江西/定额库/江西2004序列定额/定额库/"
+     r"江西省园林工程消耗量定额及单位估价表(2006)/数据/子目数据.dat"),
+    (r"D:/Program Files (x86)/GrandSoft/数据库/江西/定额库/江西2004序列定额/定额库/"
+     r"江西省园林工程消耗量定额及单位估价表(2006)/数据/子目数据1.dat"),
+]
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
 REC = re.compile(rb"([\x81-\xfe][\x20-\xfe]{2,80}?)\x04([\x20-\x7e\x81-\xfe]{1,12})$")
 
 
-def parse(path: str = DAT) -> list[tuple[str, str]]:
-    b = open(path, "rb").read()
+def parse(paths: list[str] | None = None) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
+    for path in (paths or DATS):
+        if not os.path.isfile(path):
+            continue
+        out.extend(_parse_one(path, seen))
+    return out
+
+
+def _parse_one(path: str, seen: set[tuple[str, str]]) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    b = open(path, "rb").read()
     NAME = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff\w\s（）()、，,~\-]{2,40}")
     for seg in b.split(b"\x00"):
         txt = seg.decode("gb18030", "ignore")
