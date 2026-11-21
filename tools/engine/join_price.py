@@ -43,6 +43,32 @@ def main() -> int:
             con.execute("UPDATE quota_book SET 基价=? WHERE rowid=?", (p, rid))
             upd += 1
     con.commit()
+    # 3) 模糊兜底：同书内按相似度 ≥92 匹配未定价条目
+    try:
+        sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
+        from rapidfuzz import fuzz
+    except Exception:
+        fuzz = None
+    if fuzz:
+        by_book: dict[str, list[tuple[str, float]]] = {}
+        for book, name, price in con.execute("SELECT 书,名称,基价 FROM quota_book_price"):
+            by_book.setdefault(book, []).append((norm(name), price))
+        fuzzy = 0
+        for rid, book, name in con.execute(
+                "SELECT rowid, 书, 名称 FROM quota_book WHERE ifnull(基价,0)=0").fetchall():
+            key = norm(name)
+            if len(key) < 4:
+                continue
+            best, bs = 0.0, 0
+            for nm, price in by_book.get(book, []):
+                sc = fuzz.token_set_ratio(key, nm)
+                if sc > bs:
+                    best, bs = price, sc
+            if bs >= 92 and best > 0:
+                con.execute("UPDATE quota_book SET 基价=? WHERE rowid=?", (best, rid))
+                fuzzy += 1
+        con.commit()
+        print("模糊兜底补价", fuzzy, "条")
     total = con.execute("SELECT COUNT(*) FROM quota_book WHERE 基价>0").fetchone()[0]
     print("回填 %d 条；生产层有基价 %d" % (upd, total))
     for book, n in con.execute("SELECT 书,COUNT(*) FROM quota_book WHERE 基价>0 "
