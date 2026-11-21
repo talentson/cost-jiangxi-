@@ -167,3 +167,22 @@ def test_attach_writes_subitem_and_is_idempotent(tmp_path, monkeypatch):
     n = con.execute("SELECT COUNT(*) FROM boq_subitem WHERE quota_code='2-1-88'").fetchone()[0]
     con.close()
     assert n == 1
+
+
+def test_cli_attach_quota(tmp_path):
+    """CLI attach-quota 与 Web 同语义：写入且幂等。"""
+    import shutil
+    import subprocess
+    src = ROOT / "out" / DEMO / "project.db"
+    if not src.is_file():
+        pytest.skip("缺演示工程")
+    proj = tmp_path / "cli_attach"
+    proj.mkdir()
+    shutil.copy(src, proj / "project.db")
+    args = [sys.executable, "-B", "-X", "utf8", str(ROOT / "tools" / "cli.py"),
+            "attach-quota", "--dir", str(proj), "--code", "041001001001",
+            "--quota", "2-1-88", "--content", "1"]
+    r1 = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT))
+    r2 = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", cwd=str(ROOT))
+    assert r1.returncode == 0 and r2.returncode == 0, (r1.stderr, r2.stderr)
+    assert "已写入" in r1.stdout

@@ -1257,6 +1257,26 @@ def cmd_export_pack(a):
     return 0
 
 
+def cmd_attach_quota(a):
+    """写入子目（同定额重复执行视为覆盖，与 Web 行为一致）。"""
+    db = os.path.join(a.dir, "project.db")
+    con = sqlite3.connect(db)
+    try:
+        row = con.execute("SELECT id FROM boq_item WHERE code=?", (a.code,)).fetchone()
+        if not row:
+            print("清单不存在：%s" % a.code)
+            return 2
+        con.execute("DELETE FROM boq_subitem WHERE item_id=? AND quota_code=?", (row[0], a.quota))
+        con.execute("INSERT INTO boq_subitem(item_id, quota_code, content) VALUES (?,?,?)",
+                    (row[0], a.quota, a.content))
+        con.commit()
+        n = con.execute("SELECT COUNT(*) FROM boq_subitem WHERE item_id=?", (row[0],)).fetchone()[0]
+    finally:
+        con.close()
+    print("已写入 %s → %s（含量 %s），该清单现有 %d 个子目" % (a.code, a.quota, a.content, n))
+    return 0
+
+
 def cmd_ocr_stats(a):
     """打印 quota_book_ocr 的构成：书 / 册 / 条目数 / 名称完整度。"""
     import sqlite3
@@ -2499,6 +2519,11 @@ def main():
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
     p.set_defaults(func=cmd_plan_price)
+
+    p = sub.add_parser("attach-quota", help="把推荐定额写入某清单（人工确认后执行）")
+    p.add_argument("--dir", required=True); p.add_argument("--code", required=True)
+    p.add_argument("--quota", required=True); p.add_argument("--content", type=float, default=1.0)
+    p.set_defaults(func=cmd_attach_quota)
 
     p = sub.add_parser("ocr-stats", help="定额书 OCR 数据概况（按书/册）")
     p.set_defaults(func=cmd_ocr_stats)
