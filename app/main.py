@@ -116,9 +116,9 @@ def api_plans(pid: str, code: str, k: int = 3):
 
 
 @app.get("/api/projects/{pid}/suggest")
-def api_suggest(pid: str, code: str, k: int = 5):
+def api_suggest(pid: str, code: str, k: int = 5, edition: str = ""):
     try:
-        return service.suggest(pid, code, k)
+        return service.suggest(pid, code, k, edition)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

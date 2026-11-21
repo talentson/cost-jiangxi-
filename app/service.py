@@ -74,7 +74,7 @@ def plans(pid: str, code: str, k: int = 3) -> list[dict]:
     return out
 
 
-def suggest(pid: str, code: str, k: int = 5) -> dict:
+def suggest(pid: str, code: str, k: int = 5, edition: str = "") -> dict:
     """无历史套法时的定额推荐（推荐·待确认）。"""
     db = _db(pid)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -88,7 +88,8 @@ def suggest(pid: str, code: str, k: int = 5) -> dict:
     con.close()
     if not row:
         return {"items": [], "note": "清单不存在"}
-    rows = _suggest(code, row["name"] or "", feat, k=k, unit_hint=row["unit"] or "")
+    rows = _suggest(code, row["name"] or "", feat, k=k, unit_hint=row["unit"] or "",
+                    edition=edition)
     return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
                        "base": r.base, "score": r.score,
                        "src": getattr(r, "src", "")} for r in rows],
