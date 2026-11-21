@@ -27,7 +27,17 @@ def main() -> int:
         原基价 REAL, 计算基价 REAL, 差额 REAL, 缺价行 INTEGER, 状态 TEXT, 可计价 INTEGER)""")
     con.execute("DELETE FROM quota_price_calc")
 
-    # 1) 单价补全：单价为 0 的行，用同库 material_price 补齐
+    # 1a) 单价补全（跨库同名同单位）
+    con.execute("""UPDATE consumption SET 单价 = (
+        SELECT p.价格 FROM material_price p
+        WHERE p.名称=consumption.名称 AND ifnull(p.单位,'')=ifnull(consumption.单位,'')
+          AND p.价格>0 LIMIT 1)
+        WHERE ifnull(单价,0)=0
+          AND EXISTS (SELECT 1 FROM material_price p
+                      WHERE p.名称=consumption.名称 AND ifnull(p.单位,'')=ifnull(consumption.单位,'')
+                        AND p.价格>0)""")
+    con.commit()
+    # 1b) 单价补全：单价为 0 的行，用同库 material_price 补齐
     con.execute("""UPDATE consumption SET 单价 = (
         SELECT p.价格 FROM material_price p
         WHERE p.库=consumption.库 AND p.材料编码=consumption.材料编码 LIMIT 1)
