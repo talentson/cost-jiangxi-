@@ -90,7 +90,7 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         if unit_hint and unit and unit_hint in unit:
             sc += 10
         best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1),
-                            "定额书OCR %s册 p%s" % (vol, page)))
+                            "定额书OCR %s %s册 p%s" % (book, vol, page)))
     best.sort(key=lambda x: -x.score)
     return best[:k]
 
@@ -111,10 +111,15 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
                                           "03": ("az2005",)}.get(code9[:2]))
     if not libs:
         # 04 市政 / 05 园林：神机妙算库名称加密，改用定额书 OCR 结果（quota_book_ocr）
-        book = {"04": "市政", "05": "园林"}.get(code9[:2])
-        if not book:
+        # 05 园林：优先 2006 版（与 yl2006 库同版），没有才用 2023 版（异版，仅参考）
+        books = {"04": ("市政",), "05": ("园林2006", "园林2023")}.get(code9[:2])
+        if not books:
             return []
-        return _suggest_from_ocr(code9, name, feature, k, unit_hint, db, book)
+        for book in books:
+            got = _suggest_from_ocr(code9, name, feature, k, unit_hint, db, book)
+            if got:
+                return got
+        return []
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         hints = CHAPTER_HINT.get(code9[:4], ())
