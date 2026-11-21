@@ -55,11 +55,23 @@ def _d(x) -> Decimal:
 
 
 def load_base(con) -> dict[str, Decimal]:
+    """基价优先级：核定表 quota_price_calc 可计价 → 原 quota.基价。"""
     out = {}
+    try:
+        for no, price in con.execute(
+                "SELECT 编号, 计算基价 FROM quota_price_calc WHERE 可计价=1 AND 计算基价>0"):
+            out[no] = _d(price)
+        for no, price in con.execute(
+                "SELECT 编号2, 计算基价 FROM quota q JOIN quota_price_calc p "
+                "ON p.库=q.库 AND p.编号=q.编号 WHERE p.可计价=1 AND p.计算基价>0"):
+            if no:
+                out.setdefault(no, _d(price))
+    except Exception:
+        pass
     for no, no2, base in con.execute("SELECT 编号, 编号2, 基价 FROM quota"):
         if base is None:
             continue
-        out[no] = _d(base)
+        out.setdefault(no, _d(base))
         if no2:
             out.setdefault(no2, _d(base))
     return out
