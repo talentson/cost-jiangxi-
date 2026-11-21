@@ -19,9 +19,11 @@ MACH = re.compile(r"机$|机[（(]|起重机|搅拌机|泵|车$|焊机|切割机
 
 
 def clean(name: str) -> str:
-    parts = [p for p in re.split(r"\s{1,}", (name or "").strip()) if p]
+    txt = re.sub(r"\s*[.。·]+\s*$", "", (name or "").strip())
+    parts = [p.strip(" .。·，,") for p in re.split(r"\s{1,}", txt) if p.strip(" .。·，,")]
+    parts = [p for p in parts if len(p) > 1 or re.match(r"[\u4e00-\u9fff]", p)]
     if len(parts) <= 1:
-        return name or ""
+        return parts[0] if parts else ""
     kept = [p for p in parts if not (MAT.search(p) or MACH.search(p))]
     if not kept:
         return parts[-1]
