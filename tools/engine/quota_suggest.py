@@ -122,7 +122,8 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
     if not libs:
         # 04 市政 / 05 园林：神机妙算库名称加密，改用定额书 OCR 结果（quota_book_ocr）
         # 05 园林：优先 2006 版（与 yl2006 库同版），没有才用 2023 版（异版，仅参考）
-        books = {"04": ("市政",), "05": ("园林2006", "园林2023")}.get(code9[:2])
+        books = {"04": ("市政2006", "市政"),
+                 "05": ("园林2006", "园林2023")}.get(code9[:2])
         if not books:
             return []
         if edition:
