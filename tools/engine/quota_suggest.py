@@ -86,6 +86,10 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
             sql += " AND 册=?"
             args = (book, vol)
         rows = con.execute(sql, args).fetchall()
+        # 第二梯队：未通过严格门禁的原表条目（标「候选·待核实」，分数打折）
+        cand_rows = con.execute(
+            "SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_cand "
+            "WHERE 书=? AND trim(ifnull(名称,''))<>'' LIMIT 3000", (book,)).fetchall()
     except sqlite3.OperationalError:
         rows = []
     finally:
@@ -101,12 +105,16 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         if _a in exp:
             exp += " " + _b
     best = []
-    for code, nm, unit, vol, page in rows:
+    for code, nm, unit, vol, page, tier in ([(c, n, u, v, p, "生产") for c, n, u, v, p in rows]
+                                           + [(c, n, u, v, p, "候选") for c, n, u, v, p in cand_rows]):
         sc = fuzz.token_set_ratio(exp, nm) * 0.8 if fuzz else 50.0
+        if tier == "候选":
+            sc -= 10
         if unit_hint and unit and unit_hint in unit:
             sc += 10
         src = ("定额库:%s" % book) if not vol and not page else \
-              ("定额书OCR %s %s册 p%s" % (book, vol, page))
+              ("%s %s %s册 p%s" % ("定额书" if tier == "生产" else "候选(待核实)",
+                                   book, vol, page))
         best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1), src))
     best.sort(key=lambda x: -x.score)
     return best[:k]

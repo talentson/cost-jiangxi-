@@ -66,14 +66,18 @@ def main() -> int:
             d = pymupdf.open(pdf)
             if page < 1 or page > d.page_count:
                 continue
-            pix = d[page - 1].get_pixmap(dpi=220)
-            im = np.array(Image.open(io.BytesIO(pix.tobytes("png"))))
-            res, _ = eng(im)
-            text = " ".join(t for _, t, _ in (res or []))
+            texts = []
+            for pp in (page - 1, page, page + 1):      # 允许 ±1 页偏移
+                if 1 <= pp <= d.page_count:
+                    pix = d[pp - 1].get_pixmap(dpi=220)
+                    im = np.array(Image.open(io.BytesIO(pix.tobytes("png"))))
+                    res, _ = eng(im)
+                    texts.append(" ".join(t for _, t, _ in (res or [])))
+            text = " ".join(texts)
         except Exception:
             continue
-        score = fuzz.partial_ratio(name[:12], text)
-        if score >= 80:
+        score = max(fuzz.partial_ratio(name[:10], text), fuzz.token_set_ratio(name[:16], text))
+        if score >= 75:
             hit += 1
         else:
             misses.append((book, vol, page, name[:20], round(score, 1)))

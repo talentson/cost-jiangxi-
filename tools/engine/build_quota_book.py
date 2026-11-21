@@ -26,6 +26,12 @@ DOMAIN = re.compile(
     "座|台|套|组|块|条|根|网|布|膜|胶|漆|笼|挖|填|夯|桩|钻|切|锯|磨|抛|压|挂|吊|绑|拧|穿|配|"
     "类土|深度|直径|厚度|标高|运距|宽度|高度|浇筑|铺设|搭设|拼装|焊接|除锈")
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
+# 子目名必须含「动作/工艺」词，避免「一、二类土」这类纯规格碎片冒充子目
+ACTION = re.compile(
+    "挖|砌|浇|铺|安装|制作|拆除|涂|刷|钉|焊|运|填|夯|打|钻|切|磨|吊|挂|绑|拼|搭|抹|贴|摊|"
+    "碾压|开挖|回填|运输|除锈|防腐|保温|找平|压光|勾缝|灌浆|养护|支护|降水|顶进|衬砌|喷|锚|"
+    "注浆|张拉|压浆|封|包|缠|穿|配|连接|调试|试压|冲洗|消毒|吹扫|探伤|清理|修整|整平|破碎|"
+    "破碎|筛|拌|搅|捣|振|切边|倒角|拼装|组对|就位|找正|紧固|铆|粘|镶|嵌|裁|折|弯|卷|压|剪")
 LATIN_RUN = re.compile(r"[A-Za-z]{4,}")
 
 
@@ -41,6 +47,15 @@ def ok(row: tuple[str, str, str, str, str]) -> bool:
         return False
     if not DOMAIN.search(n):
         return False
+    if not ACTION.search(n):        # 没有动作/工艺词 → 视为规格碎片
+        return False
+    if re.match(r"^(价|费|合价|单价|金额|定额|编号)", n):
+        return False
+    m = ACTION.search(n)
+    if m and m.start() < 2 and len(n) < 8:   # 动作词在最前面且名字很短 → 多为表头碎片
+        return False
+    if len(n) < 5:
+        return False
     if not (unit or "").strip() and " " not in n:
         return False
     if not any((book, vol, page)):
@@ -52,6 +67,9 @@ def main() -> int:
     con = sqlite3.connect(DB)
     con.execute("""CREATE TABLE IF NOT EXISTS quota_book(
         书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS quota_book_cand(
+        书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT)""")
+    con.execute("DELETE FROM quota_book_cand")
     con.execute("""CREATE TABLE IF NOT EXISTS quota_book_quarantine(
         书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT, 原因 TEXT)""")
     con.execute("DELETE FROM quota_book")
@@ -75,8 +93,18 @@ def main() -> int:
         con.execute("INSERT INTO quota_book VALUES (?,?,?,?,?,?)",
                     (book, vol, page, code, name, unit))
         kept += 1
+    # 候选表 = 原表中「未进生产表」的条目（去重后），供界面分级展示
+    con.execute("""INSERT INTO quota_book_cand(书,册,页,编号,名称,单位)
+        SELECT 书,册,页,编号,名称,单位 FROM (
+            SELECT o.*, ROW_NUMBER() OVER (PARTITION BY o.书, o.名称, ifnull(o.单位,'')
+                                           ORDER BY o.页) rn
+            FROM quota_book_ocr o
+            WHERE NOT EXISTS (SELECT 1 FROM quota_book b
+                WHERE b.书=o.书 AND b.名称=o.名称 AND ifnull(b.单位,'')=ifnull(o.单位,''))) t
+        WHERE rn=1""")
     con.commit()
-    print("quota_book 保留 %d 条；隔离 %d 条" % (kept, quarantined))
+    cand = con.execute("SELECT COUNT(*) FROM quota_book_cand").fetchone()[0]
+    print("quota_book 保留 %d 条；候选 %d 条；隔离 %d 条" % (kept, cand, quarantined))
     for book, n in con.execute("SELECT 书, COUNT(*) FROM quota_book GROUP BY 书 ORDER BY 2 DESC"):
         print("  %-10s %6d" % (book, n))
     con.close()
