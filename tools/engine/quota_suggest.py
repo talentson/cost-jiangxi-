@@ -41,6 +41,11 @@ ALIAS = {
     "油漆": "刷漆", "涂料": "刷涂料", "喷刷涂料": "刷涂料",
     "吊顶天棚": "天棚吊顶", "木门": "木门", "金属门": "金属门",
     "衬里": "衬里", "防腐": "防腐", "保温": "保温", "隔热": "保温",
+    # 园林（2006/2023 书语序与清单不同）
+    "栽植乔木": "乔木 栽植", "栽植灌木": "灌木 栽植", "栽植花卉": "花卉 栽植",
+    "栽植色带": "色带 栽植", "铺种草坪": "草坪 铺种", "起挖": "起挖",
+    "砍伐": "伐树", "挖树根": "挖树根", "树木支撑": "支撑",
+    "园路": "园路", "园桥": "园桥", "假山": "假山", "驳岸": "驳岸",
 }
 
 NEGATIVE = ("清除", "拆除", "剔凿", "修补", "运输", "运距")
@@ -84,9 +89,13 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         from rapidfuzz import fuzz
     except Exception:
         fuzz = None
+    exp = name or ""
+    for _a, _b in ALIAS.items():
+        if _a in exp:
+            exp += " " + _b
     best = []
     for code, nm, unit, vol, page in rows:
-        sc = fuzz.token_set_ratio(name or "", nm) * 0.8 if fuzz else 50.0
+        sc = fuzz.token_set_ratio(exp, nm) * 0.8 if fuzz else 50.0
         if unit_hint and unit and unit_hint in unit:
             sc += 10
         src = ("定额库:%s" % book) if not vol and not page else \
@@ -116,11 +125,11 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         books = {"04": ("市政",), "05": ("园林2006", "园林2023")}.get(code9[:2])
         if not books:
             return []
+        merged: list[Suggest] = []
         for book in books:
-            got = _suggest_from_ocr(code9, name, feature, k, unit_hint, db, book)
-            if got:
-                return got
-        return []
+            merged.extend(_suggest_from_ocr(code9, name, feature, k, unit_hint, db, book))
+        merged.sort(key=lambda x: -x.score)
+        return merged[:k]
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         hints = CHAPTER_HINT.get(code9[:4], ())

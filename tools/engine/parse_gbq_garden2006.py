@@ -46,6 +46,8 @@ def _parse_one(path: str, seen: set[tuple[str, str]]) -> list[tuple[str, str]]:
         if not m:
             continue
         name = m.group(0).strip()
+        if re.search(r"[\x00-\x1f]", name):      # 名称前混入控制字符 → 取最后一段
+            name = re.split(r"[\x00-\x1f]+", name)[-1].strip()
         unit = ""
         if b"\x04" in seg:
             unit = seg.rsplit(b"\x04", 1)[-1].decode("gb18030", "ignore").strip()[:10]
