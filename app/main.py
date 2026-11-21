@@ -32,6 +32,8 @@ th{background:#f7f9fc;color:#5b6b80}tr:hover{background:#f6f9ff;cursor:pointer}
 <header><b>计价工作台</b><span id="hdr" class="muted"></span>
 <input id="up" type="file" accept=".xlsx,.xls" style="margin-left:12px">
 <button id="imp" style="padding:6px 12px;border:0;border-radius:6px;background:#7c3aed;color:#fff;cursor:pointer">导入清单</button>
+<select id="ed" title="推荐版次" style="padding:5px 8px;border-radius:6px;border:1px solid #c9d4e2">
+<option value="">全部版次</option><option value="2006">2006</option><option value="2017">2017</option><option value="2023">2023</option></select>
 <button id="sum" style="padding:6px 12px;border:0;border-radius:6px;background:#334155;color:#fff;cursor:pointer">体检汇总</button>
 <button id="pipe" style="padding:6px 12px;border:0;border-radius:6px;background:#b45309;color:#fff;cursor:pointer">一键计价导出</button>
 <button id="trace" style="margin-left:auto;padding:6px 12px;border:0;border-radius:6px;background:#0f766e;color:#fff;cursor:pointer">取费追溯</button>
@@ -62,7 +64,8 @@ document.getElementById('imp').onclick=async()=>{const f=document.getElementById
  const r=await fetch('/api/import',{method:'POST',body:fd});const d=await r.json();
  if(!r.ok){alert('导入失败：'+d.detail);return}
  document.getElementById('hdr').textContent='已导入 '+d.bills+' 条 → '+d.id+(d.total?('｜总造价 '+d.total):('｜'+ (d.note||'未计价')));loadProjects()};
-async function showSuggest(code){const r=await j('/api/projects/'+cur+'/suggest?code='+encodeURIComponent(code));
+async function showSuggest(code){const ed=document.getElementById('ed')?document.getElementById('ed').value:'';
+ const r=await j('/api/projects/'+cur+'/suggest?code='+encodeURIComponent(code)+(ed?('&edition='+ed):''));
  let h='<h3>组价方案</h3><div class="card muted">无历史套法'+(r.note?('：'+r.note):'')+'</div>';
  if(r.items&&r.items.length){h+='<div class="card"><b>定额推荐（推荐·待确认）</b>'+
   r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+
