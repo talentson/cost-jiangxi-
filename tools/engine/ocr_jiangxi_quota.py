@@ -28,7 +28,7 @@ from rapidocr_onnxruntime import RapidOCR  # noqa: E402
 
 BOOKS = r"D:/dsh/计价软件/standards/jiangxi2017"
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
-CODE = re.compile(r"^\d{1,2}-\d{1,3}-\d{1,3}$")
+CODE = re.compile(r"^\d{1,2}(?:-\d{1,3}){1,2}$")
 
 
 def ocr_page(eng, page) -> list[tuple[str, float]]:
@@ -55,6 +55,18 @@ def parse_page(items) -> list[dict]:
     if not codes:
         return []
     drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
+    # 左侧「子目标签」列：x 明显小于编号列的中文行，作为名称主体前缀
+    min_cx = min(c[1] for c in codes)
+    cy_lo, cy_hi = min(c[2] for c in codes) - 80, max(c[2] for c in codes) + 320
+    labels = sorted(((cy, t) for t, cx, cy, _ in items
+                     if cx < min_cx - 110 and cy_lo < cy < cy_hi
+                     and 2 <= len(t) <= 16 and "。" not in t and "，" not in t
+                     and not re.match(r"^[\d\.、]", t)
+                     and not drops.search(t)
+                     and len(re.findall(r"[\u4e00-\u9fff]", t)) >= 2),
+                    key=lambda x: (-len(x[1]), x[0]))[:2]
+    label = " ".join(t for _, t in labels[:2]).strip()
+    label = re.sub(r"费\s?\(元\)|价（元）|\(元\)|（元）|单\s?位|项\s?目", " ", label).strip()
     texts = [(t, cx, cy) for t, cx, cy, _ in items if not CODE.match(t)]
     rows = []
     for code, cx, cy in codes:
@@ -70,8 +82,11 @@ def parse_page(items) -> list[dict]:
         parts.sort()
         raw = " ".join(x[1] for x in parts[:3]).strip()
         raw = re.sub(r"\d+\.\d+|\b\d{2,}\b", " ", raw)          # 去掉基价/工日数字
+        raw = re.sub(r"费\s?\(元\)|价（元）|\(元\)|（元）|单\s?位|项\s?目|定\s?额\s?编\s?号", " ", raw)
         raw = re.sub(r"^[、,，。.\s]+", "", raw)
         name = re.sub(r"\s{2,}", " ", raw).strip()
+        if label and label[:4] not in name:
+            name = (label + " " + name).strip()
         rows.append({"code": code, "name": name, "unit": unit_page})
     return rows
 
