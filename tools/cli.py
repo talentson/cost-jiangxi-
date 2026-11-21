@@ -1257,6 +1257,23 @@ def cmd_export_pack(a):
     return 0
 
 
+def cmd_ocr_stats(a):
+    """打印 quota_book_ocr 的构成：书 / 册 / 条目数 / 名称完整度。"""
+    import sqlite3
+    db = os.path.join(WS, "out", "sjms_quota.sqlite")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    rows = con.execute("SELECT 书, COUNT(*), SUM(CASE WHEN length(名称)>=6 THEN 1 ELSE 0 END) "
+                       "FROM quota_book_ocr GROUP BY 书 ORDER BY 2 DESC").fetchall()
+    print("书           条目    名称≥6字")
+    for book, n, good in rows:
+        print("%-10s %7d %8d" % (book, n, good or 0))
+    vols = con.execute("SELECT 书, 册, COUNT(*) FROM quota_book_ocr GROUP BY 书, 册 "
+                       "ORDER BY 书, 2").fetchall()
+    print("\n按册：" + "；".join("%s-%s册 %d" % (b, v, n) for b, v, n in vols))
+    con.close()
+    return 0
+
+
 def cmd_plan_suggest(a):
     """定额推荐：清单 → 同专业定额候选（不写入工程，仅供人确认）。"""
     if WS not in sys.path:
@@ -2482,6 +2499,9 @@ def main():
     p = sub.add_parser("plan-price", help="组价方案：同码历史套法 → 直接费")
     p.add_argument("--code", required=True); p.add_argument("--limit", type=int, default=5)
     p.set_defaults(func=cmd_plan_price)
+
+    p = sub.add_parser("ocr-stats", help="定额书 OCR 数据概况（按书/册）")
+    p.set_defaults(func=cmd_ocr_stats)
 
     p = sub.add_parser("plan-suggest", help="无历史套法时按定额库推荐候选（推荐·待确认）")
     p.add_argument("--code", required=True); p.add_argument("--name", required=True)
