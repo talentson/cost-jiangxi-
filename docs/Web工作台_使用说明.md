@@ -21,6 +21,7 @@ D:\\工作\\audit\\.venv\\Scripts\\python.exe -m uvicorn app.main:app --port 809
 | 「取费追溯」 | 显示 基数 × 费率 = 金额，底部校验 Σ组成=总造价 |
 | 「一键计价导出」 | 取费 + 导出包（清单/方案/体检/取费依据）+ 转 ods/pdf |
 | 「一键导出」 | 只出 xlsx |
+| 右栏「定额推荐」 | 无历史套法时给出候选（标明来源：定额库/定额书 OCR 册页），点「采用」写入该清单子目 |
 | `/audit` | 选送审/审定两版 → 逐条审减 + 校验 + 导出审减表 xlsx |
 
 ## 三、接口（供脚本/后续前端复用）
@@ -34,6 +35,8 @@ GET  /api/projects/{id}/check             清单体检
 GET  /api/projects/{id}/fee-trace         取费追溯
 POST /api/projects/{id}/export            导出包 xlsx
 POST /api/projects/{id}/pipeline?formats=xlsx,ods,pdf
+GET  /api/projects/{id}/suggest?code=     定额推荐（含来源）
+POST /api/projects/{id}/attach?code=&quota=&content=   采用推荐（写入子目，幂等）
 GET  /api/audit?send=&audit=              审减对比
 POST /api/audit/export?send=&audit=       审减表 xlsx
 GET  /audit                               审减对比页面
