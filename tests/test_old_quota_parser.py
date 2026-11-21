@@ -16,8 +16,9 @@ def test_parse_file_filters_garbage_and_keeps_real(tmp_path):
            + b"\x03" + "人工挖土方".encode("gb18030") + b"\x04" + b"m3\x00")
     p = tmp_path / "子目数据.dat"
     p.write_bytes(raw)
-    rows = old.parse_file(str(p), set())
-    names = [n for n, _ in rows]
+    best = {}
+    old.parse_file(str(p), best)
+    names = list(best)
     assert "拆除砼侧石" in names
     assert "人工挖土方" in names
-    assert all(u for _, u in rows)
+    assert all(u for u in best.values())

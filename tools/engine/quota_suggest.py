@@ -123,7 +123,10 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         # 04 市政 / 05 园林：神机妙算库名称加密，改用定额书 OCR 结果（quota_book_ocr）
         # 05 园林：优先 2006 版（与 yl2006 库同版），没有才用 2023 版（异版，仅参考）
         books = {"04": ("市政2006", "市政"),
-                 "05": ("园林2006", "园林2023")}.get(code9[:2])
+                 "05": ("园林2006", "园林2023"),
+                 "01": ("房建2004", "房建"),
+                 "02": ("房建2004", "房建"),
+                 "03": ("安装2004", "安装")}.get(code9[:2])
         if not books:
             return []
         if edition:
@@ -186,5 +189,12 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
     cands = [Suggest(q[0], q[1] or "", q[2] or "", float(q[3] or 0),
                      round(scorer(q[1] or "", q[2] or ""), 1), "定额库:" + ",".join(libs))
              for q in rows]
+    # 追加旧序列库/定额书条目（2004/2017 库语汇更贴近 2013 清单）
+    for book in {"01": ("房建2004", "房建"), "02": ("房建2004", "房建"),
+                 "03": ("安装2004", "安装")}.get(code9[:2], ()):
+        if edition and edition not in book:
+            continue
+        for got in _suggest_from_ocr(code9, name, feature, k, unit_hint, db, book):
+            cands.append(got)
     cands.sort(key=lambda s: -s.score)
     return cands[:k]

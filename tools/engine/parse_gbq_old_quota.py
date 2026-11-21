@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""从 GBQ4/GCCP 的旧序列定额库（2004 序列等）解析子目名称+单位（明文 GBK）。
+"""旧序列定额库（2004/2006 序列）子目名称+单位解析（GBK 明文，双策略并集）。
 
-适用：园林 2006、市政 2006 等 `数据\\子目数据*.dat` 为明文的库。
-编号在 `子目索引.GSP` 是密文，用 `<版次>-序号` 占位。
+策略 A：记录内 `<名称>\x04<单位>\x00`（多数条目）；
+策略 B：仅 `<名称>`（无单位）——要求名称含空格且中文 ≥3 字；
+两策略结果按「清洗后名称」去重，优先保留带单位的。
+
+编号在 `子目索引.GSP` 内为密文，这里用 `<book>-序号` 占位。
 
 用法：
     python tools/engine/parse_gbq_old_quota.py --lib "江西省市政工程预算定额及单位估价表(2006)" --book 市政2006
@@ -23,48 +26,59 @@ ROOTS = [
     r"D:/Program Files (x86)/GrandSoft/数据库/江西/定额库",
 ]
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
-UNIT = re.compile(r"^(10|100|1000)?(m|m2|m3|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元)$")
-NAME = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff\w\s（）()、，,~\-]{2,40}")
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+UNIT_OK = re.compile(
+    r"^(10|100|1000)?(m|m2|m3|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元|株|m\.?)$")
+
+
+def clean_name(text: str) -> str:
+    t = CTRL.sub("", text or "")
+    m = re.search(r"[\u4e00-\u9fff]", t)
+    if not m:
+        return ""
+    t = re.sub(r"^[^\u4e00-\u9fff]+", "", t[m.start():])
+    t = t.strip(" ,，、.!！·:：;；")
+    # 去掉「嚅葮/」「x\y」这类混入前缀：前 8 字里出现 / \ 时，从其后重新取
+    mm = re.match(r"^.{1,8}?[/\\](.+)$", t)
+    if mm and len(re.findall(r"[\u4e00-\u9fff]", mm.group(1))) >= 3:
+        t = re.sub(r"^[^\u4e00-\u9fff]+", "", mm.group(1))
+        t = t.strip(" ,，、.!！·:：;；")
+    return t
 
 
 def dat_files(lib: str) -> list[str]:
-    out = []
+    out: list[str] = []
     for root in ROOTS:
-        pat = os.path.join(root, "*", "定额库", lib, "数据", "子目数据*.dat")
-        out.extend(sorted(glob.glob(pat)))
-        pat2 = os.path.join(root, "*", "定额库", lib, "数据", "子目数据.dat")
-        out.extend(sorted(glob.glob(pat2)))
+        out.extend(sorted(glob.glob(os.path.join(root, "*", "定额库", lib, "数据", "子目数据*.dat"))))
     return list(dict.fromkeys(out))
 
 
-def parse_file(path: str, seen: set[tuple[str, str]]) -> list[tuple[str, str]]:
-    out: list[tuple[str, str]] = []
+def parse_file(path: str, best: dict[str, str]) -> None:
     b = open(path, "rb").read()
     for seg in b.split(b"\x00"):
-        txt = seg.decode("gb18030", "ignore")
-        m = NAME.search(txt)
-        if not m:
-            continue
-        name = m.group(0).strip()
-        if re.search(r"[\x00-\x1f]", name):
-            name = re.split(r"[\x00-\x1f]+", name)[-1].strip()
+        seg_txt = seg.decode("gb18030", "ignore")
         unit = ""
         if b"\x04" in seg:
-            unit = seg.rsplit(b"\x04", 1)[-1].decode("gb18030", "ignore").strip()[:10]
-        if len(re.findall(r"[\u4e00-\u9fff]", name)) < 2 or len(name) > 60:
+            left, right = seg.rsplit(b"\x04", 1)
+            seg_txt = left.decode("gb18030", "ignore")
+            unit = CTRL.sub("", right.decode("gb18030", "ignore")).strip()[:14]
+            mu = re.search(r"(10|100|1000)?(m2|m3|m|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元)", unit)
+            unit = mu.group(0) if mu else ""
+            if unit and not UNIT_OK.match(unit):
+                unit = ""
+        nm = clean_name(seg_txt)
+        if not unit:                        # 名称尾部粘连的单位（如「亭廊 树皮屋面m2」）
+            m2 = re.search(r"(10|100|1000)?(m2|m3|m)[a-z0-9]*\s*$", nm)
+            if m2 and len(nm) > len(m2.group(0)) + 3:
+                unit = m2.group(0).strip()
+                nm = nm[:m2.start()].strip()
+        if len(re.findall(r"[\u4e00-\u9fff]", nm)) < 3 or len(nm) > 60:
             continue
-        if not UNIT.match(unit or ""):
+        if not unit and " " not in nm:
             continue
-        if re.search(r"[A-Za-z]", name):
-            continue
-        if not re.search(r"[\u4e00-\u9fff]{2,}", name):
-            continue
-        key = (name, unit)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append((name, unit))
-    return out
+        old = best.get(nm)
+        if old is None or (not old and unit):
+            best[nm] = unit
 
 
 def main() -> int:
@@ -76,10 +90,10 @@ def main() -> int:
     if not files:
         print("未找到数据文件：", a.lib)
         return 2
-    seen: set[tuple[str, str]] = set()
-    rows: list[tuple[str, str]] = []
+    best: dict[str, str] = {}
     for f in files:
-        rows.extend(parse_file(f, seen))
+        parse_file(f, best)
+    rows = sorted(best.items())
     con = sqlite3.connect(DB)
     con.execute("DELETE FROM quota_book_ocr WHERE 书=?", (a.book,))
     con.executemany(
@@ -87,8 +101,9 @@ def main() -> int:
         [(a.book, "%s-%04d" % (a.book, i + 1), n, u) for i, (n, u) in enumerate(rows)])
     con.commit()
     con.close()
-    print("%s 入库 %d 条（源文件 %d 个）；示例 %s"
-          % (a.book, len(rows), len(files), rows[:2]))
+    withu = sum(1 for _, u in rows if u)
+    print("%s 入库 %d 条（带单位 %d，源文件 %d）；示例 %s"
+          % (a.book, len(rows), withu, len(files), rows[:2]))
     return 0
 
 
