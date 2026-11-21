@@ -21,6 +21,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOTS = [r"D:/Program Files/Glodon/数据库30.0/江西/定额库",
          r"D:/Program Files (x86)/GrandSoft/数据库/江西/定额库"]
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
+NAME_UNIT = re.compile(rb"([\x81-\xfe][^\x00]{2,60}?)[\x02\x04\x05]([^\x00]{1,12})\x00")
+
 PATTERNS = [
     # P1：name \x04 unit \x00 ff*4 double（市政2006/园林2006/轨道/养护）
     re.compile(rb"([\x81-\xfe][^\x00\x02\x04\x05]{2,80})\x04([^\x00]{1,12})\x00"
@@ -60,6 +62,27 @@ def main() -> int:
     if not files:
         print("未找到 dat：", a.lib)
         return 2
+    def scan_offset(blob: bytes) -> dict[tuple[str, str], float]:
+        """兜底策略：名称+单位之后 48 字节内第一个合理 double 视为基价。"""
+        cur: dict[tuple[str, str], float] = {}
+        for m in NAME_UNIT.finditer(blob):
+            name = clean(m.group(1).decode("gb18030", "ignore"))
+            unit = CTRL.sub("", m.group(2).decode("gb18030", "ignore")).strip()[:10]
+            if len(re.findall(r"[\u4e00-\u9fff]", name)) < 3 or len(name) > 60:
+                continue
+            tail = blob[m.end(): m.end() + 48]
+            for off in range(0, 41):
+                if off + 8 > len(tail):
+                    break
+                try:
+                    v = struct.unpack("<d", tail[off:off + 8])[0]
+                except Exception:
+                    break
+                if 0.01 <= v < 1e6:
+                    cur.setdefault((name, unit), round(v, 2))
+                    break
+        return cur
+
     # 逐个模式试，取「有效价（0<价<1e6）条数」最多的那一版
     best: dict[tuple[str, str], float] = {}
     best_hits = -1
@@ -85,6 +108,13 @@ def main() -> int:
                     cur[key] = round(price, 2)
         if hits > best_hits:
             best, best_hits = cur, hits
+    # 兜底：偏移扫描（对付版式变体）
+    scan: dict[tuple[str, str], float] = {}
+    for _f, b in raw:
+        for k, v in scan_offset(b).items():
+            scan.setdefault(k, v)
+    if len(scan) > best_hits:
+        best, best_hits = scan, len(scan)
     rows = sorted(best.items())
     if not rows:                       # 解析不出内容时不动原表，避免清空既有数据
         print("%s：解析 0 条，保留原表不动" % a.book)

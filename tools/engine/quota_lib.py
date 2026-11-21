@@ -67,7 +67,7 @@ def lookup(code: str) -> dict | None:
                    "labor": str(r["人工费"] or 0), "material": str(r["材料费"] or 0),
                    "machine": str(r["机械费"] or 0), "work": r["工作内容"] or ""}
         else:
-            row = _lookup_std17(con, code)
+            row = _lookup_book(con, code) or _lookup_std17(con, code)
     _cache[code] = row
     return row
 
@@ -85,6 +85,21 @@ def _unit_factor(unit: str) -> str:
         return str(int(v)) if v == int(v) else str(v)
     except ValueError:
         return "1"
+
+
+def _lookup_book(con, code: str) -> dict | None:
+    """旧序列库/定额书条目：编号形如「市政2002-0076」，基价取 quota_book.基价。"""
+    try:
+        r = con.execute(
+            "select 书,编号,名称,单位,基价 from quota_book where 编号=? and ifnull(基价,0)>0 "
+            "order by 书 limit 1", (code,)).fetchone()
+    except Exception:
+        return None
+    if r is None:
+        return None
+    return {"lib": r["书"], "code": r["编号"], "name": r["名称"], "unit": r["单位"],
+            "unit_factor": "1", "base": str(r["基价"] or 0),
+            "labor": "0", "material": "0", "machine": "0", "work": ""}
 
 
 def _lookup_std17(_con, code: str) -> dict | None:

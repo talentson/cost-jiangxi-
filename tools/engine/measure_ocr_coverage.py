@@ -37,8 +37,14 @@ def main() -> int:
         key = "≥70" if sc >= 70 else ("50-70" if sc >= 50 else ("30-50" if sc >= 30 else "<30"))
         stat[key] += 1
     good = stat["≥70"] + stat["50-70"]
-    print("前缀 %s｜抽样 %d｜≥50 %d (%.1f%%)｜分布 %s"
-          % (prefix, len(rows), good, 100.0 * good / max(len(rows), 1), stat))
+    withbase = 0
+    for code, name, unit in rows:
+        r = suggest(code, name or "", k=1, unit_hint=unit or "")
+        if r and r[0].base > 0:
+            withbase += 1
+    print("前缀 %s｜抽样 %d｜≥50 %d (%.1f%%)｜有基价 %d (%.1f%%)｜分布 %s"
+          % (prefix, len(rows), good, 100.0 * good / max(len(rows), 1),
+             withbase, 100.0 * withbase / max(len(rows), 1), stat))
     return 0
 
 
