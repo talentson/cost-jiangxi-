@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+"""生成生产表 `quota_book`：只收「严格校验通过」的定额条目，可疑/重复一律隔离。
+
+严格校验（全部满足才进 quota_book）：
+1. 中文 ≥4 字，中文占比 ≥60%；
+2. 无控制字符、无连续拉丁字母（>3 个）；
+3. 含至少一个领域词；
+4. 单位为空时，名称必须含空格（说明是「子目 规格」结构）；
+5. 同书 (名称,单位) 不重复；
+6. 来源可追溯：书/册/页/编号 任一非空。
+
+其余进 `quota_book_quarantine`（保留原始行，便于后续修复）。
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
+
+DOMAIN = re.compile(
+    "土|石|砖|砌|混凝土|砼|砂浆|钢筋|钢|铁|木|门|窗|瓦|防水|保温|抹灰|涂料|油漆|管|电缆|"
+    "桥|路|涵|隧道|池|井|树|草|花|苗|运|安装|制作|拆除|刷|架|模|板|柱|梁|墙|面|层|龙骨|"
+    "座|台|套|组|块|条|根|网|布|膜|胶|漆|笼|挖|填|夯|桩|钻|切|锯|磨|抛|压|挂|吊|绑|拧|穿|配|"
+    "类土|深度|直径|厚度|标高|运距|宽度|高度|浇筑|铺设|搭设|拼装|焊接|除锈")
+CTRL = re.compile(r"[\x00-\x1f\x7f]")
+LATIN_RUN = re.compile(r"[A-Za-z]{4,}")
+
+
+def ok(row: tuple[str, str, str, str, str]) -> bool:
+    book, name, unit, vol, page = row
+    n = (name or "").strip()
+    if len(n) < 4:
+        return False
+    if CTRL.search(n) or LATIN_RUN.search(n):
+        return False
+    cjk = len(re.findall(r"[\u4e00-\u9fff]", n))
+    if cjk < 4 or cjk / len(n) < 0.6:
+        return False
+    if not DOMAIN.search(n):
+        return False
+    if not (unit or "").strip() and " " not in n:
+        return False
+    if not any((book, vol, page)):
+        return False
+    return True
+
+
+def main() -> int:
+    con = sqlite3.connect(DB)
+    con.execute("""CREATE TABLE IF NOT EXISTS quota_book(
+        书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS quota_book_quarantine(
+        书 TEXT, 册 TEXT, 页 INTEGER, 编号 TEXT, 名称 TEXT, 单位 TEXT, 原因 TEXT)""")
+    con.execute("DELETE FROM quota_book")
+    con.execute("DELETE FROM quota_book_quarantine")
+    rows = con.execute("SELECT 书, 名称, 单位, 册, 页, 编号 FROM quota_book_ocr").fetchall()
+    seen: set[tuple[str, str, str]] = set()
+    kept = quarantined = 0
+    for book, name, unit, vol, page, code in rows:
+        if not ok((book, name, unit, str(vol), str(page))):
+            con.execute("INSERT INTO quota_book_quarantine VALUES (?,?,?,?,?,?,?)",
+                        (book, vol, page, code, name, unit, "校验未过"))
+            quarantined += 1
+            continue
+        key = (book, (name or "").strip(), (unit or "").strip())
+        if key in seen:
+            con.execute("INSERT INTO quota_book_quarantine VALUES (?,?,?,?,?,?,?)",
+                        (book, vol, page, code, name, unit, "同书重复"))
+            quarantined += 1
+            continue
+        seen.add(key)
+        con.execute("INSERT INTO quota_book VALUES (?,?,?,?,?,?)",
+                    (book, vol, page, code, name, unit))
+        kept += 1
+    con.commit()
+    print("quota_book 保留 %d 条；隔离 %d 条" % (kept, quarantined))
+    for book, n in con.execute("SELECT 书, COUNT(*) FROM quota_book GROUP BY 书 ORDER BY 2 DESC"):
+        print("  %-10s %6d" % (book, n))
+    con.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

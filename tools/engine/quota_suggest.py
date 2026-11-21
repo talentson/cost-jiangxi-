@@ -72,9 +72,8 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         vol = SZ_VOL.get(code9[:4], "")
-        sql = ("SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_ocr "
-               "WHERE 书=? AND trim(ifnull(名称,''))<>'' "
-               "AND ifnull(质量,'') IN ('','ok')")
+        sql = ("SELECT 编号, 名称, 单位, 册, 页 FROM quota_book "
+               "WHERE 书=? AND trim(ifnull(名称,''))<>''")
         args: tuple = (book,)
         if vol:
             sql += " AND 册=?"

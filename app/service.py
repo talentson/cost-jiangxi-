@@ -115,6 +115,21 @@ def attach(pid: str, code: str, quota: str, content: float = 1.0) -> dict:
     return {"code": code, "quota": quota, "content": content, "subitems": n}
 
 
+def quota_quality() -> dict:
+    """定额库数据质量概览：生产表（严格校验）与隔离表条数，按书分组。"""
+    db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "out", "sjms_quota.sqlite")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        ok = dict(con.execute("SELECT 书, COUNT(*) FROM quota_book GROUP BY 书").fetchall())
+        bad = dict(con.execute("SELECT 书, COUNT(*) FROM quota_book_quarantine GROUP BY 书").fetchall())
+    finally:
+        con.close()
+    rows = [{"book": b, "ok": ok.get(b, 0), "quarantined": bad.get(b, 0)}
+            for b in sorted(set(ok) | set(bad), key=lambda x: -ok.get(x, 0))]
+    return {"total_ok": sum(ok.values()), "total_quarantined": sum(bad.values()), "books": rows}
+
+
 def check(pid: str) -> dict:
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
     try:

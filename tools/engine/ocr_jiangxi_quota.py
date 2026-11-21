@@ -59,10 +59,10 @@ def parse_page(items) -> list[dict]:
     drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
     # 左侧「子目标签」列（两种版式）：x 明显偏左；或与编号行同一 y 带的行标签（房建/园林版式）
     band = [t for t, cx, cy, _ in items
-            if any(abs(cy - c[2]) < 14 for c in codes)
+            if any(abs(cy - c[2]) < 20 for c in codes)
             and len(re.findall(r"[\u4e00-\u9fff]", t)) >= 2
-            and cx < min(c[1] for c in codes) - 40
-            and not drops.search(t)]
+            and not drops.search(t)
+            and len(t) <= 30]
     band_label = (band[0] if band else "").strip()
     min_cx = min(c[1] for c in codes)
     cy_lo, cy_hi = min(c[2] for c in codes) - 80, max(c[2] for c in codes) + 320
@@ -144,7 +144,8 @@ def main() -> int:
             if (pno + 1) % 10 == 0:
                 print("  %s 第%s册 已处理 %d/%d 页，累计条目 %d"
                       % (book, vol, pno + 1, pages, len(rows)), flush=True)
-        con.executemany("INSERT INTO quota_book_ocr VALUES (?,?,?,?,?,?)", rows)
+        con.executemany(
+            "INSERT INTO quota_book_ocr(书,册,页,编号,名称,单位) VALUES (?,?,?,?,?,?)", rows)
         con.commit()
         total += len(rows)
         print("册 %s 完成：%d 条" % (vol, len(rows)), flush=True)

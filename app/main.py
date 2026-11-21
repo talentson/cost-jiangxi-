@@ -118,6 +118,14 @@ def api_plans(pid: str, code: str, k: int = 3):
     return service.plans(pid, code, k)
 
 
+@app.get("/api/quota-quality")
+def api_quota_quality():
+    try:
+        return service.quota_quality()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/suggest")
 def api_suggest(pid: str, code: str, k: int = 5, edition: str = ""):
     try:
