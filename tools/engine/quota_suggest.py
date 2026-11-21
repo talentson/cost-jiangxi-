@@ -89,8 +89,9 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         sc = fuzz.token_set_ratio(name or "", nm) * 0.8 if fuzz else 50.0
         if unit_hint and unit and unit_hint in unit:
             sc += 10
-        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1),
-                            "定额书OCR %s %s册 p%s" % (book, vol, page)))
+        src = ("定额库:%s" % book) if not vol and not page else \
+              ("定额书OCR %s %s册 p%s" % (book, vol, page))
+        best.append(Suggest(code, nm, unit or "", 0.0, round(sc, 1), src))
     best.sort(key=lambda x: -x.score)
     return best[:k]
 
