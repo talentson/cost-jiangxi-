@@ -26,6 +26,10 @@ DOMAIN = re.compile(
     "座|台|套|组|块|条|根|网|布|膜|胶|漆|笼|挖|填|夯|桩|钻|切|锯|磨|抛|压|挂|吊|绑|拧|穿|配|"
     "类土|深度|直径|厚度|标高|运距|宽度|高度|浇筑|铺设|搭设|拼装|焊接|除锈")
 CTRL = re.compile(r"[\x00-\x1f\x7f]")
+# 构件/物件名词（砌筑类子目多为「名词+材质」结构）
+NOUN = re.compile("砖基础|砖墙|砖柱|垫层|基础|面层|找平层|屋面|防水|保温|楼地面|踢脚|墙面|天棚|"
+                  "门窗|木门|钢门|窗台|楼梯|台阶|散水|坡道|雨水口|检查井|管道|支架|桥|涵|隧道|"
+                  "路基|路面|人行道|侧石|缘石|树池|苗木|草坪|花卉|绿篱|栏杆|扶手|油漆|涂料")
 # 子目名必须含「动作/工艺」词，避免「一、二类土」这类纯规格碎片冒充子目
 ACTION = re.compile(
     "挖|砌|浇|铺|安装|制作|拆除|涂|刷|钉|焊|运|填|夯|打|钻|切|磨|吊|挂|绑|拼|搭|抹|贴|摊|"
@@ -47,7 +51,7 @@ def ok(row: tuple[str, str, str, str, str]) -> bool:
         return False
     if not DOMAIN.search(n):
         return False
-    if not ACTION.search(n):        # 没有动作/工艺词 → 视为规格碎片
+    if not ACTION.search(n) and not NOUN.search(n):   # 既无动作词也无构件名词 → 规格碎片
         return False
     if re.match(r"^(价|费|合价|单价|金额|定额|编号)", n):
         return False
