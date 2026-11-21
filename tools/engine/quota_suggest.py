@@ -57,14 +57,23 @@ def _tokens(text: str) -> set[str]:
     return out
 
 
+# 实测：按章限定册反而降覆盖（章节与册不是一一对应），故保留全册检索
+SZ_VOL: dict[str, str] = {}
+
+
 def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: str,
                       db: str, book: str) -> list["Suggest"]:
     """用 OCR 出来的定额书条目做匹配（市政/园林）。"""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        rows = con.execute(
-            "SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_ocr "
-            "WHERE 书=? AND trim(ifnull(名称,''))<>''", (book,)).fetchall()
+        vol = SZ_VOL.get(code9[:4], "")
+        sql = ("SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_ocr "
+               "WHERE 书=? AND trim(ifnull(名称,''))<>''")
+        args: tuple = (book,)
+        if vol:
+            sql += " AND 册=?"
+            args = (book, vol)
+        rows = con.execute(sql, args).fetchall()
     except sqlite3.OperationalError:
         rows = []
     finally:
