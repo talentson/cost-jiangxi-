@@ -27,7 +27,7 @@ def _rows_for(code: str) -> list[tuple]:
     con = sqlite3.connect("file:%s?mode=ro" % DB, uri=True)
     try:
         return con.execute(
-            'SELECT 库, 编号, 名称, "人工费", "材料费", "机械费" FROM quota WHERE 编号=?',
+            'SELECT 库, 编号, 名称, "人工费", "材料费", "机械费", "单位系数" FROM quota WHERE 编号=?',
             (code,),
         ).fetchall()
     finally:
@@ -74,8 +74,8 @@ def test_decorative_codes_exist_only_in_zs2005():
 
 def test_decorative_quotas_found_when_pricing_as_jianzhu():
     project = _decorative_fixture()
-    result = price_project(project, profession="建筑工程")
-    missing = set(result.missing)
+    result = price_project(project, system_id="jx-2008-2004", profession="建筑工程")
+    missing = {item[:2] for item in result.missing}
     for item in DECORATIVE_HITS:
         assert item not in missing, "定额 %s（清单 %s）应在 zs2005 等已有库中查到，不应记入 missing：%s" % (
             item[1],
@@ -83,19 +83,33 @@ def test_decorative_quotas_found_when_pricing_as_jianzhu():
             result.missing,
         )
     assert result.check() == Decimal("0.00")
-    assert result.fee["K"] > Decimal("0.00")
-    # 人材机应取自 zs2005 基价（只读查库，不编造）。同一编号挂 2 条时按条累加。
+    assert result.total() > Decimal("0.00")
+    # 人材机应取自定额库基价（只读查库，不编造）。同一编号挂 2 条时按条累加。
+    # 期望值必须走与引擎同一条回退顺序（主专业库优先，再按 PROFESSION_LIB 顺序）。
+    # 2026-11-19 更正：`QuotaItem.qty` 是**定额单位量**，引擎不再除单位系数
+    #   （源件表-09「数量」列本身就是定额单位数；再除会 56/56 条按系数偏小且不报错）。
+    #   本用例挂的 qty=1 即「1 个定额单位」，故期望值 = 定额费 × 1，不做换算。
+    # 注：2008 体系 fee 里的 A/B/C 是费用文件项次（直接工程费/单价措施费/未计价材料），
+    # 不是人材机；人材机看 PriceResult.labor / material / machine。
+    from tools.engine.pricing import PROFESSION_LIB, q2
+    order = []
+    for lib in ("tj2005", *PROFESSION_LIB.values()):
+        if lib not in order:
+            order.append(lib)
     expected_a = expected_b = expected_c = Decimal("0")
     for _code, no in DECORATIVE_HITS:
-        rows = [row for row in _rows_for(no) if row[0] == "zs2005"]
-        assert len(rows) == 1, no
-        expected_a += Decimal(str(rows[0][3]))
-        expected_b += Decimal(str(rows[0][4]))
-        expected_c += Decimal(str(rows[0][5]))
-    from tools.engine.pricing import q2
-    assert result.fee["A"] == q2(expected_a)
-    assert result.fee["B"] == q2(expected_b)
-    assert result.fee["C"] == q2(expected_c)
+        rows_by_lib = {}
+        for row in _rows_for(no):
+            rows_by_lib.setdefault(row[0], row)     # 同库同编号可能多行，引擎取 LIMIT 1 = 首行
+        lib = next((x for x in order if x in rows_by_lib), None)
+        assert lib is not None, no
+        hit = rows_by_lib[lib]
+        expected_a += Decimal(str(hit[3]))
+        expected_b += Decimal(str(hit[4]))
+        expected_c += Decimal(str(hit[5]))
+    assert result.labor == q2(expected_a)
+    assert result.material == q2(expected_b)
+    assert result.machine == q2(expected_c)
 
 
 def test_unknown_quota_still_reported_in_missing():
@@ -110,21 +124,21 @@ def test_unknown_quota_still_reported_in_missing():
             amount=Decimal("0"),
         )
     )
-    result = price_project(project, profession="建筑工程")
-    assert ("010306002002", "ZZ-999") in result.missing
+    result = price_project(project, system_id="jx-2008-2004", profession="建筑工程")
+    assert ("010306002002", "ZZ-999") in {item[:2] for item in result.missing}
     for item in DECORATIVE_HITS:
-        assert item not in set(result.missing)
+        assert item not in {i[:2] for i in result.missing}
 
 
 def test_jianzhu_sample_decorative_quotas_found():
     assert SAMPLE.is_file(), "缺少本地已转换样本：%s" % SAMPLE
     project = load_workbook_project(str(SAMPLE))
     attach_from_workbook(project, str(SAMPLE))
-    result = price_project(project, profession="建筑工程")
-    missing = set(result.missing)
+    result = price_project(project, system_id="jx-2008-2004", profession="建筑工程")
+    missing = {item[:2] for item in result.missing}
     for item in DECORATIVE_HITS:
         assert item not in missing, "样本组价后仍缺 %s：%s" % (item, result.missing)
     leftover_deco = [item for item in result.missing if item[1] in DECORATIVE_NOS]
     assert leftover_deco == [], leftover_deco
     assert result.check() == Decimal("0.00")
-    assert result.fee["K"] != Decimal("0.00")
+    assert result.total() != Decimal("0.00")

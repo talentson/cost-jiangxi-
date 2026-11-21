@@ -46,17 +46,18 @@ def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _read_table04_k(path: Path) -> Decimal:
+def _read_table04_k(path: Path, key: str = "M") -> Decimal:
+    """读表-04 的总造价行。2008 体系（江西2004费用文件）总造价代号是 M，不是 K。"""
     wb = openpyxl.load_workbook(path, data_only=True)
     try:
         assert "表-04" in wb.sheetnames, "缺少表-04，实际工作表：%s" % (wb.sheetnames,)
         ws = wb["表-04"]
         for row in ws.iter_rows(values_only=True):
-            if row and str(row[0]).strip() == "K":
+            if row and str(row[0]).strip() == key:
                 raw = row[2]
-                assert raw is not None, "表-04 的 K 金额为空"
+                assert raw is not None, "表-04 的 %s 金额为空" % key
                 return Decimal(str(raw))
-        raise AssertionError("表-04 中没有代号为 K 的行")
+        raise AssertionError("表-04 中没有代号为 %s 的行" % key)
     finally:
         wb.close()
 
@@ -145,20 +146,26 @@ def test_local_nas_workbook_attach_matches_extracted_pairs():
     assert sum(1 for bill in bills if bill.quotas) == len({p[0] for p in pairs})
 
     by_code = {bill.code: bill for bill in bills}
-    seen: set[tuple[str, str]] = set()
+    # 2026-11-19：同一清单里同一定额可以挂多次（刷两遍＝两条），所以按**多重集**比对，
+    # 不再要求 (清单, 编号) 唯一。判据：每条配对都能在目标清单里找到对应条数。
+    from collections import Counter
+
+    want = Counter((p[0], p[1]) for p in pairs)
+    got = Counter((bill.code, q.no) for bill in bills for q in bill.quotas)
+    assert got == want, (got - want, want - got)
+
     for code, no, name, hanliang in pairs:
         assert isinstance(hanliang, Decimal)
         bill = by_code[code]
         matched = [q for q in bill.quotas if q.no == no]
-        assert len(matched) == 1, "清单 %s 未挂上定额 %s" % (code, no)
-        quota = matched[0]
-        assert quota.name == name
-        assert isinstance(quota.qty, Decimal)
-        assert quota.qty == bill.qty * hanliang
-        assert quota.price == Decimal("0")
-        assert quota.amount == Decimal("0")
-        seen.add((code, no))
-    assert len(seen) == len(pairs)
+        assert len(matched) == want[(code, no)], \
+            "清单 %s 的 %s 应挂 %d 条，实挂 %d" % (code, no, want[(code, no)], len(matched))
+        for quota in matched:
+            assert quota.name == name
+            assert isinstance(quota.qty, Decimal)
+            assert quota.qty == bill.qty * hanliang
+            assert quota.price == Decimal("0")
+            assert quota.amount == Decimal("0")
 
     orphan = by_code.get("010412008001")
     if orphan is not None:
@@ -186,14 +193,15 @@ def test_import_price_cli_table04_k_matches_engine_and_is_nonzero(tmp_path: Path
     pairs = pairs_from_book(str(SAMPLE))
     assert quota_count == len(pairs)
 
-    priced = _run(["price", str(json_out), "--profession", "建筑工程", "--out", str(xlsx_out)])
+    priced = _run(["price", str(json_out), "--system", "jx-2008-2004",
+                   "--profession", "建筑工程", "--out", str(xlsx_out)])
     assert priced.returncode == 0, priced.stderr or priced.stdout
 
     project, _, _ = project_from_dict(data)
-    expected = price_project(project, profession="建筑工程")
-    assert expected.fee["K"] != Decimal("0.00")
+    expected = price_project(project, system_id="jx-2008-2004", profession="建筑工程")
+    assert expected.total() != Decimal("0.00")
     assert expected.check() == Decimal("0.00")
-    assert _read_table04_k(xlsx_out) == expected.fee["K"]
+    assert _read_table04_k(xlsx_out) == expected.total()
     text = _workbook_text(xlsx_out)
     assert "审定" not in text
 

@@ -28,7 +28,10 @@ def test_install_returns_candidates():
     assert r and any("配电箱" in x.name for x in r[:3])
 
 
-def test_municipal_empty_due_to_encrypted_names():
+def test_municipal_uses_ocr_book_table():
+    """市政定额名加密，改用定额书 OCR 表：应能给出候选（可能分数不高）。"""
     if not _has_db():
         pytest.skip("缺库")
-    assert suggest("040101001", "挖一般土方", "", k=3) == []
+    r = suggest("040101001", "挖一般土方", "", k=3, unit_hint="m3")
+    assert r, "市政应有候选（quota_book_ocr）"
+    assert all(x.quota for x in r)

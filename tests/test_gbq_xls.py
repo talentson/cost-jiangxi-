@@ -54,12 +54,22 @@ BOQ_BASELINE = {
 
 
 def _read(key):
+    """只读**表-08 那一页**。
+
+    导出件自 2026-11-17 起是「一工程一工作簿、多张报表各占一页」
+    （表-08／表-11／表-13／表-21／表-22），`read_xls` 会把各页单元格并进同一个
+    字典、不同页的同坐标互相覆盖，所以这里必须按页名选表。
+    基线数值仍是原表-08 的实测值，未放宽。
+    """
     p = REAL[key]
     if not os.path.isfile(p):
         pytest.skip("真实件缺失，无法判：%s" % p)
-    cells = gbq_xls.read_xls(p)
-    rows, nr, nc = gbq_xls.to_rows(cells)
-    return cells, rows, nr, nc
+    for sheet in gbq_xls.read_workbook(p)["sheets"]:
+        if "表-08" in sheet["name"]:
+            cells = sheet["cells"]
+            rows, nr, nc = gbq_xls.to_rows(cells)
+            return cells, rows, nr, nc
+    pytest.skip("件内无表-08 页，无法判：%s" % p)
 
 
 # ── ① 结构 ────────────────────────────────────────────────
@@ -118,6 +128,27 @@ def test_quantities_not_rk_byte_swapped():
                 if isinstance(v, float):
                     assert not (0 < abs(v) < 1e-6), \
                         "R%dC%d 出现疑似 RK 错位值：%r" % (r, c, v)
+
+
+def test_read_xls_picks_bill_sheet_not_merged():
+    """回归：多页工作簿上 read_xls 必须只出「表-08」那一页。
+
+    2026-11-17 批量导出把 4 张报表加进同一个工作簿后，旧 read_xls 把各页 cells
+    并进同一字典，同坐标互相覆盖——表头三行被别页清空，`gccp_xlsx._header_map_rows`
+    抛「表-08 未找到表头」。这条钉住选页：read_xls == 表-08 页，且多页件总格数更大。
+    """
+    for key in REAL:
+        p = REAL[key]
+        if not os.path.isfile(p):
+            pytest.skip("真实件缺失，无法判：%s" % p)
+        wb = gbq_xls.read_workbook(p)
+        bill = [s for s in wb["sheets"] if str(s["name"]).startswith("表-08")]
+        assert bill, "件内无表-08 页：%s" % p
+        assert gbq_xls.read_xls(p) == bill[0]["cells"], "%s 选错页" % key
+        if len(wb["sheets"]) > 1:
+            assert wb["n_cells"] > len(bill[0]["cells"]), \
+                "%s 多页件总格数 %d 不大于表-08 单页 %d，合并退化的证据不成立" % (
+                    key, wb["n_cells"], len(bill[0]["cells"]))
 
 
 def test_rk_value_high_word():

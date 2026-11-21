@@ -22,11 +22,11 @@ def test_import_exported_tables_binds_system_and_counts_quotas(tmp_path, monkeyp
     mtime = GLD.stat().st_mtime if GLD.exists() else None
     r = client.post("/api/v1/import", json={
         "path": SAMPLE_2013,
-        "system_id": "jx-2013-2017",
+        "system_id": "jx-2013-2004",
     })
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["system_id"] == "jx-2013-2017"
+    assert body["system_id"] == "jx-2013-2004"
     assert body["bill_count"] > 0
     assert "quota_attached" in body and "quota_missing" in body
     assert body["status"] != "可用"
@@ -51,7 +51,7 @@ def test_workbench_lists_bills_and_existing_quotas(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     r = client.post("/api/v1/import", json={
         "path": SAMPLE_2013,
-        "system_id": "jx-2013-2017",
+        "system_id": "jx-2013-2004",
     })
     assert r.status_code == 200, r.text
     pid = r.json()["project_id"]

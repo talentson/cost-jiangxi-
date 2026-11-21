@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """2017 口径审减对比：两版数量不同 → 差额 = 送审−审定，且 Σ逐条 校验通过。"""
 import sqlite3
 import subprocess

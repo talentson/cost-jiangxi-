@@ -22,7 +22,7 @@ def _client(tmp_path, monkeypatch) -> TestClient:
 def _import(client: TestClient) -> str:
     r = client.post("/api/v1/import", json={
         "path": SAMPLE_2013,
-        "system_id": "jx-2013-2017",
+        "system_id": "jx-2013-2004",
     })
     assert r.status_code == 200, r.text
     return r.json()["project_id"]
@@ -38,7 +38,7 @@ def test_edit_add_and_remove_quota_persists_no_and_qty(tmp_path, monkeypatch):
     added = client.put(
         "/api/v1/projects/%s/bills/%s/quotas" % (pid, BOLT),
         json={
-            "system_id": "jx-2013-2017",
+            "system_id": "jx-2013-2004",
             "quotas": [{"no": "A4-1", "name": "试验定额", "unit": "t", "qty": "32"}],
         },
     )
@@ -80,7 +80,7 @@ def test_edit_rejects_system_change_and_does_not_auto_price(tmp_path, monkeypatc
     )
     assert r.status_code == 400, r.text
     listed = client.get("/api/v1/projects/%s/bills" % pid).json()
-    assert listed["system_id"] == "jx-2013-2017"
+    assert listed["system_id"] == "jx-2013-2004"
     assert listed["status"] != "可用"
     by_code = {b["code"]: b for b in listed["bills"]}
     assert by_code[BOLT]["quotas"] == []
@@ -109,7 +109,7 @@ def test_suggest_does_not_attach_until_confirmed(tmp_path, monkeypatch):
     assert still["quota_status"] == "缺套法"
     priced = client.post(
         "/api/v1/projects/%s/price" % pid,
-        json={"system_id": "jx-2013-2017", "profession": "建筑工程"},
+        json={"system_id": "jx-2013-2004", "profession": "建筑工程"},
     )
     assert priced.status_code == 200, priced.text
     assert PIPE in str(priced.json().get("missing") or priced.json())
@@ -142,7 +142,7 @@ def test_confirm_then_price_uses_only_confirmed_quotas(tmp_path, monkeypatch):
     assert saved["qty"] == submitted or saved["qty"] == format(float(submitted), "f")
     priced = client.post(
         "/api/v1/projects/%s/price" % pid,
-        json={"system_id": "jx-2013-2017", "profession": "建筑工程"},
+        json={"system_id": "jx-2013-2004", "profession": "建筑工程"},
     )
     assert priced.status_code == 200, priced.text
     missing = priced.json().get("missing") or []

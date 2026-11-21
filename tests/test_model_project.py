@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from tools.model.project import BillItem, Project, QuotaItem, Section, Unit
+from tools.pricing_cli import project_from_dict, project_to_dict
 
 
 def _quota(no: str, amount: str) -> QuotaItem:
@@ -32,3 +33,25 @@ def test_project_total_sums_all_bills_across_units():
     unit_project = Unit(name="单位工程", sections=[section])
     project = Project(name="测试工程", units=[unit_project])
     assert project.total() == Decimal("180.40")
+
+
+def test_project_keeps_system_binding():
+    p = Project(name="demo", units=[], system_id="jx-2013-2017", contract_type="单价合同", status=None)
+    assert p.system_id == "jx-2013-2017"
+    assert p.contract_type == "单价合同"
+
+
+def test_project_dict_roundtrip_keeps_system_id():
+    project = Project(
+        name="demo",
+        units=[],
+        system_id="jx-2013-2017",
+        contract_type="单价合同",
+        status=None,
+    )
+    data = project_to_dict(project)
+    assert data["system_id"] == "jx-2013-2017"
+    assert data["contract_type"] == "单价合同"
+    restored, _caliber, _status = project_from_dict(data)
+    assert restored.system_id == "jx-2013-2017"
+    assert restored.contract_type == "单价合同"
