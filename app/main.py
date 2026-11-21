@@ -70,7 +70,10 @@ async function showSuggest(code){const r=await j('/api/projects/'+cur+'/suggest?
  '<a href="#" onclick="attach(\''+code+'\',\''+x.quota+'\');return false" style="color:#0f766e">采用</a></div>').join('')+'</div>'}
  document.getElementById('plans').innerHTML=h}
 async function attach(code,quota){const r=await fetch('/api/projects/'+cur+'/attach?code='+encodeURIComponent(code)+'&quota='+encodeURIComponent(quota)+'&content=1',{method:'POST'});
- const d=await r.json(); document.getElementById('hdr').textContent='已采用 '+d.quota+'（该清单现有 '+d.subitems+' 个子目）';}
+ const d=await r.json();
+ let msg='已采用 '+d.quota+'（该清单 '+d.subitems+' 子目）';
+ try{const t=await j('/api/projects/'+cur+'/fee-trace');msg+='｜当前总造价 '+t.total+'（Σ校验 '+(t.balanced?'PASS':'FAIL')+'）'}catch(e){}
+ document.getElementById('hdr').textContent=msg;}
 document.getElementById('sum').onclick=async()=>{if(!cur)return;const r=await j('/api/projects/'+cur+'/check-summary');
  let h='<h3>体检汇总（'+r.total+' 条清单，'+r.issues+' 个问题）</h3><table><thead><tr><th>规则</th><th>条数</th></tr></thead><tbody>';
  for(const k in r.by_rule){h+='<tr><td>'+k+'</td><td>'+r.by_rule[k]+'</td></tr>'}
