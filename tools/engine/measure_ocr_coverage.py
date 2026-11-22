@@ -39,8 +39,8 @@ def main() -> int:
     good = stat["≥70"] + stat["50-70"]
     withbase = 0
     for code, name, unit in rows:
-        r = suggest(code, name or "", k=1, unit_hint=unit or "")
-        if r and r[0].base > 0:
+        r = suggest(code, name or "", k=3, unit_hint=unit or "")
+        if any(x.base and x.base > 0 for x in r):
             withbase += 1
     print("前缀 %s｜抽样 %d｜≥50 %d (%.1f%%)｜有基价 %d (%.1f%%)｜分布 %s"
           % (prefix, len(rows), good, 100.0 * good / max(len(rows), 1),

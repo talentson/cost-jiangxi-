@@ -69,8 +69,10 @@ def _tokens(text: str) -> set[str]:
     return out
 
 
-# 实测：按章限定册反而降覆盖（章节与册不是一一对应），故保留全册检索
-SZ_VOL: dict[str, str] = {}
+# 章 → 册 的**软匹配**（只加分不过滤）：实测硬过滤会降覆盖，加分则提升排序
+SZ_VOL = {"0401": "一", "0402": "二", "0403": "三", "0404": "四", "0405": "五",
+          "0406": "六", "0407": "七", "0408": "八", "0409": "九", "0410": "十",
+          "0411": "十一", "0413": "十一"}
 
 
 def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: str,
@@ -78,14 +80,9 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     """用 OCR 出来的定额书条目做匹配（市政/园林）。"""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        vol = SZ_VOL.get(code9[:4], "")
         sql = ("SELECT 编号, 名称, 单位, 册, 页, ifnull(基价,0) FROM quota_book "
                "WHERE 书=? AND trim(ifnull(名称,''))<>''")
-        args: tuple = (book,)
-        if vol:
-            sql += " AND 册=?"
-            args = (book, vol)
-        rows = con.execute(sql, args).fetchall()
+        rows = con.execute(sql, (book,)).fetchall()
         # 第二梯队：未通过严格门禁的原表条目（标「候选·待核实」，分数打折）
         cand_rows = con.execute(
             "SELECT 编号, 名称, 单位, 册, 页 FROM quota_book_cand "
@@ -112,6 +109,8 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
             sc -= 10
         if unit_hint and unit and unit_hint in unit:
             sc += 10
+        if base and float(base) > 0:      # 有价优先（能算钱才是可用）
+            sc += 20
         src = ("定额库:%s" % book) if not vol and not page else \
               ("%s %s %s册 p%s" % ("定额书" if tier == "生产" else "候选(待核实)",
                                    book, vol, page))
