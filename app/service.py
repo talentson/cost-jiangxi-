@@ -199,6 +199,29 @@ def health() -> dict:
                           "usable": bool((q17[2] or 0) / max(q17[0], 1) > 0.5)}}
 
 
+def project_coverage(pid: str) -> dict:
+    """本工程可组价占比：有历史套法 / 有可计价推荐 / 都没有。"""
+    db = _db(pid)
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    bills = con.execute("SELECT code, name FROM boq_item").fetchall()
+    con.close()
+    hist = sug = gap = 0
+    for b in bills:
+        if plans_for(b["code"], limit_sources=1):
+            hist += 1
+            continue
+        cand = _suggest(b["code"], b["name"] or "", k=3)
+        if any((c.score >= 50 and c.base and c.base > 0) for c in cand):
+            sug += 1
+        else:
+            gap += 1
+    n = len(bills)
+    return {"bills": n, "history": hist, "suggested": sug, "gap": gap,
+            "usable": hist + sug,
+            "usable_ratio": round((hist + sug) / n, 3) if n else 0.0}
+
+
 def check(pid: str) -> dict:
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
     try:

@@ -215,3 +215,11 @@ def test_health_endpoint():
     for k in ("production", "priced", "candidates", "quarantined", "consumption", "priceable"):
         assert k in d
     assert d["production"] > 0 and 0 <= d["price_ratio"] <= 1
+
+
+def test_project_coverage_endpoint():
+    _skip_if_missing()
+    d = c.get(f"/api/projects/{DEMO}/coverage").json()
+    assert d["bills"] > 0
+    assert d["history"] + d["suggested"] + d["gap"] == d["bills"]
+    assert 0 <= d["usable_ratio"] <= 1

@@ -52,7 +52,8 @@ async function loadProjects(){const ps=await j('/api/projects');document.getElem
  [...document.querySelectorAll('.del')].forEach(el=>el.onclick=async(ev)=>{ev.stopPropagation();if(!confirm('删除工程 '+el.dataset.id+'？'))return;
   await fetch('/api/projects/'+el.dataset.id,{method:'DELETE'});loadProjects()})}
 async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bills');
- document.getElementById('bh').textContent='清单（'+bs.length+' 条）';
+ const cov=await j('/api/projects/'+id+'/coverage');
+ document.getElementById('bh').textContent='清单（'+bs.length+' 条）｜可组价 '+cov.usable+'（'+(cov.usable_ratio*100).toFixed(0)+'%）';
  document.getElementById('rows').innerHTML=bs.map((b,i)=>'<tr data-code="'+b.code+'"><td>'+b.code+'</td><td>'+b.name+'</td><td>'+b.unit+'</td><td>'+(b.qty??'—')+'</td><td>'+(b.amount||'—')+'</td></tr>').join('');
  [...document.querySelectorAll('#rows tr')].forEach(tr=>tr.onclick=()=>showPlans(tr.dataset.code));
  const ck=await j('/api/projects/'+id+'/check');
@@ -166,6 +167,14 @@ def api_health():
 def api_quota_quality():
     try:
         return service.quota_quality()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/coverage")
+def api_project_coverage(pid: str):
+    try:
+        return service.project_coverage(pid)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
