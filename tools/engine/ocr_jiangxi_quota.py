@@ -44,6 +44,42 @@ def ocr_page(eng, page) -> list[tuple[str, float]]:
     return out
 
 
+FEE_LABEL = {"人工费": "人工费", "材料费": "材料费", "机械费": "机械费", "基价": "基价",
+             "合价": "基价", "单价": "基价"}
+
+
+def _fee_rows(items, cy_lo, cy_hi):
+    """在页面下半部分找「人工费/材料费/机械费/基价」行，返回 [(key, y)]。"""
+    out = []
+    short = {"人工": "人工费", "材料": "材料费", "机械": "机械费"}
+    for t, cx, cy, *_ in items:
+        if not (cy_lo <= cy <= cy_hi):
+            continue
+        tt = t.replace("（元）", "").replace("(元)", "").strip()
+        for k, v in FEE_LABEL.items():
+            if tt == k:
+                out.append((v, cy))
+        if tt in short:                       # 「人工」+「费（元）」被切成两段
+            for t2, cx2, cy2, *_ in items:
+                if abs(cy2 - cy) <= 12 and 60 <= cx2 - cx <= 220 and "费" in t2:
+                    out.append((short[tt], cy))
+                    break
+    return out
+
+
+def _value_at(items, x, y, tol=18, x_tol=55):
+    best = None
+    for t, cx, cy, *_ in items:
+        if abs(cy - y) <= tol and abs(cx - x) <= x_tol:
+            try:
+                v = float(t.replace(",", "").replace(" ", ""))
+            except ValueError:
+                continue
+            if best is None or abs(cx - x) < abs(best[0] - x):
+                best = (cx, v)
+    return None if best is None else best[1]
+
+
 def parse_page(items) -> list[dict]:
     """同页：编号所在列的下方多行文字合并为名称；页面「计量单位：X」作为单位。"""
     unit_page = ""
@@ -59,10 +95,10 @@ def parse_page(items) -> list[dict]:
     drops = re.compile(r"定额编号|计量单位|工作内容|单位|单价|合价|人工费|材料费|机械费|管理费|利润|编码|项目")
     # 左侧「子目标签」列（两种版式）：x 明显偏左；或与编号行同一 y 带的行标签（房建/园林版式）
     band = [t for t, cx, cy, _ in items
-            if any(abs(cy - c[2]) < 20 for c in codes)
+            if any(abs(cy - c[2]) < 14 for c in codes)
             and len(re.findall(r"[\u4e00-\u9fff]", t)) >= 2
-            and not drops.search(t)
-            and len(t) <= 30]
+            and cx < min(c[1] for c in codes) - 40
+            and not drops.search(t)]
     band_label = (band[0] if band else "").strip()
     min_cx = min(c[1] for c in codes)
     cy_lo, cy_hi = min(c[2] for c in codes) - 80, max(c[2] for c in codes) + 320
@@ -95,8 +131,20 @@ def parse_page(items) -> list[dict]:
         name = re.sub(r"\s{2,}", " ", raw).strip()
         if label and label[:4] not in name:
             name = (label + " " + name).strip()
-        rows.append({"code": code, "name": name, "unit": unit_page})
+        rows.append({"code": code, "name": name, "unit": unit_page,
+                     "fees": _page_fees(items, cx, cy)})
     return rows
+
+
+def _page_fees(items, x, code_y):
+    """同一列下方三费行取数；找不到返回 {}。"""
+    rows = _fee_rows(items, code_y + 200, code_y + 1600)
+    out = {}
+    for key, y in rows:
+        v = _value_at(items, x, y)
+        if v is not None and key not in out:
+            out[key] = v
+    return out
 
 
 def main() -> int:
@@ -145,7 +193,8 @@ def main() -> int:
                 print("  %s 第%s册 已处理 %d/%d 页，累计条目 %d"
                       % (book, vol, pno + 1, pages, len(rows)), flush=True)
         con.executemany(
-            "INSERT INTO quota_book_ocr(书,册,页,编号,名称,单位) VALUES (?,?,?,?,?,?)", rows)
+            "INSERT INTO quota_book_ocr(书,册,页,编号,名称,单位,人工费,材料费,机械费,基价) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
         con.commit()
         total += len(rows)
         print("册 %s 完成：%d 条" % (vol, len(rows)), flush=True)
