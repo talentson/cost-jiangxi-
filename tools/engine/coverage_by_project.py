@@ -64,10 +64,23 @@ def main() -> int:
             "SELECT DISTINCT 清单编码 FROM gbq_project_boq "
             "WHERE trim(ifnull(清单编码,''))<>''")]
         con.close()
-        wp = sum(1 for c in codes if plans_for(c, limit_sources=1))
+        from tools.engine.quota_suggest import suggest
+        wp = ws = wsp = 0
+        for c in codes:
+            if plans_for(c, limit_sources=1):
+                wp += 1
+                continue
+            r = suggest(c, "", k=1)
+            if r:
+                ws += 1
+                if r[0].base and r[0].base > 0:
+                    wsp += 1
+        n = max(len(codes), 1)
         gb_lines = ["", "## GBQ 80 本真实工程清单覆盖", "",
                     f"- 清单编码去重：{len(codes)}",
-                    f"- 有历史套法：**{wp}（{100.0 * wp / max(len(codes), 1):.1f}%）**"]
+                    f"- 有历史套法：**{wp}（{100.0 * wp / n:.1f}%）**",
+                    f"- 无历史但有推荐：**{ws}（{100.0 * ws / n:.1f}%）**，其中可计价 {wsp}",
+                    f"- **合计可用（历史+推荐）：{wp + ws}（{100.0 * (wp + ws) / n:.1f}%）**"]
     except Exception as exc:
         gb_lines = ["", f"（GBQ 覆盖统计失败：{exc}）"]
     real = [r for r in rows if not r[4]]
