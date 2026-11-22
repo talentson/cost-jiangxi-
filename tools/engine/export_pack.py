@@ -35,6 +35,28 @@ def export_pack(project_dir: str, out_path: str | None = None,
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "清单"
+    # 覆盖概览（首页顶部三行，交付时自证可用度）
+    try:
+        from tools.engine.quota_suggest import suggest as _sug
+        hist = sug_ok = unpriced = gap = 0
+        for b in bills:
+            if plans_for(b["code"], limit_sources=1):
+                hist += 1
+                continue
+            cand = _sug(b["code"], b["name"] or "", k=3)
+            if any(c.score >= 50 and c.base and c.base > 0 for c in cand):
+                sug_ok += 1
+            elif any(c.score >= 50 for c in cand):
+                unpriced += 1
+            else:
+                gap += 1
+        total = len(bills)
+        ws.append(["覆盖概览", "清单 %d 条｜历史套法 %d｜推荐可计价 %d｜有方案缺价 %d｜无方案 %d｜可用率 %.1f%%"
+                   % (total, hist, sug_ok, unpriced, gap,
+                      100.0 * (hist + sug_ok) / max(total, 1))])
+        ws.append([])
+    except Exception:
+        pass
     want = set(sheets)
     ws.append(["清单编码", "名称", "单位", "工程量", "项目特征", "合价", "方案数"])
     for b in bills:

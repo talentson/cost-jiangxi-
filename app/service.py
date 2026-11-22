@@ -206,7 +206,7 @@ def project_coverage(pid: str) -> dict:
     con.row_factory = sqlite3.Row
     bills = con.execute("SELECT code, name FROM boq_item").fetchall()
     con.close()
-    hist = sug = gap = 0
+    hist = sug = unpriced = gap = 0
     for b in bills:
         if plans_for(b["code"], limit_sources=1):
             hist += 1
@@ -214,10 +214,13 @@ def project_coverage(pid: str) -> dict:
         cand = _suggest(b["code"], b["name"] or "", k=3)
         if any((c.score >= 50 and c.base and c.base > 0) for c in cand):
             sug += 1
+        elif any(c.score >= 50 for c in cand):
+            unpriced += 1          # 有方案但缺基价：需补价后再用
         else:
             gap += 1
     n = len(bills)
-    return {"bills": n, "history": hist, "suggested": sug, "gap": gap,
+    return {"bills": n, "history": hist, "suggested": sug,
+            "suggested_unpriced": unpriced, "gap": gap,
             "usable": hist + sug,
             "usable_ratio": round((hist + sug) / n, 3) if n else 0.0}
 

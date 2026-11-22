@@ -221,5 +221,6 @@ def test_project_coverage_endpoint():
     _skip_if_missing()
     d = c.get(f"/api/projects/{DEMO}/coverage").json()
     assert d["bills"] > 0
-    assert d["history"] + d["suggested"] + d["gap"] == d["bills"]
+    assert (d["history"] + d["suggested"] + d["suggested_unpriced"] + d["gap"]
+            == d["bills"])
     assert 0 <= d["usable_ratio"] <= 1

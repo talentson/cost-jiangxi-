@@ -29,12 +29,15 @@ def main() -> int:
         "SELECT DISTINCT 清单编码, 名称, 工程名 FROM gbq_project_boq "
         "WHERE trim(ifnull(清单编码,''))<>''").fetchall()
     con.close()
-    gaps = []
+    gaps, unpriced = [], []
     for code, name, proj in rows:
         if plans_for(code, limit_sources=1):
             continue
         cand = suggest(code, name or "", k=3)
         if any((x.score >= 50 and x.base and x.base > 0) for x in cand):
+            continue
+        if any(x.score >= 50 for x in cand):
+            unpriced.append((code, name or "", proj or ""))
             continue
         gaps.append((code, name or "", proj or ""))
     by_prof = collections.Counter(g[:2] for g, _, _ in [(g[0], g[1], g[2]) for g in gaps])
@@ -48,7 +51,7 @@ def main() -> int:
     lines = ["# 组价缺口（按专业聚类）", "",
              f"- 生成时间：{datetime.datetime.now():%Y-%m-%d %H:%M}",
              f"- 口径：GBQ 真实工程清单中，**既无历史套法、也无推荐候选**的条目",
-             f"- 缺口合计：**{len(gaps)}** 条，涉及 {len(prof_cnt)} 个专业", "",
+             f"- 无方案：**{len(gaps)}** 条；有方案但缺基价：**{len(unpriced)}** 条", "",
              "| 专业 | 缺口 | 占本专业清单 | 说明 |", "|---|---|---|---|"]
     total_by_prof = collections.Counter(c[:2] for c, _, _ in rows)
     for p, n in prof_cnt.most_common():
@@ -59,9 +62,14 @@ def main() -> int:
         lines += ["", f"## {p} {PROF.get(p, '')} 缺口样例", "", "| 清单编码 | 名称 | 工程 |", "|---|---|---|"]
         for code, name, proj in items:
             lines.append("| %s | %s | %s |" % (code, name[:20], proj[:16]))
+    lines += ["", "## 有方案但缺基价（按专业）", ""]
+    upc = collections.Counter(c[:2] for c, _, _ in unpriced)
+    lines += ["| 专业 | 条数 |", "|---|---|"]
+    for p, n in upc.most_common():
+        lines.append("| %s（%s） | %d |" % (p, PROF.get(p, "?"), n))
     open(OUT, "w", encoding="utf-8").write("\n".join(lines) + "\n")
     print("写出", OUT)
-    print("缺口 %d 条：%s" % (len(gaps), dict(prof_cnt)))
+    print("缺口 %d 条：%s；缺价 %d 条" % (len(gaps), dict(prof_cnt), len(unpriced)))
     return 0
 
 
