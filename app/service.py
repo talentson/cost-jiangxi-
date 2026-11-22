@@ -186,11 +186,17 @@ def health() -> dict:
             "SELECT 状态, COUNT(*) FROM quota_consum_check GROUP BY 状态").fetchall())
         priceable = dict(con.execute(
             "SELECT 状态, COUNT(*) FROM quota_price_calc GROUP BY 状态").fetchall())
+        q17 = con.execute(
+            "SELECT COUNT(*), SUM(ifnull(基价,0)>0), SUM(ifnull(人工费,0)>0) FROM std17_item_v2"
+        ).fetchone()
     finally:
         con.close()
     return {"production": prod, "priced": priced, "price_ratio": round(priced / max(prod, 1), 3),
             "candidates": cand, "quarantined": quar,
-            "consumption": consum, "priceable": priceable}
+            "consumption": consum, "priceable": priceable,
+            "quota2017": {"items": q17[0], "with_price": q17[1] or 0,
+                          "with_labor": q17[2] or 0,
+                          "usable": bool((q17[2] or 0) / max(q17[0], 1) > 0.5)}}
 
 
 def check(pid: str) -> dict:

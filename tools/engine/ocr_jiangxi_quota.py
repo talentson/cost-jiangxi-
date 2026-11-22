@@ -136,12 +136,22 @@ def parse_page(items) -> list[dict]:
     return rows
 
 
+def _blocks(codes):
+    """按 y 把编号行切成块：每块 = 一个编号行到下一个编号行之间。"""
+    cs = sorted(codes, key=lambda c: c[2])
+    out = []
+    for i, c in enumerate(cs):
+        hi = cs[i + 1][2] - 10 if i + 1 < len(cs) else c[2] + 1800
+        out.append((c[2], hi))
+    return out
+
+
 def _page_fees(items, x, code_y):
-    """同一列下方三费行取数；找不到返回 {}。"""
-    rows = _fee_rows(items, code_y + 200, code_y + 1600)
+    """块内三费行取数：优先在编号行下方、本块范围内找标签行。"""
+    rows = _fee_rows(items, code_y + 60, code_y + 1750)
     out = {}
     for key, y in rows:
-        v = _value_at(items, x, y)
+        v = _value_at(items, x, y, tol=26, x_tol=70)
         if v is not None and key not in out:
             out[key] = v
     return out
