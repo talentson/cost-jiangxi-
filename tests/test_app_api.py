@@ -224,3 +224,9 @@ def test_project_coverage_endpoint():
     assert (d["history"] + d["suggested"] + d["suggested_unpriced"] + d["gap"]
             == d["bills"])
     assert 0 <= d["usable_ratio"] <= 1
+
+
+def test_ui_has_coverage_bar():
+    html = c.get("/").text
+    for marker in ("covbar", "cb-h", "历史套法"):
+        assert marker in html

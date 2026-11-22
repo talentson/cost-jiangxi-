@@ -53,7 +53,11 @@ async function loadProjects(){const ps=await j('/api/projects');document.getElem
   await fetch('/api/projects/'+el.dataset.id,{method:'DELETE'});loadProjects()})}
 async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bills');
  const cov=await j('/api/projects/'+id+'/coverage');
- document.getElementById('bh').textContent='清单（'+bs.length+' 条）｜可组价 '+cov.usable+'（'+(cov.usable_ratio*100).toFixed(0)+'%）｜缺价 '+cov.suggested_unpriced+'｜无方案 '+cov.gap;
+ document.getElementById('bh').textContent='清单（'+bs.length+' 条）｜可组价 '+cov.usable+'（'+(cov.usable_ratio*100).toFixed(0)+'%）';
+ (function(){const t=cov.bills||1;const set=(el,v)=>{document.getElementById(el).style.width=(100*v/t)+'%';};
+  set('cb-h',cov.history);set('cb-s',cov.suggested);set('cb-u',cov.suggested_unpriced);set('cb-g',cov.gap);
+  document.getElementById('covbar').style.display='block';
+  document.getElementById('covtxt').textContent='历史套法 '+cov.history+'｜推荐可计价 '+cov.suggested+'｜有方案缺价 '+cov.suggested_unpriced+'｜无方案 '+cov.gap;})();
  document.getElementById('rows').innerHTML=bs.map((b,i)=>'<tr data-code="'+b.code+'"><td>'+b.code+'</td><td>'+b.name+'</td><td>'+b.unit+'</td><td>'+(b.qty??'—')+'</td><td>'+(b.amount||'—')+'</td></tr>').join('');
  [...document.querySelectorAll('#rows tr')].forEach(tr=>tr.onclick=()=>showPlans(tr.dataset.code));
  const ck=await j('/api/projects/'+id+'/check');
