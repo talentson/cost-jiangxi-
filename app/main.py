@@ -71,7 +71,7 @@ async function showSuggest(code){const ed=document.getElementById('ed')?document
  let h='<h3>组价方案</h3><div class="card muted">无历史套法'+(r.note?('：'+r.note):'')+'</div>';
  if(r.items&&r.items.length){h+='<div class="card"><b>定额推荐（推荐·待确认）</b>'+
   r.items.map(x=>'<div class="muted">'+x.quota+' '+x.name+' 单位 '+x.unit+' 基价 '+x.base+
- ' 匹配度 '+x.score+' <span style="color:#8a97a8">'+(x.src||'')+'</span> '+
+ ' 匹配度 '+x.score+(x.priceable?' <span style="color:#1b5e20">可计价</span>':' <span style="color:#b3261e">不可计价</span>')+' <span style="color:#8a97a8">'+(x.src||'')+'</span> '+
  '<a href="#" onclick="attach(\''+code+'\',\''+x.quota+'\');return false" style="color:#0f766e">采用</a></div>').join('')+'</div>'}
  document.getElementById('plans').innerHTML=h}
 async function attach(code,quota){const r=await fetch('/api/projects/'+cur+'/attach?code='+encodeURIComponent(code)+'&quota='+encodeURIComponent(quota)+'&content=1',{method:'POST'});
@@ -150,6 +150,14 @@ def api_quota_promote(book: str, name: str, unit: str = "", code: str = "",
         return service.quota_promote(book, name, unit, code, vol, page)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/health")
+def api_health():
+    try:
+        return service.health()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

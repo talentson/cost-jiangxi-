@@ -44,6 +44,8 @@ LATIN_RUN = re.compile(r"[A-Za-z]{4,}")
 OCR_BOOKS = {"市政", "安装", "房建", "园林2023", "园林", "机械台班", "仪表台班"}
 
 
+UNIT_OK = re.compile(
+    r"^((?:10|100|1000)?(?:m2|m3|m|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元|丛))")
 PRICE_PREFIX = re.compile(r"^(价|费|合价|单价|金额|定额编号|定额号)[\s:：]*")
 TAIL_JUNK = re.compile(r"[\s.。·]+$")
 
@@ -109,7 +111,9 @@ def main() -> int:
                         (book, vol, page, code, name, unit, "校验未过"))
             quarantined += 1
             continue
-        key = (book, (name or "").strip(), (unit or "").strip())
+        mu = UNIT_OK.match((unit or "").strip())
+        unit = mu.group(1) if mu else (unit or "").strip()
+        key = (book, (name or "").strip(), unit)
         if key in seen:
             con.execute("INSERT INTO quota_book_quarantine VALUES (?,?,?,?,?,?,?)",
                         (book, vol, page, code, name, unit, "同书重复"))

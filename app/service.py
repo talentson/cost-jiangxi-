@@ -92,6 +92,7 @@ def suggest(pid: str, code: str, k: int = 5, edition: str = "") -> dict:
                     edition=edition)
     return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
                        "base": r.base, "score": r.score,
+                       "priceable": bool(r.base and r.base > 0),
                        "src": getattr(r, "src", "")} for r in rows],
             "note": "" if rows else "无匹配候选（该专业定额名称可能不可用）"}
 
@@ -169,6 +170,27 @@ def quota_promote(book: str, name: str, unit: str = "", code: str = "",
     finally:
         con.close()
     return {"book": book, "name": name, "production_total": n}
+
+
+def health() -> dict:
+    """数据健康总览：生产/候选/隔离、可计价、消耗量闭合。"""
+    db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      "out", "sjms_quota.sqlite")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        prod = con.execute("SELECT COUNT(*) FROM quota_book").fetchone()[0]
+        priced = con.execute("SELECT COUNT(*) FROM quota_book WHERE ifnull(基价,0)>0").fetchone()[0]
+        cand = con.execute("SELECT COUNT(*) FROM quota_book_cand").fetchone()[0]
+        quar = con.execute("SELECT COUNT(*) FROM quota_book_quarantine").fetchone()[0]
+        consum = dict(con.execute(
+            "SELECT 状态, COUNT(*) FROM quota_consum_check GROUP BY 状态").fetchall())
+        priceable = dict(con.execute(
+            "SELECT 状态, COUNT(*) FROM quota_price_calc GROUP BY 状态").fetchall())
+    finally:
+        con.close()
+    return {"production": prod, "priced": priced, "price_ratio": round(priced / max(prod, 1), 3),
+            "candidates": cand, "quarantined": quar,
+            "consumption": consum, "priceable": priceable}
 
 
 def check(pid: str) -> dict:

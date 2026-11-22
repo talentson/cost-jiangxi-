@@ -206,3 +206,12 @@ def test_quota_candidates_and_promote(tmp_path, monkeypatch):
     assert r.status_code == 200 and "items" in r.json()
     bad = c.post("/api/quota/promote", params={"book": "市政", "name": "短"})
     assert bad.status_code == 400
+
+
+def test_health_endpoint():
+    r = c.get("/api/health")
+    assert r.status_code == 200
+    d = r.json()
+    for k in ("production", "priced", "candidates", "quarantined", "consumption", "priceable"):
+        assert k in d
+    assert d["production"] > 0 and 0 <= d["price_ratio"] <= 1
