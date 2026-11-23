@@ -53,6 +53,12 @@ ALIAS = {
     "井盖": "井盖 井座", "雨水口": "雨水口 进水口", "箱涵": "箱涵 涵洞",
     "桥面铺装": "桥面铺装", "顶管": "顶管 顶进", "拉管": "拉管 拖管",
     "路缘石": "侧石 缘石", "树池": "树池 树穴",
+    # 市政措施项目（0413）与园林伐木类
+    "顶升、提升装置": "液压 提升", "大型设备专用机具": "机械 机具",
+    "焊接工艺评定": "焊接", "防护棚": "防护 棚", "胎（模）具": "胎具 模具",
+    "特殊地区施工增加": "增加费", "安装与生产同时进行": "增加费",
+    "挖树根": "掘树根 挖树蔸", "砍挖灌木": "砍挖 灌木", "砍挖竹": "砍伐 竹",
+    "砍挖芦苇": "割 芦苇", "清除地被": "清除 草皮 地被",
 }
 
 NEGATIVE = ("清除", "拆除", "剔凿", "修补", "运输", "运距")
@@ -101,6 +107,7 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     for _a, _b in ALIAS.items():
         if _a in exp:
             exp += " " + _b
+    want = _tokens(exp)
     best = []
     for code, nm, unit, vol, page, base, tier in ([(c, n, u, v, p, b, "生产") for c, n, u, v, p, b in rows]
                                            + [(c, n, u, v, p, 0.0, "候选") for c, n, u, v, p in cand_rows]):
@@ -110,7 +117,20 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         if unit_hint and unit and unit_hint in unit:
             sc += 10
         if base and float(base) > 0:      # 有价优先（能算钱才是可用）
+            sc += 30
+        core = (name or "").strip()       # 清单名整体出现在定额名里 → 强信号
+        verbatim = len(core) >= 2 and core in nm
+        if verbatim:
             sc += 20
+        # 字面重合度过低 → 视为弱相关，砍分（用字符集合，不用词语边界）
+        if not verbatim:
+            cs = {ch for ch in core if "\u4e00" <= ch <= "\u9fff"}
+            if cs:
+                overlap = len(cs & set(nm)) / len(cs)
+                if overlap < 0.5:
+                    sc *= 0.55
+        if sc > 100:
+            sc = 100.0
         src = ("定额库:%s" % book) if not vol and not page else \
               ("%s %s %s册 p%s" % ("定额书" if tier == "生产" else "候选(待核实)",
                                    book, vol, page))

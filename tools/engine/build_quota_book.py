@@ -64,7 +64,9 @@ def ok(row: tuple[str, str, str, str, str]) -> bool:
     if CTRL.search(n) or LATIN_RUN.search(n):
         return False
     cjk = len(re.findall(r"[\u4e00-\u9fff]", n))
-    if cjk < 4 or cjk / len(n) < 0.6:
+    # 分母只算「中英文实字」，不把数字/标点算进去，否则「伐树 树干胸径10~20cm」会被误杀
+    letters = len(re.findall(r"[\u4e00-\u9fffA-Za-z]", n))
+    if cjk < 4 or cjk / max(letters, 1) < 0.6:
         return False
     if not DOMAIN.search(n):
         return False
