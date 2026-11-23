@@ -93,6 +93,7 @@ def suggest(pid: str, code: str, k: int = 5, edition: str = "") -> dict:
     return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
                        "base": r.base, "score": r.score,
                        "priceable": bool(r.base and r.base > 0),
+                       "reference": str(getattr(r, "src", "")).startswith("参照(异版)"),
                        "src": getattr(r, "src", "")} for r in rows],
             "note": "" if rows else "无匹配候选（该专业定额名称可能不可用）"}
 
