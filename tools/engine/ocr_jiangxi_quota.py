@@ -196,7 +196,10 @@ def main() -> int:
             try:
                 items = ocr_page(eng, d[pno])
                 for r in parse_page(items):
-                    rows.append((book, vol, pno + 1, r["code"], r["name"], r["unit"]))
+                    fees = r.get("fees") or {}
+                    rows.append((book, vol, pno + 1, r["code"], r["name"], r["unit"],
+                                 fees.get("人工费"), fees.get("材料费"),
+                                 fees.get("机械费"), fees.get("基价")))
             except Exception as exc:
                 print("页 %d OCR 失败：%s" % (pno + 1, exc), flush=True)
             if (pno + 1) % 10 == 0:
