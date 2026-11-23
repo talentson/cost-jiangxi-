@@ -229,3 +229,58 @@ def test_global_gongcheng_zaojia_heji_after_final_block_is_book_total(tmp_path):
         {"name": "装饰工程部分", "a": Decimal("15"), "total": Decimal("20")},
     ]
     assert b["errors"] == []
+
+
+# ---------------------------------------------------------------- Phase 2 Task 1：表-01 分段
+def test_t01_chapter_section_tagging_and_counts(tmp_path):
+    """章标题行（第.*章 / 措施关键字）给后续明细打 chapter/section；
+    垂直运输/措施 → 技术措施，普通章 → 分部分项；t01_rows 不减。"""
+    from tools.qa.recon.scan_corpus import scan_book
+    p = make_xlsx(tmp_path, "sections.xlsx", {
+        "(3)工程预（结）算表": [
+            ["序号", "定额", "项目名称", "单位", "数量", "单价", "", "合价", ""],
+            ["", "", "第七章 屋面及防水工程", "", "", "", "", "100.00", ""],
+            ["1", "A1-1", "屋面防水 换为【C25】", "100m2", "2", "50.00", "", "100.00", ""],
+            ["", "", "第十章 垂直运输", "", "", "", "", "8821.83", ""],
+            ["2", "B10-43", "多层建筑物 机械垂直运输高度 20m内", "100工日", "16.593",
+             "531.66", "", "8821.83", ""],
+            ["", "", "措施项目", "", "", "", "", "50.00", ""],
+            ["3", "B9-1", "安全文明施工", "项", "1", "50.00", "", "50.00", ""],
+        ],
+    })
+    b = scan_book(p)
+    assert b["errors"] == []
+    assert b["t01_rows"] == 3                      # 章标题行不进明细，但明细不减
+    assert [r["code"] for r in b["rows"]] == ["A1-1", "B10-43", "B9-1"]
+
+    assert b["rows"][0]["chapter"] == "第七章 屋面及防水工程"
+    assert b["rows"][0]["section"] == "分部分项"
+    assert b["rows"][0]["name"] == "屋面防水 换为【C25】"
+    assert b["rows"][1]["chapter"] == "第十章 垂直运输"
+    assert b["rows"][1]["section"] == "技术措施"
+    assert b["rows"][2]["chapter"] == "措施项目"     # 无「第x章」，靠措施关键字命中
+    assert b["rows"][2]["section"] == "技术措施"
+
+    assert b["t01_fenbu"] == 1
+    assert b["t01_fenbu_amount"] == Decimal("100.00")
+    assert b["t01_cuoshi"] == 2
+    assert b["t01_cuoshi_amount"] == Decimal("8871.83")  # 8821.83 + 50.00
+
+
+def test_rows_without_chapter_default_to_fenbu_and_t09_rows_tagged(tmp_path):
+    """无章标题的表-01 行与清单族表-09 行：chapter 空、section 分部分项、金额 None 忽略。"""
+    from tools.qa.recon.scan_corpus import scan_book
+    p = make_xlsx(tmp_path, "nochapter.xlsx", {
+        "(3)工程预（结）算表": [
+            ["序号", "定额", "项目名称", "单位", "数量", "单价", "", "合价", ""],
+            ["1", "A1-1", "平整场地", "100m2", "1", "10.00", "", ""],  # 金额 None
+            ["2", "A1-2", "挖土", "100m3", "2", "20.00", "", "40.00"],
+        ],
+    })
+    b = scan_book(p)
+    assert all(r["chapter"] == "" for r in b["rows"])
+    assert all(r["section"] == "分部分项" for r in b["rows"])
+    assert b["t01_fenbu"] == 2                     # 计数含无金额行
+    assert b["t01_fenbu_amount"] == Decimal("40.00")  # 求和忽略 None
+    assert b["t01_cuoshi"] == 0
+    assert b["t01_cuoshi_amount"] == Decimal("0")

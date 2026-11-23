@@ -29,6 +29,11 @@
     `blocks[*].a` 保持块级原值，供 Phase 1 L2 使用。
   · `t01_rows` / `t09_rows`：本族主明细表解析出的定额行数（Phase 0 口径：
     取费表族记 t01、清单族记 t09，另一族为 0）。
+  · Phase 2 Task 1：表-01 顺行跟踪章标题（文本只在「项目名称」列且匹配
+    `第.*章` 或含措施关键字），每条明细行带 `chapter` / `section`（`分部分项` /
+    `技术措施` / `其他`）/ `name`。`t01_fenbu` / `t01_cuoshi` 及对应
+    `_amount` 为表-01 分段计数与金额和（None 金额只跳过求和，仍计入行数）。
+    `t01_rows` 仍等于全部明细行数（章标题行不算明细，不减）。
   · `warnings` 只记「未取到」类事实（缺表/缺总造价行），`errors` 只放读表/解析异常；
     `select` 排除 `errors` 非空的书，`warnings` 不影响筛选。
 
@@ -63,14 +68,26 @@ _T09_SKIP_PHRASES = ("风险费用", "人工单价", "未计价材料费", "材�
 
 # 表头关键字 → 列类别
 _KW_CODE = ("定额", "编号", "编码")
+_KW_NAME = ("项目名称",)          # 只认「项目名称」：避开页眉「工程名称：…」
 _KW_UNIT = ("计量单位", "单位")
 _KW_QTY = ("工程量", "数量")
 _KW_PRICE = ("综合单价", "单价")
 _KW_AMOUNT_STRONG = ("合价", "总价")
 _KW_AMOUNT_WEAK = ("金额",)
 # 无表头合成件的默认列位（与 tests/_recon_fixtures.py 造的 (3) 表一致）
-_DEFAULT_COLS = {"code": 1, "unit": 3, "qty": 4, "price": 5, "amount": 7}
+# name 默认列位用真实表-01 的 col3；有表头时按「项目名称」定位，不动默认值。
+_DEFAULT_COLS = {"code": 1, "name": 3, "unit": 3, "qty": 4, "price": 5, "amount": 7}
 _HEADER_SCAN_ROWS = 10
+
+# Phase 2 Task 1：表-01 章标题分段。
+# 章标题行 = 除「项目名称」列外没有其它文本列的行（金额数字不算文本），且章名匹配
+# 「第…章」或含措施关键字。措施关键字同时用于 section 判定。
+_CHAPTER_RE = re.compile(r"第.*章")
+_CUOSHI_HINTS = ("垂直运输", "脚手架", "模板", "超高", "大型机械",
+                 "施工排水", "降水", "措施")
+_SECTION_FENBU = "分部分项"
+_SECTION_CUOSHI = "技术措施"
+_SECTION_OTHER = "其他"
 
 # 「明细行」的 code 列若是这些词，说明是表头/小计/合计行，不是定额行
 _SKIP_WORDS = ("定额", "编号", "编码", "序号", "号", "序", "名称", "单位", "数量",
@@ -162,7 +179,8 @@ def _header_map(rows):
     「合价/总价」优先于「金额」作为合价列（表-08 的「金额（元）」是跨列的组表头，
     真正的合价在「合价」列）。完全没有表头关键字时退回 `_DEFAULT_COLS`。
     """
-    hits = {k: [] for k in ("code", "unit", "qty", "price", "amount_strong", "amount_weak")}
+    hits = {k: [] for k in ("code", "name", "unit", "qty", "price",
+                            "amount_strong", "amount_weak")}
     for row in rows[:_HEADER_SCAN_ROWS]:
         for c, v in enumerate(row):
             t = cell_text(v)
@@ -172,6 +190,8 @@ def _header_map(rows):
                 continue
             if any(k in t for k in _KW_CODE):
                 hits["code"].append(c)
+            if any(k in t for k in _KW_NAME):
+                hits["name"].append(c)
             if any(k in t for k in _KW_UNIT):
                 hits["unit"].append(c)
             if any(k in t for k in _KW_QTY):
@@ -191,6 +211,7 @@ def _header_map(rows):
         amount = first("amount_weak")
     colmap = {
         "code": first("code"),
+        "name": first("name"),
         "unit": first("unit"),
         "qty": first("qty"),
         "price": first("price"),
@@ -211,20 +232,60 @@ def _is_headerish(code_text: str) -> bool:
     return any(w in t for w in _SKIP_WORDS)
 
 
+# ---------------------------------------------------------------- 表-01 章 / 分段（Phase 2 Task 1）
+def _section_for_chapter(chapter: str) -> str:
+    """章名含措施关键字 → 技术措施；其余（含空章）→ 分部分项。"""
+    if any(k in (chapter or "") for k in _CUOSHI_HINTS):
+        return _SECTION_CUOSHI
+    return _SECTION_FENBU
+
+
+def _is_chapter_row(row, name_col: int) -> bool:
+    """章标题行：文本只出现在「项目名称」列（金额数字不算文本），且章名匹配规则。"""
+    chapter = cell_text(_at(row, name_col)).strip()
+    if not chapter:
+        return False
+    if not (_CHAPTER_RE.search(chapter)
+            or any(k in chapter for k in _CUOSHI_HINTS)):
+        return False
+    for c, value in enumerate(row):
+        if c == name_col:
+            continue
+        text = cell_text(value)
+        if not text:
+            continue
+        if cell_num(value) is not None:     # 金额/数量数字：不算文本
+            continue
+        return False
+    return True
+
+
 def _parse_rows(rows):
-    """明细表 → `rows` 列表（Decimal 金额 / None）。"""
+    """明细表 → `rows` 列表（Decimal 金额 / None）。
+
+    Phase 2 Task 1：顺行跟踪章标题，给每条明细加 `chapter` / `section` / `name`。
+    章标题行本身不是明细行（与表头/小计一样跳过），但会更新「当前章」供后续行继承。
+    """
     colmap = _header_map(rows)
+    name_col = colmap.get("name")
     items = []
+    chapter = ""
     for row in rows:
+        if name_col is not None and _is_chapter_row(row, name_col):
+            chapter = cell_text(_at(row, name_col)).strip()
+            continue
         code = cell_text(_at(row, colmap["code"]))
         if _is_headerish(code):
             continue
         items.append({
             "code": code,
+            "name": "" if name_col is None else cell_text(_at(row, name_col)),
             "unit": cell_text(_at(row, colmap["unit"])),
             "qty": cell_num(_at(row, colmap["qty"])),
             "price": cell_num(_at(row, colmap["price"])),
             "amount": cell_num(_at(row, colmap["amount"])),
+            "chapter": chapter,
+            "section": _section_for_chapter(chapter),
         })
     return items
 
@@ -270,10 +331,13 @@ def _parse_t09(rows):
 
         items.append({
             "code": code,
+            "name": cell_text(_at(row, 1)),
             "unit": unit,
             "qty": qty,
             "price": price,
             "amount": amount,
+            "chapter": "",                 # 清单族表-09 无章标题概念
+            "section": _SECTION_FENBU,     # 默认分部分项，不参与 t01_* 计数
         })
     return items
 
@@ -360,6 +424,10 @@ def _analyze(sheets):
         "family": family,
         "blocks": [],
         "t01_rows": 0,
+        "t01_fenbu": 0,
+        "t01_fenbu_amount": Decimal(0),
+        "t01_cuoshi": 0,
+        "t01_cuoshi_amount": Decimal(0),
         "t09_rows": 0,
         "rows": [],
         "t04_a": None,
@@ -394,6 +462,15 @@ def _analyze(sheets):
         else:
             items = _parse_rows(detail.get("rows", []))
         out["t01_rows"] = len(items)
+        # Phase 2 Task 1：表-01 分段计数/金额（None 金额只跳过求和，仍计入行数）
+        fenbu = [it for it in items if it.get("section") == _SECTION_FENBU]
+        cuoshi = [it for it in items if it.get("section") == _SECTION_CUOSHI]
+        out["t01_fenbu"] = len(fenbu)
+        out["t01_cuoshi"] = len(cuoshi)
+        out["t01_fenbu_amount"] = sum(
+            (it["amount"] for it in fenbu if it.get("amount") is not None), Decimal(0))
+        out["t01_cuoshi_amount"] = sum(
+            (it["amount"] for it in cuoshi if it.get("amount") is not None), Decimal(0))
     else:
         out["warnings"].append("未找到明细表")
 
@@ -414,6 +491,10 @@ def scan_book(path: str) -> dict:
         "family": "其他",
         "blocks": [],
         "t01_rows": 0,
+        "t01_fenbu": 0,
+        "t01_fenbu_amount": Decimal(0),
+        "t01_cuoshi": 0,
+        "t01_cuoshi_amount": Decimal(0),
         "t09_rows": 0,
         "rows": [],
         "t04_a": None,

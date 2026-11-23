@@ -8,6 +8,9 @@
         的 `fee["A"]` 对比书级 `t04_a`（多块书的 t04_a 已是各块 A 之和，由 scan_corpus 给出）；
         只有行覆盖与金额覆盖都 ≥0.95 才判 `|引擎A − 源件A| <= 0.01`，
         否则记「覆盖不足，不判」——库内无此定额行时引擎 A 结构性偏小，不能算 L2 不通过（假红）。
+        Phase 2 Task 1：L2 的引擎 A 与覆盖行**只取 `section=分部分项`**（技术措施如
+        垂直运输 8,821.83 不进引擎 A；源件 t04_a 本就不含它）；`build_project(...,
+        sections=None)` 保留全量行供显式对账。
   · L3：**差异基线，不作 pass/fail**。引擎 `total()` 对比 `t04_total`，差额拆六个桶：
         价差（其中项，不计入加项和）/ 未计价材 / 措施 / 规费税率 / DATA / BUG。
         `None` 表示「未取到」，**不猜 0**；只有全部加项桶都可测时才要求和 == 差额，
@@ -45,6 +48,7 @@ __all__ = [
 ]
 
 _SYSTEM_ID = "jx-2008-2004"
+_SECTION_FENBU = "分部分项"     # L2 默认只比分部分项；技术措施（垂直运输等）不进引擎 A
 _CENT = Decimal("0.01")
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -142,18 +146,36 @@ def _quota_codes(quota_db: str | None) -> set[str]:
 
 
 # ---------------------------------------------------------------- 模型 / L1
-def build_project(book: dict, profession: str) -> Project:
+def _rows_for_sections(book: dict | None, sections) -> list[dict]:
+    """按 section 过滤源件明细行。
+
+    默认 `sections=("分部分项",)` —— L2 只比分部分项，技术措施（垂直运输/脚手架/
+    模板/超高/大型机械/施工排水/降水）不进引擎 A。`sections=None` 表示全部行
+    （保留旧行为，供显式全量对账）。缺 `section` 字段的旧夹具按分部分项处理。
+    """
+    allowed = None if sections is None else set(sections)
+    rows = []
+    for row in ((book or {}).get("rows") or []):
+        if not isinstance(row, dict):
+            continue
+        section = row.get("section") or _SECTION_FENBU
+        if allowed is not None and section not in allowed:
+            continue
+        rows.append(row)
+    return rows
+
+
+def build_project(book: dict, profession: str, *, sections=(_SECTION_FENBU,)) -> Project:
     """把 scan_book 的 rows 转成一颗最小 Project。
 
     只从源件取 `code` → `QuotaItem.no`、`qty` → `QuotaItem.qty`（Decimal）；
     price / amount / name / unit 一律惰性占位（引擎从定额库重新取价，不消费它们），
     **绝不把源件金额或推算金额喂给引擎**。缺数量按 0（与引擎 `_num(None)` 一致）。
     `profession` 仅用于接口对称，本函数不据此编造任何数据。
+    `sections` 默认只纳入分部分项行（L2 口径）；传 `None` 纳入全部行。
     """
     quotas = []
-    for row in ((book or {}).get("rows") or []):
-        if not isinstance(row, dict):
-            continue
+    for row in _rows_for_sections(book, sections):
         qty = _dec(row.get("qty"))
         quotas.append(QuotaItem(
             no="" if row.get("code") is None else str(row["code"]),
@@ -254,6 +276,7 @@ def compare_book(book: dict, profession: str, *, l1_counts: dict | None = None,
 
     L2 先算覆盖再判门禁：`quota_codes`（默认从定额库只读加载）给出哪些源件编号
     在库内有可用候选；行覆盖或金额覆盖 <0.95 记「覆盖不足，不判」，不算假红。
+    L2 的引擎 A 与覆盖行均只取 `section=分部分项`（技术措施不进 A）。
     """
     book = book if isinstance(book, dict) else {}
     counts = l1_counts if l1_counts is not None else load_l1()
@@ -291,12 +314,11 @@ def compare_book(book: dict, profession: str, *, l1_counts: dict | None = None,
         source_a = _dec(book.get("t04_a"))
         source_total = _dec(book.get("t04_total"))
 
-        # 覆盖先行：库内无候选的行引擎取不到价，A 会结构性偏小，不能据此判 L2 不通过
+        # 覆盖先行：库内无候选的行引擎取不到价，A 会结构性偏小，不能据此判 L2 不通过。
+        # Phase 2 Task 1：覆盖行与引擎 A 同样只取分部分项，技术措施不进 L2。
         codes = quota_codes if quota_codes is not None else _quota_codes(quota_db)
         comparable_codes = []
-        for source_row in (book.get("rows") or []):
-            if not isinstance(source_row, dict):
-                continue
+        for source_row in _rows_for_sections(book, (_SECTION_FENBU,)):
             code = "" if source_row.get("code") is None else str(source_row["code"]).strip()
             if not code or _dec(source_row.get("amount")) is None:
                 continue
@@ -378,6 +400,8 @@ def render(rows: list[dict]) -> str:
         "> 价差是「其中」项，不计入加项桶和；加项桶和仅在全部加项可测时才要求闭合。",
         "> 价差来自表-03，scan_book 未取到 → 记「价差未取到」，不猜 0。",
         "> 多块书的 t04_a 已是各块 A 之和（scan_corpus 口径）；L1 复用 phase1_diff.tsv 分桶。",
+        "> L2 只比分部分项行（章标题/措施关键字分段）：垂直运输/脚手架等技术措施不进引擎 A，"
+        "源件 t04_a 亦不含它们；全量口径需显式 `build_project(..., sections=None)`。",
         "",
     ]
 

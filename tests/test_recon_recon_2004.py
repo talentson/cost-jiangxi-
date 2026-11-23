@@ -278,3 +278,47 @@ def test_render_shows_coverage_columns_and_separated_counts(monkeypatch):
         assert column in text
     assert "可判 2 本：通过 1 / 不通过 1；覆盖不足 1 本（不计入分母）" in text
     assert "L3 **不是 pass/fail 门禁**" in text
+
+
+# ---------------------------------------------------------------- Phase 2 Task 1：L2 只比分部分项
+def test_build_project_default_drops_tech_measures_all_sections_keeps_them():
+    book = {"rows": [
+        {"code": "A1-1", "qty": Decimal("2"), "section": "分部分项"},
+        {"code": "B10-43", "qty": Decimal("3"), "section": "技术措施"},
+        {"code": "A1-2", "qty": Decimal("4")},          # 缺 section → 按分部分项
+    ]}
+    quotas = R.build_project(book, "建筑工程").units[0].sections[0].bills[0].quotas
+    assert [q.no for q in quotas] == ["A1-1", "A1-2"]
+
+    full = R.build_project(book, "建筑工程", sections=None)
+    assert [q.no for q in full.units[0].sections[0].bills[0].quotas] == [
+        "A1-1", "B10-43", "A1-2"]
+
+
+def test_compare_book_l2_excludes_tech_measure_amount(monkeypatch):
+    """引擎收到的 project 不含 B10-43（8821.83）；L2 行/金额只在分部分项上算。"""
+    captured = {}
+
+    def fake(*args, **kwargs):
+        captured["project"] = args[0]
+        return _fake_result(Decimal("100.00"), Decimal("200.00"))
+
+    monkeypatch.setattr(R, "price_project", fake)
+    book = {
+        "book_id": "SEC", "family": "取费表族", "profession": "建筑",
+        "rows": [
+            {"code": "A1-1", "qty": Decimal("2"), "amount": Decimal("100.00"),
+             "section": "分部分项"},
+            {"code": "B10-43", "qty": Decimal("16.593"), "amount": Decimal("8821.83"),
+             "section": "技术措施"},
+        ],
+        "t04_a": Decimal("100.00"), "t04_total": Decimal("200.00"),
+    }
+    out = R.compare_book(book, "建筑工程", l1_counts={}, quota_codes={"A1-1"})
+    quotas = captured["project"].units[0].sections[0].bills[0].quotas
+    assert [q.no for q in quotas] == ["A1-1"]     # B10 的 8821.83 不进引擎 A
+    assert out["l2_rows_total"] == 1
+    assert out["l2_rows_priced"] == 1
+    assert out["l2_engine"] == Decimal("100.00")
+    assert out["l2_diff"] == Decimal("0")
+    assert out["l2_verdict"] == "通过"
