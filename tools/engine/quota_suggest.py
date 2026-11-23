@@ -162,6 +162,17 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
                  "02": ("房建2004", "房建", "房建2001"),
                  "03": ("安装2004", "安装", "安装2001")}.get(code9[:2])
         if not books:
+            # 补充编码（AB/BB/08 等）与不识别前缀：按名称判断专业后兜底检索
+            nm0 = name or ""
+            if any(k in nm0 for k in ("管道", "电缆", "配管", "配线", "桥架", "阀门", "水泵")):
+                books = ("安装2004", "安装", "安装2001")
+            elif any(k in nm0 for k in ("树", "草", "花", "苗", "园路", "绿篱")):
+                books = ("园林2006", "园林2023", "仿古园林2000")
+            elif any(k in nm0 for k in ("路面", "管道", "沟槽", "顶管", "人行道", "侧石")):
+                books = ("市政2006", "市政", "市政2002", "市政养护2002")
+            else:
+                books = ("房建2004", "房建", "房建2001")
+        if not books:
             return []
         if edition:
             books = tuple(b for b in books if edition in b) or books
