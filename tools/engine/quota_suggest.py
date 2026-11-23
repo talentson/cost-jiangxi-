@@ -120,15 +120,20 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
             sc += 30
         core = (name or "").strip()       # 清单名整体出现在定额名里 → 强信号
         verbatim = len(core) >= 2 and core in nm
-        if verbatim:
+        alias_verbatim = any(len(a) >= 2 and a in nm for a in exp.split())
+        if verbatim or alias_verbatim:
             sc += 20
         # 字面重合度过低 → 视为弱相关，砍分（用字符集合，不用词语边界）
-        if not verbatim:
-            cs = {ch for ch in core if "\u4e00" <= ch <= "\u9fff"}
+        if not (verbatim or alias_verbatim):
+            cs = {ch for ch in exp if "\u4e00" <= ch <= "\u9fff"}
             if cs:
                 overlap = len(cs & set(nm)) / len(cs)
                 if overlap < 0.5:
                     sc *= 0.55
+        if _act_mismatch(core, nm):
+            sc -= 25
+        if sc < 0:
+            sc = 0.0
         if sc > 100:
             sc = 100.0
         src = ("定额库:%s" % book) if not vol and not page else \
@@ -137,6 +142,22 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
         best.append(Suggest(code, nm, unit or "", float(base or 0), round(sc, 1), src))
     best.sort(key=lambda x: -x.score)
     return best[:k]
+
+
+# 动作互斥组：清单说"清理/挖"，定额说"镶贴/饰面" → 明显不同工种
+_ACT_GROUPS = [
+    ("清理|挖|掘|凿|拆除|破除", "镶贴|饰面|大理石|花岗岩|油漆|涂刷|抹灰"),
+    ("栽植|种植|养护", "制作|安装|拆除"),
+]
+
+
+def _act_mismatch(name: str, quota: str) -> bool:
+    for a, b in _ACT_GROUPS:
+        if re.search(a, name or "") and re.search(b, quota or ""):
+            return True
+        if re.search(b, name or "") and re.search(a, quota or ""):
+            return True
+    return False
 
 
 def _suggest_fallback(books, name: str, k: int, unit_hint: str, db: str) -> list["Suggest"]:
