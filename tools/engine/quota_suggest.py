@@ -139,6 +139,36 @@ def _suggest_from_ocr(code9: str, name: str, feature: str, k: int, unit_hint: st
     return best[:k]
 
 
+def _suggest_fallback(books, name: str, k: int, unit_hint: str, db: str) -> list["Suggest"]:
+    """同专业内放宽检索：只要名称相似就返回，明确标注为异版参照。"""
+    try:
+        from rapidfuzz import fuzz
+    except Exception:
+        return []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    out: list[Suggest] = []
+    try:
+        for book in books:
+            rows = con.execute(
+                "SELECT 编号, 名称, 单位, 册, 页, ifnull(基价,0) FROM quota_book "
+                "WHERE 书=? AND ifnull(基价,0)>0", (book,)).fetchall()
+            for code, nm, unit, vol, page, base in rows:
+                sc = fuzz.token_set_ratio(name or "", nm or "") * 0.85
+                if unit_hint and unit and unit_hint in unit:
+                    sc += 5
+                sc -= 15
+                if sc > 45:          # 参照项一律不得进入"可用"档（≥50）
+                    sc = 45.0
+                if sc < 20:
+                    continue
+                out.append(Suggest(code, nm, unit or "", float(base or 0), round(sc, 1),
+                                   "参照(异版):%s %s册 p%s" % (book, vol or "-", page)))
+    finally:
+        con.close()
+    out.sort(key=lambda x: -x.score)
+    return out[:k]
+
+
 @dataclass
 class Suggest:
     quota: str
@@ -179,6 +209,12 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
         merged: list[Suggest] = []
         for book in books:
             merged.extend(_suggest_from_ocr(code9, name, feature, k, unit_hint, db, book))
+        merged.sort(key=lambda x: -x.score)
+        if merged and merged[0].score >= 50:
+            return merged[:k]
+        # 兜底：同专业全库纯相似度检索，结果标注「参照(异版)」，分数 −15
+        extra = _suggest_fallback(books, name, k, unit_hint, db)
+        merged.extend(extra)
         merged.sort(key=lambda x: -x.score)
         return merged[:k]
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)

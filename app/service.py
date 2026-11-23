@@ -206,8 +206,11 @@ def project_coverage(pid: str) -> dict:
     con.row_factory = sqlite3.Row
     bills = con.execute("SELECT code, name FROM boq_item").fetchall()
     con.close()
-    hist = sug = unpriced = gap = 0
+    hist = sug = unpriced = gap = measure = 0
     for b in bills:
+        if str(b["code"]).startswith("0413"):      # 措施项目：单独计价口径，不计入可用率
+            measure += 1
+            continue
         if plans_for(b["code"], limit_sources=1):
             hist += 1
             continue
@@ -218,8 +221,9 @@ def project_coverage(pid: str) -> dict:
             unpriced += 1          # 有方案但缺基价：需补价后再用
         else:
             gap += 1
-    n = len(bills)
-    return {"bills": n, "history": hist, "suggested": sug,
+    n = len(bills) - measure
+    return {"bills": len(bills), "measure": measure,
+            "history": hist, "suggested": sug,
             "suggested_unpriced": unpriced, "gap": gap,
             "usable": hist + sug,
             "usable_ratio": round((hist + sug) / n, 3) if n else 0.0}

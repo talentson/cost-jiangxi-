@@ -31,6 +31,8 @@ def main() -> int:
     con.close()
     gaps, unpriced = [], []
     for code, name, proj in rows:
+        if str(code).startswith("0413"):        # 措施项目单列
+            continue
         if plans_for(code, limit_sources=1):
             continue
         cand = suggest(code, name or "", k=3)

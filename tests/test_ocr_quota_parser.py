@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "_pylibs2"))
+# 本机 cp313 依赖已装；不再把 cp312 的 _pylibs2 插到 sys.path[0]（会盖住本机 numpy）。
 
 spec = importlib.util.spec_from_file_location("oq", str(ROOT / "tools" / "engine" / "ocr_jiangxi_quota.py"))
 oq = importlib.util.module_from_spec(spec)

@@ -3,9 +3,10 @@
 
 背景（不是算错）：19#楼同一本工程有两套各自闭合的数：
   · 按清单量折算口径：A=19,928.70、总价=26,354.39（导出包/文书侧，定额单位量＝表-09 含量×表-08 清单量）
-  · 单条/按件口径：   A=5,246.48、总价=8,634.87（引擎单条调用；接人工 64/78 后 A=6,529.52）
-两套量纲不同，都 check=0.00 闭合。对外材料只要出现其中任一个「总造价」而不标口径，
-读者就会把另一套当作打脸。本组测试锁三件事：
+  · 单条/按件·库内基价口径：A=5,246.48、人工=744.48、总价=6,938.11（引擎单条调用，qty=1）
+  · 单条/按件·接人工 64/78 后：A=6,529.52、人工=2,027.52、总价=8,634.87（同为单条调用）
+三组量纲不同，都 check=0.00 闭合；同一行的 A/人工/总价是同一次复算，跨组不得拼成一对。
+对外材料只要出现其中任一个「总造价」而不标口径，读者就会把另一套当作打脸。本组测试锁三件事：
   ① 出表说明同时列出两套口径，且每个数都在带标签的那一行里；
   ② 件内凡「总造价/总价 + 金额」的行，同格必须带口径标签（机检函数自证）；
   ③ 未标口径的「总造价 26,354.39」必须被机检拒掉（反例），否则门禁等于没有。
@@ -28,14 +29,24 @@ from tools.reports.export_pack import (
 
 TMP = Path("_tmp") / "export_caliber_label_test"
 
-# 19#楼样例的两套数（来源：out\qa\阶段4门禁_终态_20261120.md §五）
-ALT_SINGLE = {
-    "label": "单条/按件口径",
-    "A": "5,246.48",
-    "labor": "2,027.52",
-    "total": "8,634.87",
-    "source": "19#楼样例：单条定额调用（qty=1）；接人工 64/78 后 A=6,529.52、总价=8,634.87",
-}
+# 19#楼样例的对照数（来源：out\qa\阶段4门禁_终态_20261120.md §五）
+# 单条/按件分两次独立复算：库内基价一组、接人工 64/78 后一组，各自闭合，不得跨组拼对。
+ALT_SINGLES = [
+    {
+        "label": "单条/按件口径·库内基价",
+        "A": "5,246.48",
+        "labor": "744.48",
+        "total": "6,938.11",
+        "source": "19#楼样例：单条定额调用（qty=1），库内基价",
+    },
+    {
+        "label": "单条/按件口径·接人工 64/78 后",
+        "A": "6,529.52",
+        "labor": "2,027.52",
+        "total": "8,634.87",
+        "source": "19#楼样例：单条定额调用（qty=1），人工按工程传 64/78",
+    },
+]
 
 
 def _project() -> Project:
@@ -84,19 +95,28 @@ def test_notes_carry_both_calibers_each_labeled():
     out = TMP / "dual.xlsx"
     build_pack(_project(), _result(), caliber="2013", out_path=out,
                project_name="19#楼样例", profession="金属结构制作安装工程",
-               alt_calibers=[ALT_SINGLE])
+               alt_calibers=ALT_SINGLES)
 
     note = _note(out)
     own = note["本件总造价（%s）" % QTY_BASIS_LIST]
     assert "26,354.39" in own or "26354.39" in own, own
     assert QTY_BASIS_LIST in own
 
-    alt_key = [k for k in note if QTY_BASIS_SINGLE in k]
-    assert alt_key, "出表说明必须给对照口径单独一行：%s" % list(note)
-    alt_val = "\n".join(note[k] for k in alt_key)
-    for piece in ("5,246.48", "8,634.87"):
+    alt_keys = [k for k in note if QTY_BASIS_SINGLE in k]
+    assert len(alt_keys) >= 2, "两组单条对照口径各占一行：%s" % list(note)
+    alt_val = "\n".join(note[k] for k in alt_keys)
+    # 库内基价三件套
+    for piece in ("5,246.48", "744.48", "6,938.11"):
         assert piece in alt_val, alt_val
-    assert QTY_BASIS_SINGLE in alt_val or QTY_BASIS_SINGLE in "".join(alt_key)
+    # 接人工 64/78 后三件套
+    for piece in ("6,529.52", "2,027.52", "8,634.87"):
+        assert piece in alt_val, alt_val
+    # 同一行不得跨组拼对：库内基价的 A 不得与接人工后的总价/人工同现
+    for k in alt_keys:
+        if "5,246.48" in note[k]:
+            assert "8,634.87" not in note[k], note[k]
+            assert "2,027.52" not in note[k], note[k]
+    assert QTY_BASIS_SINGLE in alt_val or QTY_BASIS_SINGLE in "".join(alt_keys)
 
 
 def test_notes_warn_against_mutual_refutation():
@@ -105,7 +125,7 @@ def test_notes_warn_against_mutual_refutation():
     out = TMP / "rule.xlsx"
     build_pack(_project(), _result(), caliber="2013", out_path=out,
                project_name="19#楼样例", profession="金属结构制作安装工程",
-               alt_calibers=[ALT_SINGLE])
+               alt_calibers=ALT_SINGLES)
     text = "\n".join("%s=%s" % kv for kv in _note(out).items())
     assert "不得" in text and ("互证" in text or "否" in text), text
     assert "量纲" in text or "口径不同" in text, text
@@ -128,7 +148,7 @@ def test_pack_rows_all_totals_labeled():
     out = TMP / "rows.xlsx"
     build_pack(_project(), _result(), caliber="2013", out_path=out,
                project_name="19#楼样例", profession="金属结构制作安装工程",
-               alt_calibers=[ALT_SINGLE])
+               alt_calibers=ALT_SINGLES)
     for name, rows in _rows(out):
         for row in rows:
             assert_caliber_labeled([row], where="%s" % name)
@@ -151,6 +171,22 @@ def test_table04_and_t13_total_rows_are_labeled():
     assert hits, "样例件里应当有总价行；若布局变了，本测试须同步"
     for name, joined in hits:
         assert QTY_BASIS_LIST in joined, "%s 总价行未标口径：%s" % (name, joined)
+
+
+def test_alt_single_groups_are_each_closed():
+    """单条/按件对照数据必须分两组各自闭合：库内基价的 A 不得与接人工后的总价同组。"""
+    by_a = {g["A"]: g for g in ALT_SINGLES}
+    base = by_a["5,246.48"]
+    labor = by_a["6,529.52"]
+    assert (base["labor"], base["total"]) == ("744.48", "6,938.11"), base
+    assert (labor["labor"], labor["total"]) == ("2,027.52", "8,634.87"), labor
+
+
+def test_module_docstring_does_not_pair_base_a_with_labor_total():
+    """模块文档不得把库内基价的 A 与接人工后的总价写成一对（T-20261123-001）。"""
+    for line in (__doc__ or "").splitlines():
+        if "5,246.48" in line:
+            assert "8,634.87" not in line, line
 
 
 def test_default_notes_disclose_other_caliber_without_numbers():
