@@ -21,6 +21,10 @@ from tools.engine.quota_suggest import suggest    # noqa: E402
 DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
 OUT = r"D:/dsh/计价软件/docs/reference/组价缺口_按专业.md"
 PROF = {"01": "房建", "02": "装饰", "03": "安装", "04": "市政", "05": "园林"}
+# 不是"缺定额"的情形：走费率或按实计价
+FEE_WORDS = ("安全文明施工", "临时设施", "夜间施工", "二次搬运", "冬雨季", "已完工程保护",
+             "赶工", "检验试验", "工程定位", "特殊地区")
+REAL_WORDS = ("签证", "暂估", "认价", "索赔", "零星")
 
 
 def main() -> int:
@@ -30,8 +34,15 @@ def main() -> int:
         "WHERE trim(ifnull(清单编码,''))<>''").fetchall()
     con.close()
     gaps, unpriced = [], []
+    fee_rows, real_rows = [], []
     for code, name, proj in rows:
         if str(code).startswith("0413"):        # 措施项目单列
+            continue
+        if any(w in (name or "") for w in FEE_WORDS):
+            fee_rows.append((code, name, proj))
+            continue
+        if any(w in (name or "") for w in REAL_WORDS) or "B" in str(code):
+            real_rows.append((code, name, proj))
             continue
         if plans_for(code, limit_sources=1):
             continue
@@ -64,6 +75,14 @@ def main() -> int:
         lines += ["", f"## {p} {PROF.get(p, '')} 缺口样例", "", "| 清单编码 | 名称 | 工程 |", "|---|---|---|"]
         for code, name, proj in items:
             lines.append("| %s | %s | %s |" % (code, name[:20], proj[:16]))
+    lines += ["", "## 不计入缺口的类别", "",
+              "| 类别 | 条数 | 处置 |", "|---|---|---|",
+              "| 措施费类（安全文明施工/临时设施等） | %d | 走费用定额费率，不需定额子目 |" % len(fee_rows),
+              "| 签证/补充项（按实计价） | %d | 按实结算，不作定额套用 |" % len(real_rows)]
+    if real_rows:
+        lines += ["", "签证/补充项样例：", ""]
+        for code, name, proj in real_rows[:8]:
+            lines.append("- %s %s（%s）" % (code, name[:20], (proj or "")[:14]))
     lines += ["", "## 有方案但缺基价（按专业）", ""]
     upc = collections.Counter(c[:2] for c, _, _ in unpriced)
     lines += ["| 专业 | 条数 |", "|---|---|"]

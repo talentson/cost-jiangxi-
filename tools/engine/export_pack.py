@@ -101,6 +101,28 @@ def export_pack(project_dir: str, out_path: str | None = None,
             ws4.append(["", "未生成取费追溯", "", "", "",
                         "该工程无可计价定额或费率缺源，按契约不推算"])
 
+    # 缺口说明：本工程哪些清单既无历史套法、也无 ≥50 分可计价推荐
+    try:
+        from tools.engine.quota_suggest import suggest as _sug
+        gap_ws = wb.create_sheet("缺口说明")
+        gap_ws.append(["清单编码", "名称", "单位", "工程量", "说明"])
+        n_gap = 0
+        for b in bills:
+            if str(b["code"]).startswith("0413"):
+                continue
+            if plans_for(b["code"], limit_sources=1):
+                continue
+            cand = _sug(b["code"], b["name"] or "", k=3)
+            if any(c.score >= 50 and c.base and c.base > 0 for c in cand):
+                continue
+            why = ("有候选但定额无基价，需补价" if any(c.score >= 50 for c in cand)
+                   else "现有全部定额库均无 ≥50 分候选，需人工套用或补充定额")
+            gap_ws.append([b["code"], b["name"], b["unit"], b["qty"], why])
+            n_gap += 1
+        if n_gap == 0:
+            gap_ws.append(["—", "本工程无缺口", "", "", ""])
+    except Exception:
+        pass
     out = out_path or os.path.join(project_dir, "out",
                                    "导出包_%s.xlsx" % datetime.date.today().strftime("%Y%m%d"))
     os.makedirs(os.path.dirname(out), exist_ok=True)

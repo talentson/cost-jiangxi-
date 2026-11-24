@@ -208,9 +208,16 @@ def project_coverage(pid: str) -> dict:
     bills = con.execute("SELECT code, name FROM boq_item").fetchall()
     con.close()
     hist = sug = unpriced = gap = measure = 0
+    FEE_WORDS = ("安全文明施工", "临时设施", "夜间施工", "二次搬运", "冬雨季", "已完工程保护",
+                 "赶工", "检验试验", "工程定位", "特殊地区")
+    REAL_WORDS = ("签证", "暂估", "认价", "索赔", "零星")
     for b in bills:
-        if str(b["code"]).startswith("0413"):      # 措施项目：单独计价口径，不计入可用率
-            measure += 1
+        code_s, name_s = str(b["code"]), (b["name"] or "")
+        if code_s.startswith("0413") or any(w in name_s for w in FEE_WORDS):
+            measure += 1                            # 措施费/措施项目：走费率，不进可用率
+            continue
+        if any(w in name_s for w in REAL_WORDS) or "B" in code_s:
+            measure += 1                            # 签证/补充项：按实计价
             continue
         if plans_for(b["code"], limit_sources=1):
             hist += 1
