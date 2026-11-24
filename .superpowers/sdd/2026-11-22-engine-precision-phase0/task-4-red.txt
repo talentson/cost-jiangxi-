@@ -1,0 +1,20 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+__________ test_version_key_prefers_latest_date_then_mtime_then_size __________
+
+    def test_version_key_prefers_latest_date_then_mtime_then_size():
+>       from tools.qa.recon.select_corpus import version_key
+E       ModuleNotFoundError: No module named 'tools.qa.recon.select_corpus'
+
+tests\test_recon_select_corpus.py:13: ModuleNotFoundError
+_____________ test_select_excludes_unpriced_and_keeps_superseded ______________
+
+    def test_select_excludes_unpriced_and_keeps_superseded():
+>       from tools.qa.recon.select_corpus import select
+E       ModuleNotFoundError: No module named 'tools.qa.recon.select_corpus'
+
+tests\test_recon_select_corpus.py:20: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_select_corpus.py::test_version_key_prefers_latest_date_then_mtime_then_size
+FAILED tests/test_recon_select_corpus.py::test_select_excludes_unpriced_and_keeps_superseded
+EXIT=1

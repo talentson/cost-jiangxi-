@@ -1,0 +1,20 @@
+﻿FF                                                                       [100%]
+================================== FAILURES ===================================
+______________________ test_report_has_required_sections ______________________
+
+    def test_report_has_required_sections():
+>       from tools.qa.recon.report import render
+E       ModuleNotFoundError: No module named 'tools.qa.recon.report'
+
+tests\test_recon_report.py:10: ModuleNotFoundError
+____________ test_missing_metrics_render_weizhidao_and_gap_parties ____________
+
+    def test_missing_metrics_render_weizhidao_and_gap_parties():
+        """缂哄け鏁板瓧蹇呴』鍐欍€屾湭鍙栧埌銆嶏紱缂哄彛鑺傛瘡鏉￠兘蹇呴』鏈夎矗浠绘柟 + 涓嬩竴姝ュ姩浣溿€?""
+>       from tools.qa.recon.report import render
+E       ModuleNotFoundError: No module named 'tools.qa.recon.report'
+
+tests\test_recon_report.py:18: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_report.py::test_report_has_required_sections - Module...
+FAILED tests/test_recon_report.py::test_missing_metrics_render_weizhidao_and_gap_parties

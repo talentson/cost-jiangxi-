@@ -1,0 +1,14 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: D:\dsh\璁′环杞欢
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collected 46 items
+
+tests\test_recon_env_check.py .......                                    [ 15%]
+tests\test_recon_read_sheets.py .........                                [ 34%]
+tests\test_recon_scan_corpus.py ..........                               [ 56%]
+tests\test_recon_select_corpus.py ..........                             [ 78%]
+tests\test_gbq_xls.py ..........                                         [100%]
+
+============================= 46 passed in 5.15s ==============================

@@ -1,0 +1,76 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: D:\dsh\璁′环杞欢
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collected 10 items
+
+tests\test_recon_select_corpus.py ..F.F.FFF.                             [100%]
+
+================================== FAILURES ===================================
+_____________ test_project_name_strips_extension_and_copy_suffix ______________
+
+    def test_project_name_strips_extension_and_copy_suffix():
+>       from tools.qa.recon.select_corpus import project_name
+E       ImportError: cannot import name 'project_name' from 'tools.qa.recon.select_corpus' (D:\dsh\璁′环杞欢\tools\qa\recon\select_corpus.py)
+
+tests\test_recon_select_corpus.py:46: ImportError
+_________ test_select_round_robins_by_profession_and_fills_other_last _________
+
+    def test_select_round_robins_by_profession_and_fills_other_last():
+        from tools.qa.recon.select_corpus import select
+        books = [
+            _book("寤虹瓚A.xlsx", name="寤虹瓚A"),
+            _book("寤虹瓚B.xlsx", name="寤虹瓚B"),
+            _book("瑁呴グA.xlsx", name="瑁呴グA"),
+            _book("瀹夎A.xlsx", name="瀹夎A"),
+            _book("甯傛斂A.xlsx", name="甯傛斂A"),
+            _book("鏌愬伐绋婣.xlsx", name="鏌愬伐绋婣"),
+        ]
+        got = select(books, limit=20)
+>       assert [x["name"] for x in got] == ["寤虹瓚A", "瑁呴グA", "瀹夎A", "甯傛斂A", "寤虹瓚B", "鏌愬伐绋婣"]
+E       AssertionError: assert ['瀹夎A', '甯傛斂A'...'鏌愬伐绋婣', '瑁呴グA'] == ['寤虹瓚A', '瑁呴グA'...'寤虹瓚B', '鏌愬伐绋婣']
+E         
+E         At index 0 diff: '瀹夎A' != '寤虹瓚A'
+E         Use -v to get more diff
+
+tests\test_recon_select_corpus.py:76: AssertionError
+_________________ test_every_excluded_book_has_exclude_reason _________________
+
+    def test_every_excluded_book_has_exclude_reason():
+>       from tools.qa.recon.select_corpus import evaluate
+E       ImportError: cannot import name 'evaluate' from 'tools.qa.recon.select_corpus' (D:\dsh\璁′环杞欢\tools\qa\recon\select_corpus.py)
+
+tests\test_recon_select_corpus.py:88: ImportError
+__________________ test_sha256_and_book_id_are_reproducible ___________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t4-b/test_sha256_and_book_id_are_re0')
+
+    def test_sha256_and_book_id_are_reproducible(tmp_path):
+        import hashlib
+        from tools.qa.recon.select_corpus import select
+        p = tmp_path / "寤虹瓚A.xlsx"
+        p.write_bytes(b"hello-phase0")
+        want = hashlib.sha256(b"hello-phase0").hexdigest()
+        books = [_book(str(p), name="寤虹瓚A")]
+        got = select(books, limit=20)
+>       assert got[0]["sha256"] == want
+               ^^^^^^^^^^^^^^^^
+E       KeyError: 'sha256'
+
+tests\test_recon_select_corpus.py:118: KeyError
+____________________ test_version_tie_excludes_whole_group ____________________
+
+    def test_version_tie_excludes_whole_group():
+>       from tools.qa.recon.select_corpus import evaluate, select
+E       ImportError: cannot import name 'evaluate' from 'tools.qa.recon.select_corpus' (D:\dsh\璁′环杞欢\tools\qa\recon\select_corpus.py)
+
+tests\test_recon_select_corpus.py:125: ImportError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_select_corpus.py::test_project_name_strips_extension_and_copy_suffix
+FAILED tests/test_recon_select_corpus.py::test_select_round_robins_by_profession_and_fills_other_last
+FAILED tests/test_recon_select_corpus.py::test_every_excluded_book_has_exclude_reason
+FAILED tests/test_recon_select_corpus.py::test_sha256_and_book_id_are_reproducible
+FAILED tests/test_recon_select_corpus.py::test_version_tie_excludes_whole_group
+========================= 5 failed, 5 passed in 0.56s =========================
+EXIT=1

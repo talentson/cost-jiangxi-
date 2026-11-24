@@ -1,0 +1,43 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_________________________ test_classify_two_families __________________________
+
+    def test_classify_two_families():
+>       from tools.qa.recon.scan_corpus import classify
+E       ModuleNotFoundError: No module named 'tools.qa.recon.scan_corpus'
+
+tests\test_recon_scan_corpus.py:21: ModuleNotFoundError
+________________________ test_scan_blocks_and_amounts _________________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t3/test_scan_blocks_and_amounts0')
+
+    def test_scan_blocks_and_amounts(tmp_path):
+>       from tools.qa.recon.scan_corpus import scan_book
+E       ModuleNotFoundError: No module named 'tools.qa.recon.scan_corpus'
+
+tests\test_recon_scan_corpus.py:28: ModuleNotFoundError
+_____________________ test_empty_price_book_is_not_priced _____________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t3/test_empty_price_book_is_not_p0')
+
+    def test_empty_price_book_is_not_priced(tmp_path):
+>       from tools.qa.recon.scan_corpus import scan_book
+E       ModuleNotFoundError: No module named 'tools.qa.recon.scan_corpus'
+
+tests\test_recon_scan_corpus.py:43: ModuleNotFoundError
+____________ test_unreadable_book_records_error_and_does_not_raise ____________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t3/test_unreadable_book_records_e0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000020FE3DEF820>
+
+    def test_unreadable_book_records_error_and_does_not_raise(tmp_path, monkeypatch):
+>       import tools.qa.recon.scan_corpus as sc
+E       ModuleNotFoundError: No module named 'tools.qa.recon.scan_corpus'
+
+tests\test_recon_scan_corpus.py:49: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_scan_corpus.py::test_classify_two_families - ModuleNo...
+FAILED tests/test_recon_scan_corpus.py::test_scan_blocks_and_amounts - Module...
+FAILED tests/test_recon_scan_corpus.py::test_empty_price_book_is_not_priced
+FAILED tests/test_recon_scan_corpus.py::test_unreadable_book_records_error_and_does_not_raise
+EXIT=1

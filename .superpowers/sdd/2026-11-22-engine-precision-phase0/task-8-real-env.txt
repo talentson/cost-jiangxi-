@@ -1,0 +1,21 @@
+﻿python      : 3.13.7
+utf8        : True
+basetemp    : C:\Users\admin\AppData\Local\Temp (writable=True)
+deps        :
+  - openpyxl               OK
+  - xlrd                   OK
+  - onnxruntime            OK
+  - rapidocr_onnxruntime   OK
+  - rapidfuzz              OK
+  - numpy                  OK
+  - PIL                    OK
+  - fastapi                OK
+  - multipart              OK
+  - pytest                 OK
+  - cryptography           OK
+  - lxml                   OK
+  - pymupdf                OK
+blocking    :
+  (鏃?
+warnings    :
+  (鏃?

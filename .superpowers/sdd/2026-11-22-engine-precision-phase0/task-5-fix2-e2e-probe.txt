@@ -1,0 +1,11 @@
+scanned=2 selected=2 rows_written=2
+BOM=False CRLF=False tabs_per_line=[15, 15, 15]
+--- corpus.tsv ---
+book_id	path	sha256	family	profession_block	system_id	system_source	system_confidence	rows	t01_rows	t09_rows	t04_a	t04_total	priced	usable	exclude_reason
+b_装饰工程_e1c36551	C:\Users\admin\AppData\Local\Temp\tmp2wdkfl9y\corpus\b_装饰工程.xlsx	e1c36551f3ed2eb6f32e34f1f426791484c3b3bd0f09b28e527da51e82b33c0a	取费表族	装饰	待核实	未判定（Phase 0 无注释来源）	待核实	1	1	0	12.50	20.00	1	true	
+a_fdfeb3dc	C:\Users\admin\AppData\Local\Temp\tmp2wdkfl9y\corpus\a.xlsx	fdfeb3dc9408a9988508af7853b07d313c6f0b0c6f7b85f7ddc1976e00e0fd71	取费表族	其他	待核实	未判定（Phase 0 无注释来源）	待核实	2	2	0	438.53	500.00	2	true	
+
+keys == COLUMNS: True
+b_装饰工程_e1c36551 | rows_col=1 scan_rows_len=1 | profession_block='装饰' | usable='true' | t04_total='20.00' | priced='1'
+a_fdfeb3dc | rows_col=2 scan_rows_len=2 | profession_block='其他' | usable='true' | t04_total='500.00' | priced='2'
+两跑一致: True

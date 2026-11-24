@@ -1,0 +1,30 @@
+...........F                                                             [100%]
+================================== FAILURES ===================================
+_______________________ test_read_tsv_skips_blank_lines _______________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix2/test_read_tsv_skips_blank_line0')
+
+    def test_read_tsv_skips_blank_lines(tmp_path):
+        """数据行之间的空行 → 默认与 strict 都**跳过**，只返回真正的数据行。
+    
+        `csv.DictReader` 会跳过空行；`csv.reader` 不会——Fix round 1 换成 `csv.reader`
+        后，空行会变成一条「全空 dict」的**伪数据行**。本测试锁住「默认行为不变」。
+        """
+        import pytest
+        from tools.qa.recon.write_manifest import read_tsv
+        p = tmp_path / "corpus.tsv"
+        # 两行数据，中间夹一个物理空行 + 一行「全是空字段」的行
+        p.write_bytes(("\t".join(_LITERAL_HEADER)
+                       + "\nA\tB\n"
+                       + "\n"
+                       + "\t" * 15 + "\n"
+                       + "C\tD\n").encode("utf-8"))
+        default = read_tsv(str(p))
+        strict = read_tsv(str(p), strict=True)
+>       assert len(default) == 2
+E       AssertionError: assert 4 == 2
+E        +  where 4 = len([{'book_id': 'A', 'path': 'B', 'sha256': '', 'family': '', ...}, {'book_id': '', 'path': '', 'sha256': '', 'family': '..._id': '', 'path': '', 'sha256': '', 'family': '', ...}, {'book_id': 'C', 'path': 'D', 'sha256': '', 'family': '', ...}])
+
+tests\test_recon_write_manifest.py:288: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_write_manifest.py::test_read_tsv_skips_blank_lines - ...

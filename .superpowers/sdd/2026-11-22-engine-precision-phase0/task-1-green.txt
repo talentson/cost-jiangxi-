@@ -1,0 +1,8 @@
+...                                                                      [100%]
+=================================== PASSES ====================================
+=========================== short test summary info ===========================
+PASSED tests/test_recon_env_check.py::test_utf8_detected_from_env
+PASSED tests/test_recon_env_check.py::test_deps_report_import_not_just_spec
+PASSED tests/test_recon_env_check.py::test_blocking_only_for_utf8_or_basetemp
+3 passed in 4.26s
+

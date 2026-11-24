@@ -31,6 +31,6 @@ _recon/
 _scanfixture/
 
 
-# sdd scratch
-.superpowers/sdd/
+# sdd scratch (only scratch ignored; progress/receipts tracked)
+.superpowers/sdd/_scratch/
 

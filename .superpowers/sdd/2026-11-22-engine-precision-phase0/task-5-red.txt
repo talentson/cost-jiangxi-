@@ -1,0 +1,23 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+____________________ test_roundtrip_keeps_columns_and_utf8 ____________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5/test_roundtrip_keeps_columns_a0')
+
+    def test_roundtrip_keeps_columns_and_utf8(tmp_path):
+>       from tools.qa.recon.write_manifest import COLUMNS, write_tsv, read_tsv
+E       ModuleNotFoundError: No module named 'tools.qa.recon.write_manifest'
+
+tests\test_recon_write_manifest.py:25: ModuleNotFoundError
+___________ test_rows_column_is_row_count_and_missing_columns_blank ___________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5/test_rows_column_is_row_count_0')
+
+    def test_rows_column_is_row_count_and_missing_columns_blank(tmp_path):
+>       from tools.qa.recon.write_manifest import write_tsv, read_tsv
+E       ModuleNotFoundError: No module named 'tools.qa.recon.write_manifest'
+
+tests\test_recon_write_manifest.py:40: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_write_manifest.py::test_roundtrip_keeps_columns_and_utf8
+FAILED tests/test_recon_write_manifest.py::test_rows_column_is_row_count_and_missing_columns_blank

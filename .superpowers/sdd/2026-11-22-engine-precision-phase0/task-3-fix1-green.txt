@@ -1,0 +1,11 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: D:\dsh\计价软件
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collected 9 items
+
+tests\test_recon_scan_corpus.py .........                                [100%]
+
+============================== 9 passed in 2.47s ==============================
+EXIT=0

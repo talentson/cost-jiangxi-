@@ -1,0 +1,120 @@
+..FF.FF...F                                                              [100%]
+================================== FAILURES ===================================
+__________________ test_system_columns_explicit_when_absent ___________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix/test_system_columns_explicit_w0')
+
+    def test_system_columns_explicit_when_absent(tmp_path):
+        """体系三列全缺 → 显式「未判定」标签，不留空串。"""
+        from tools.qa.recon.write_manifest import write_tsv, read_tsv
+        p = tmp_path / "corpus.tsv"
+        assert write_tsv([{"book_id": "B", "path": "b.xlsx"}], str(p)) == 1
+        got = read_tsv(str(p))[0]
+>       assert got["system_id"] == "待核实"
+E       AssertionError: assert '' == '待核实'
+E         
+E         - 待核实
+
+tests\test_recon_write_manifest.py:101: AssertionError
+______________ test_system_columns_partial_metadata_never_blank _______________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix/test_system_columns_partial_me0')
+
+    def test_system_columns_partial_metadata_never_blank(tmp_path):
+        """有 system_id 但来源/置信度缺 → 未标注 / 待核实；**不得有空串**。"""
+        from tools.qa.recon.write_manifest import write_tsv, read_tsv
+        p = tmp_path / "corpus.tsv"
+        rows = [
+            {"book_id": "A", "path": "a.xlsx", "system_id": "jx-2013-2004"},
+            {"book_id": "B", "path": "b.xlsx", "system_id": "sz2006",
+             "system_source": "注释", "system_confidence": Decimal("0.80")},
+            {"book_id": "C", "path": "c.xlsx", "system_id": "sz2006",
+             "system_source": "人工", "system_confidence": ""},
+        ]
+        assert write_tsv(rows, str(p)) == 3
+        got = read_tsv(str(p))
+        assert got[0]["system_id"] == "jx-2013-2004"
+>       assert got[0]["system_source"] == "未标注"
+E       AssertionError: assert '' == '未标注'
+E         
+E         - 未标注
+
+tests\test_recon_write_manifest.py:120: AssertionError
+__________________________ test_decimal_policy_edges __________________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix/test_decimal_policy_edges0')
+
+    def test_decimal_policy_edges(tmp_path):
+        """Decimal：定点化；科学计数法展开；非有限 → 空串。"""
+        from tools.qa.recon.write_manifest import write_tsv, read_tsv
+        p = tmp_path / "corpus.tsv"
+        rows = [
+            {"book_id": "1", "t04_total": Decimal("1E+2")},
+            {"book_id": "2", "t04_total": Decimal("NaN")},
+            {"book_id": "3", "t04_total": Decimal("Infinity")},
+            {"book_id": "4", "t04_total": Decimal("-Infinity")},
+            {"book_id": "5", "t04_total": Decimal("0.00001")},
+            {"book_id": "6", "t04_total": Decimal("-12.30")},
+        ]
+        assert write_tsv(rows, str(p)) == 6
+        got = read_tsv(str(p))
+        assert got[0]["t04_total"] == "100"
+>       assert got[1]["t04_total"] == ""
+E       AssertionError: assert 'NaN' == ''
+E         
+E         + NaN
+
+tests\test_recon_write_manifest.py:174: AssertionError
+___________________________ test_float_policy_edges ___________________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix/test_float_policy_edges0')
+
+    def test_float_policy_edges(tmp_path):
+        """float：有限 → format(Decimal(str(v)), "f")；非有限 → 空串。
+    
+        口径：**金额字段预期是 Decimal**；float 只是兜底（避免二进制尾数噪声）。
+        """
+        from tools.qa.recon.write_manifest import write_tsv, read_tsv
+        p = tmp_path / "corpus.tsv"
+        rows = [
+            {"book_id": "1", "t04_total": 238.53},
+            {"book_id": "2", "t04_total": 0.1},
+            {"book_id": "3", "t04_total": 1e20},
+            {"book_id": "4", "t04_total": float("nan")},
+            {"book_id": "5", "t04_total": float("inf")},
+            {"book_id": "6", "t04_total": float("-inf")},
+        ]
+        assert write_tsv(rows, str(p)) == 6
+        got = read_tsv(str(p))
+        assert got[0]["t04_total"] == format(Decimal(str(238.53)), "f")
+        assert got[1]["t04_total"] == format(Decimal(str(0.1)), "f")
+        assert got[2]["t04_total"] == format(Decimal(str(1e20)), "f")
+        assert "e" not in got[2]["t04_total"].lower()
+>       assert got[3]["t04_total"] == ""
+E       AssertionError: assert 'nan' == ''
+E         
+E         + nan
+
+tests\test_recon_write_manifest.py:202: AssertionError
+____________________ test_read_tsv_strict_validates_header ____________________
+
+tmp_path = WindowsPath('C:/Users/admin/AppData/Local/Temp/opencode/sdd-t5-fix/test_read_tsv_strict_validates0')
+
+    def test_read_tsv_strict_validates_header(tmp_path):
+        """strict=True 且表头 != COLUMNS → ValueError；默认 strict=False 不抛。"""
+        import pytest
+        from tools.qa.recon.write_manifest import read_tsv
+        p = tmp_path / "bad.tsv"
+        p.write_bytes(("a\tb\n1\t2\n").encode("utf-8"))
+        assert read_tsv(str(p)) == [{"a": "1", "b": "2"}]          # 默认宽松
+        with pytest.raises(ValueError):
+>           read_tsv(str(p), strict=True)
+E           TypeError: read_tsv() got an unexpected keyword argument 'strict'
+
+tests\test_recon_write_manifest.py:260: TypeError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_write_manifest.py::test_system_columns_explicit_when_absent
+FAILED tests/test_recon_write_manifest.py::test_system_columns_partial_metadata_never_blank
+FAILED tests/test_recon_write_manifest.py::test_decimal_policy_edges - Assert...
+FAILED tests/test_recon_write_manifest.py::test_float_policy_edges - Assertio...
+FAILED tests/test_recon_write_manifest.py::test_read_tsv_strict_validates_header

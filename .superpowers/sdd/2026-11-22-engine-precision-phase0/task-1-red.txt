@@ -1,0 +1,27 @@
+FFF                                                                      [100%]
+================================== FAILURES ===================================
+_________________________ test_utf8_detected_from_env _________________________
+
+    def test_utf8_detected_from_env():
+>       from tools.qa.recon.env_check import check
+E       ModuleNotFoundError: No module named 'tools.qa.recon'
+
+tests\test_recon_env_check.py:13: ModuleNotFoundError
+____________________ test_deps_report_import_not_just_spec ____________________
+
+    def test_deps_report_import_not_just_spec():
+>       from tools.qa.recon.env_check import check
+E       ModuleNotFoundError: No module named 'tools.qa.recon'
+
+tests\test_recon_env_check.py:21: ModuleNotFoundError
+___________________ test_blocking_only_for_utf8_or_basetemp ___________________
+
+    def test_blocking_only_for_utf8_or_basetemp():
+>       from tools.qa.recon.env_check import check
+E       ModuleNotFoundError: No module named 'tools.qa.recon'
+
+tests\test_recon_env_check.py:31: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_recon_env_check.py::test_utf8_detected_from_env - ModuleNot...
+FAILED tests/test_recon_env_check.py::test_deps_report_import_not_just_spec
+FAILED tests/test_recon_env_check.py::test_blocking_only_for_utf8_or_basetemp

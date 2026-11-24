@@ -1,0 +1,10 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: D:\dsh\璁′环杞欢
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collected 10 items
+
+tests\test_recon_select_corpus.py ..........                             [100%]
+
+============================= 10 passed in 0.37s ==============================
