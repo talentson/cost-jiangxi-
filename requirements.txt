@@ -1,0 +1,18 @@
+# 运行时依赖（2026-11-24 锁定；以 Python 3.12 为准）
+# 版本取自当前可用的 Python 3.13 环境实测，安装到 3.12 后由 requirements.lock 固化。
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+jinja2>=3.1,<4
+openpyxl==3.1.5
+xlrd==2.0.2
+rapidfuzz==3.14.6
+numpy==2.3.5
+onnxruntime==1.30.0
+rapidocr-onnxruntime==1.2.3
+pymupdf==1.28.2
+lxml==6.1.3
+pillow==12.3.0
+python-docx==1.2.0
+psutil==7.2.2
+cryptography==50.0.2
