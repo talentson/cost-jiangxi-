@@ -131,6 +131,15 @@ rows, t01_rows, t09_rows, t04_a, t04_total, priced, usable, exclude_reason
 满足者为 `comparable`；不满足者按 `MISSING / CALIBER / DATA` 分类并逐条列出。
 **已确认：本轮只测量，不补换算/借价引擎**；带「换」、借价、补充定额的行一律记 `CALIBER`，
 不判 BUG。Phase 1 不对这些行做金额红绿判断。
+
+> 2026-11-23 Phase 1 Task 1 口径补充（`comparable` 内分桶）：DATA 判据为**相对基价差**
+> `|diff/qty|/base <= 0.001`（源件有效基价 `source/qty` 与库内基价 `base` 相对差 ≤0.1%），
+> 旧「≤2 分/单位」绝对阈值作废。理由：源件基价与库内基价相对差 ≤0.1% 归 DATA；
+> 9 条原 BUG 经逐条核实为源件基价差 0.28–1.03 元/定额单位（相对 ≤0.0075%），属此类。
+> 「换」行不再静默丢弃：显式入表记 CALIBER（base/calc/diff 留空，Phase 2 按换算规则重算），
+> 计数单列 `huan`，与 comparable 五桶分开。
+> `calc = base*qty` 由本地算术得出，本任务未调用引擎；BUG=0 不代表引擎无错。
+
 Gate：`comparable` 行中 ≥95% 金额差 ≤0.01；**同时报告 comparable 占全部有价行的比例**。
 原始命中率只作指标，不作红绿线。
 
