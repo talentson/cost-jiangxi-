@@ -32,9 +32,16 @@ def main() -> int:
         "SELECT DISTINCT 清单编码, 名称 FROM gbq_project_boq WHERE trim(ifnull(清单编码,''))<>''"
     ).fetchall()
     con.close()
+    FEE_WORDS = ("安全文明施工", "临时设施", "夜间施工", "二次搬运", "冬雨季", "已完工程保护",
+                 "赶工", "检验试验", "工程定位", "特殊地区")
+    REAL_WORDS = ("签证", "暂估", "认价", "索赔", "零星")
     gaps = []
     for code, name in bills:
         if str(code).startswith("0413"):
+            continue
+        if any(w in (name or "") for w in FEE_WORDS) or any(w in (name or "") for w in REAL_WORDS):
+            continue
+        if "B" in str(code) and not str(code)[:2] in ("AB", "BB"):
             continue
         if plans_for(code, limit_sources=1):
             continue
