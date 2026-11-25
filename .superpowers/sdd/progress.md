@@ -1,7 +1,7 @@
 # SDD progress（接续卡）
 
-更新时间：2026-11-25 09:20
-HEAD：以 `git log -1` 为准（本卡证据基线 `7a35361`）
+更新时间：2026-11-25 11:30
+HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
 规则：每轮开始读本文件；每轮结束更新「当前阶段 / 下一动作 / 阻塞 / 证据」；阶段未复盘不进下一阶段。
 本文件已入库（Q24，`434ef1e`）；仅 `.superpowers/sdd/_scratch/` 忽略。
 
@@ -11,7 +11,32 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `7a35361`）
 - Phase 0：完成（`PHASE0_GATE=PASS`，20 本语料，M1/M3 基线）。
 - Phase 1：完成（`phase1_report.md`：644 行、445 可比、273 HIT、172 非 HIT、BUG 0）。
 - P2：**未开工**。换算仍 `BLOCKED=CONV_SOURCE`。
-- **P0：未通过复盘门**。P0-1/P0-2/P0-3/P0-4/P0-6 已执行；全量测试 2 项失败，P0 门不通过。
+- **P0：未通过复盘门**。P0-1/P0-2/P0-3/P0-5 完成；P0-4 代码/脚本已落地但全量 2 项失败；P0-6 只出清单，未清理。
+- **11-25 复盘已完成**：`.superpowers/memory/2026-11-25-复盘与落地计划.md`；新增 Q27–Q33 待裁决。
+- **计划 v1 仍为草案**；v2 见 `docs/superpowers/plans/2026-11-25-落地执行计划-v2.md`（待批准）。
+
+## 11-25 本轮实测（P0-4b 根因）
+
+- 单独复现：`tests/test_app_api.py::test_pipeline_creates_xlsx_ods_pdf` 仍失败，实际仅 `{'.xlsx'}`。
+- 根因：`app/service.py` 调用 `soffice.exe`，未隔离 profile、未检查返回码、未校验产物；GUI 启动器提前返回。
+- 已验证修复路径：`soffice.com` + `-env:UserInstallation=file:///...` + `--norestore --nologo --nodefault`，
+  手工转换 `EXIT=0` 并产出 45,751 字节 `.ods`。**未改代码，等 Q27 授权。**
+- 工作树 22 项（13 M + 9 ??），未提交；清理清单 434 = keep 8 / review 218 / trash 208（约 1.45 GB）。
+
+## 11-25 用户裁决与 P0-4b 执行
+
+- Q27：**批准按 TDD 修 P0-4b**；Q28：**本周给 1 份真实工程 + 1 名复核人**；
+  Q29：**本地 Web 编制台，第一用户=造价员**；Q30：**四项口径由用户本人裁决**；
+  Q31/Q32：**清理 `out/` + 逐项提交 A 类**；Q33 按 P0-1 冻结执行。
+- 新发现根因（第二层）：Python 启动的 soffice 卡在 `VCL ImplGetDefaultWindow`，因为子进程默认写系统
+  TEMP/AppData，而当前环境只允许写工作区；只隔离 profile 不够，必须同时收拢
+  `TEMP/TMP/HOME/USERPROFILE/APPDATA/LOCALAPPDATA`。
+- 已实现：`app/soffice_convert.py`（`find_soffice` / `convert` / `SofficeError`）；`app/service.py` 的
+  `pipeline` 与 `audit_export_formats` 改调 `convert`，删除静默跳过。
+- 证据：`tests/test_soffice_convert.py` **6 passed**（`out/qa/p0_4b_green3.txt`）；
+  两个原失败 API 用例 **2 passed**（`out/qa/p0_4b_api_green.txt`）。
+- 全量：`773 passed, 2 skipped, 3 warnings in 1226.88s`，`TESTS=PASS`（`out/qa/p0_4b_full2_20261125.txt`）。
+- **P0-4b 完成，测试门禁绿**；P0-2/P0-3/P0-4 待收口。
 
 ## 11-24 基线（历史，已被 Q18 部分取代）
 
@@ -63,29 +88,35 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `7a35361`）
   标为 trash 的合计 **1,454,747,325 字节 / 2,253 个文件**。
 - 只生成清单，**未删除、未移动任何文件**。
 
-## 下一动作（P0 门未过，不进 P1）
+## 下一动作（P0-4b 已过测试门，P0 收口中）
 
-1. 等用户裁决：是否为 LibreOffice ODS/PDF 导出做 P0-4b 修复（改 `app/service.py`，属产品代码变更）。
-2. 若批准：先写失败测试（转换失败要报错/必须产出文件），再改调用（隔离 profile、校验产物、失败显式报错），
-   重跑全量；`TESTS=PASS` 后才算 P0-4 完成。
-3. 若不批准：P0 门保持不通过，记录为已知环境缺陷，不进入 P1。
-4. P0-6 清单已出；是否按清单移 `out/_trash` 需用户另行批准（本轮不删）。
+1. 提交 A1–A3（P0-4b 代码/测试）与 A4–A7（复盘/计划/调研/接续卡），具名 `git add`，见 `out/qa/commit_plan_20261125.md`。
+2. P0-2：测试分层（fast/core/full），先加 marker 与 `test.ps1 -Tier`，测 fast <60s、core <5min。
+3. P0-3：按 Q31 执行 `scripts/cleanup_out.ps1`（先 `-WhatIf`，再移 `out/_trash/20261125/`，不直删）。
+4. P0-4：提交边界定稿；B/C 类不动；`git status` 每项有归属。
+5. P0 复盘门通过后，等 Q28 真实工程到位，启动 P1；门未过不进 P1。
 
 ## 阻塞
 
 - **P0 门**：全量 2 项 LibreOffice 导出失败（见上），未通过。
+- **修复授权**：Q27 未决，不能改 `app/service.py`。
 - 真实工程 + 造价员复核：未提供（Q20）→ L-1/L-2 无法成立。
 - 业务口径：舍入位置、2024 出件、下浮范围、价差是否进基数（Q15/Q21 裁决人未定）。
+- 产品形态/第一用户：Q22 未定 → P3 无法定范围。
 - 数据侧：594 行缺码映射、可 join 换算表、20 本体系标注、2017 带价书。
 - 外部能力：GBQ4/6/7、GSH6、sjms 工程文件直读。
-- 协作：工作树仍有 B/C 类未归属改动；单席写域未落成文件级租约。
+- 协作：工作树 22 项未归属；单席写域未落成文件级租约。
 
 ## 上次证据
 
 - 全量：`2 failed, 765 passed, 2 skipped in 1132.37s`；失败项见 P0-4 回执。
+- 11-25 单测复现：`FAILED tests/test_app_api.py::test_pipeline_creates_xlsx_ods_pdf`，实际 `{'.xlsx'}`；
+  证据 `out/qa/probe_ods2_20261125.txt`。
+- 11-25 手工修复验证：`soffice.com` + 独立 profile → `EXIT=0`，`out/qa/soffice_probe3/*.ods` 45,751 字节。
 - 核心：`33 passed in 14.21s`；OCR：`3 passed in 1.68s`；`--collect-only` 退出 0；`pip check` 无破损。
 - P0-6：`out/qa/cleanup_candidates_20261125.tsv`（434 / 8 / 218 / 208）。
-- Git：P0-4 `7a35361`；此前 `1b53354` / `32de818` / `5de6100` / `5e21faa` / `434ef1e` / `ce5c993` / `0fa30ee`。
+- Git：HEAD `2c9d326`；P0-4 `7a35361`；此前 `1b53354` / `32de818` / `5de6100` / `5e21faa` / `434ef1e` / `ce5c993` / `0fa30ee`。
+- 11-25 复盘：`.superpowers/memory/2026-11-25-复盘与落地计划.md`；计划 v2：`docs/superpowers/plans/2026-11-25-落地执行计划-v2.md`。
 
 ## 历史（已被取代，仅留档）
 
