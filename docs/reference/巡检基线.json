@@ -1,9 +1,9 @@
 {
-  "production": 44653,
-  "priced": 32463,
-  "candidates": 34964,
-  "quarantined": 33073,
+  "production": 43203,
+  "priced": 32960,
+  "candidates": 35708,
+  "quarantined": 34523,
   "consum_full": 15047,
   "priceable": 20383,
-  "price_ratio": 0.727
+  "price_ratio": 0.763
 }

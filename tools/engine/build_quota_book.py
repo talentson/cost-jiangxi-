@@ -47,16 +47,33 @@ OCR_BOOKS = {"市政", "安装", "房建", "园林2023", "园林", "机械台班
 UNIT_OK = re.compile(
     r"^((?:10|100|1000)?(?:m2|m3|m|㎡|m²|m³|km|t|kg|个|座|处|套|台|组|根|株|棵|只|条|块|樘|次|项|元|丛))")
 PRICE_PREFIX = re.compile(r"^(价|费|合价|单价|金额|定额编号|定额号)[\s:：]*")
-TAIL_JUNK = re.compile(r"[\s.。·]+$")
+TAIL_JUNK = re.compile(r"[\s.。·\"''\u2018\u2019\u201c\u201d]+$")
 
 
 TAIL_UNIT = re.compile(r"(个|台|套|组|根|条|块|樘|座|处|株|棵|m2|m3|m|t|kg|组|对|副|只)$", re.I)
 
 
+LEAD_JUNK = re.compile(r"^[^\u4e00-\u9fffA-Za-z0-9]+")
+# 旧库名称开头的 OCR 垃圾字（实测高频，剥掉不影响语义）
+JUNK_HEADS = "丶佞僰嚅葮酊抷坂凶舍嗗嘧"
+
+
 def repair(name: str) -> str:
-    """温和修复：去掉价格表头前缀、尾部标点与重复粘连的单位（如「个个」「m3m3」）。"""
-    n = PRICE_PREFIX.sub("", (name or "").strip())
+    """温和修复：去价格表头前缀、首尾标点、重复粘连单位、「台班」尾巴。"""
+    n = LEAD_JUNK.sub("", (name or "").strip())
+    k = 0
+    while k < 2 and len(n) > 6 and n[0] in JUNK_HEADS:
+        rest = n[1:]
+        if len(re.findall(r"[\u4e00-\u9fff]", rest)) >= 4:
+            n = rest
+            k += 1
+        else:
+            break
+    n = LEAD_JUNK.sub("", n)
+    n = PRICE_PREFIX.sub("", n)
     n = TAIL_JUNK.sub("", n)
+    if n.endswith("台班"):                  # 台班单价表里没有这个尾巴
+        n = n[:-2].strip()
     for _ in range(2):                     # 最多剥两段，避免把正常尾字吃掉
         m = TAIL_UNIT.search(n)
         if not m:
