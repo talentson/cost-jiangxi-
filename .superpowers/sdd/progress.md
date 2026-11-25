@@ -37,7 +37,8 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
   两个原失败 API 用例 **2 passed**（`out/qa/p0_4b_api_green.txt`）。
 - 全量：`773 passed, 2 skipped, 3 warnings in 1226.88s`，`TESTS=PASS`（`out/qa/p0_4b_full2_20261125.txt`）。
 - **P0-4b 完成，测试门禁绿**；P0-2 已完成（fast 20s / core 667s / full 1226s）；
-  P0-3 已完成（moved 207 / 434→59 / core 648s PASS）；P0-4 提交边界待收口。
+  P0-3 已完成（moved 207 / 434→59 / core 648s PASS / full 1212s PASS）；P0-4 提交边界已定稿。
+- **P0 复盘门：通过**（full `775 passed / 2 skipped / TESTS=PASS`；工作树剩余均为 B/C 类并有归属）。
 
 ## 11-24 基线（历史，已被 Q18 部分取代）
 
@@ -89,13 +90,13 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
   标为 trash 的合计 **1,454,747,325 字节 / 2,253 个文件**。
 - 只生成清单，**未删除、未移动任何文件**。
 
-## 下一动作（P0-4b 已过测试门，P0 收口中）
+## 下一动作（P0 门已过，准备 P1）
 
-1. 提交 A1–A3（P0-4b 代码/测试）与 A4–A7（复盘/计划/调研/接续卡），具名 `git add`，见 `out/qa/commit_plan_20261125.md`。
-2. P0-2：测试分层（fast/core/full），先加 marker 与 `test.ps1 -Tier`，测 fast <60s、core <5min。
-3. P0-3：按 Q31 执行 `scripts/cleanup_out.ps1`（先 `-WhatIf`，再移 `out/_trash/20261125/`，不直删）。
-4. P0-4：提交边界定稿；B/C 类不动；`git status` 每项有归属。
-5. P0 复盘门通过后，等 Q28 真实工程到位，启动 P1；门未过不进 P1。
+1. 等 Q28：本周内的 1 份真实工程 + 1 名造价员复核人；到位后按 P1-1/P1-2 启动。
+2. 真实工程未到前，只做 P2 的只读盘点：594 缺码分类、L2 桶闭合（不动引擎计价逻辑）。
+3. 真实工程到位后：端到端首跑 → 表-04/08/09/13 回表 → 差异归因 → 用户裁决四项口径。
+4. 不新增功能、不扩语料；2024 不出审定件；加密容器不伪造解析。
+5. 每轮开始读本卡，结束更新；P1 未复盘不进 P2。
 
 ## 阻塞
 
@@ -118,6 +119,9 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
 - P0-6：`out/qa/cleanup_candidates_20261125.tsv`（434 / 8 / 218 / 208）。
 - Git：HEAD `2c9d326`；P0-4 `7a35361`；此前 `1b53354` / `32de818` / `5de6100` / `5e21faa` / `434ef1e` / `ce5c993` / `0fa30ee`。
 - 11-25 复盘：`.superpowers/memory/2026-11-25-复盘与落地计划.md`；计划 v2：`docs/superpowers/plans/2026-11-25-落地执行计划-v2.md`。
+- 11-25 分层：fast `72 passed / 16.92s`；core `754 passed / 662.93s`；full `773 passed / 1226.88s`；清理后 full `775 passed / 1212.13s`。
+- 11-25 清理：`CLEANUP=PASS moved=207 skipped=1`；`out/` 顶层 434 → 59；manifest `out/qa/cleanup_manifest_20261125.tsv`。
+- 11-25 提交：`854c673` / `7e68017` / `37587dc` / `1f1052e` / `579d13c`。
 
 ## 历史（已被取代，仅留档）
 
