@@ -18,6 +18,7 @@ from tools.engine.fee_trace import fee_trace as _fee_trace
 import glob
 from tools.engine.plan_price import plans_for
 from tools.engine.quota_suggest import suggest as _suggest
+from app.soffice_convert import convert as _convert_office
 
 D = Decimal
 ROOT = os.environ.get("PRICING_ROOT", os.path.join(os.path.dirname(os.path.dirname(
@@ -263,17 +264,13 @@ def check_summary(pid: str) -> dict:
 
 
 def audit_export_formats(send_id: str, audit_id: str, formats: tuple[str, ...] = ("xlsx",)) -> dict:
-    """审减表：xlsx 必出，另可按需转 ods/pdf。"""
+    """审减表：xlsx 必出，另可按需转 ods/pdf；转换失败显式报错，不静默缺件。"""
     xlsx = export_audit_xlsx(os.path.join(ROOT, send_id), os.path.join(ROOT, audit_id))
     outs = [xlsx]
     for fmt in ("ods", "pdf"):
         if fmt not in formats:
             continue
-        subprocess.run([SOFFICE, "--headless", "--convert-to", fmt, "--outdir",
-                        os.path.dirname(xlsx), xlsx], capture_output=True, timeout=180)
-        cand = os.path.splitext(xlsx)[0] + "." + fmt
-        if os.path.isfile(cand):
-            outs.append(cand)
+        outs.append(_convert_office(xlsx, fmt, os.path.dirname(xlsx)))
     return {"files": outs}
 
 
@@ -350,23 +347,15 @@ def import_boq(upload_bytes: bytes, filename: str, name: str) -> dict:
     return out
 
 
-SOFFICE = r"C:\Program Files\LibreOffice\program\soffice.exe"
-
-
 def pipeline(pid: str, profession: str = "建筑工程", formats: tuple[str, ...] = ("xlsx",)) -> dict:
-    """一键：取费 → 导出包 → 可选转 ods/pdf，返回总造价与产物路径。"""
+    """一键：取费 → 导出包 → 可选转 ods/pdf；转换失败显式报错，不静默缺件。"""
     d = os.path.join(ROOT, pid)
     trace = _fee_trace(d, profession)
     xlsx = export_pack(d, profession=profession)
     outs = [xlsx]
-    if any(f in formats for f in ("ods", "pdf")):
-        for fmt in ("ods", "pdf"):
-            if fmt not in formats:
-                continue
-            subprocess.run([SOFFICE, "--headless", "--convert-to", fmt, "--outdir",
-                            os.path.dirname(xlsx), xlsx], capture_output=True, timeout=180)
-            cand = os.path.splitext(xlsx)[0] + "." + fmt
-            if os.path.isfile(cand):
-                outs.append(cand)
+    for fmt in ("ods", "pdf"):
+        if fmt not in formats:
+            continue
+        outs.append(_convert_office(xlsx, fmt, os.path.dirname(xlsx)))
     return {"project": pid, "total": trace["total"], "balanced": trace["balanced"],
             "files": outs}
