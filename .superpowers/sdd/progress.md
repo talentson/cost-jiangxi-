@@ -36,7 +36,8 @@ HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
 - 证据：`tests/test_soffice_convert.py` **6 passed**（`out/qa/p0_4b_green3.txt`）；
   两个原失败 API 用例 **2 passed**（`out/qa/p0_4b_api_green.txt`）。
 - 全量：`773 passed, 2 skipped, 3 warnings in 1226.88s`，`TESTS=PASS`（`out/qa/p0_4b_full2_20261125.txt`）。
-- **P0-4b 完成，测试门禁绿**；P0-2/P0-3/P0-4 待收口。
+- **P0-4b 完成，测试门禁绿**；P0-2 已完成（fast 20s / core 667s / full 1226s）；
+  P0-3 已完成（moved 207 / 434→59 / core 648s PASS）；P0-4 提交边界待收口。
 
 ## 11-24 基线（历史，已被 Q18 部分取代）
 
