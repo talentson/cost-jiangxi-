@@ -15,6 +15,10 @@ ignore = ["E501", "B008"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "integration: 需要外部程序（LibreOffice/OCR）或真实大样本",
+    "slow: 单文件/单组超过约 5 秒，默认不进 fast 层",
+]
 
 [tool.coverage.run]
 source = ["tools/engine"]

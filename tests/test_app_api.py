@@ -15,6 +15,9 @@ from app.main import app  # noqa: E402
 DEMO = "proj2017_demo"
 c = TestClient(app)
 
+# 含 LibreOffice 导出与端到端接口，默认不进 fast/core 层；交付门禁 full 仍会跑。
+pytestmark = pytest.mark.integration
+
 
 def _skip_if_missing():
     if not (ROOT / "out" / DEMO / "project.db").is_file():
