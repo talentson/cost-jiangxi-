@@ -105,7 +105,7 @@ def export_pack(project_dir: str, out_path: str | None = None,
     try:
         from tools.engine.quota_suggest import suggest as _sug
         gap_ws = wb.create_sheet("缺口说明")
-        gap_ws.append(["清单编码", "名称", "单位", "工程量", "说明"])
+        gap_ws.append(["清单编码", "名称", "单位", "工程量", "说明", "建议查册"])
         n_gap = 0
         for b in bills:
             if str(b["code"]).startswith("0413"):
@@ -117,7 +117,18 @@ def export_pack(project_dir: str, out_path: str | None = None,
                 continue
             why = ("有候选但定额无基价，需补价" if any(c.score >= 50 for c in cand)
                    else "现有全部定额库均无 ≥50 分候选，需人工套用或补充定额")
-            gap_ws.append([b["code"], b["name"], b["unit"], b["qty"], why])
+            vol_hint = {"0401": "市政2017 第一册 土石方", "0402": "市政2017 第二册 道路",
+                        "0403": "市政2017 第三册 桥涵", "0404": "市政2017 第四册 隧道",
+                        "0405": "市政2017 第五册 管网", "0406": "市政2017 第六册 水处理",
+                        "0407": "市政2017 第七册 生活垃圾", "0408": "市政2017 第八册 路灯",
+                        "0409": "市政2017 第九册 钢筋", "0410": "市政2017 第十册 拆除",
+                        "0411": "市政2017 第十一册 措施", "01": "房建与装饰(2017)",
+                        "02": "房建与装饰(2017)", "03": "通用安装(2017)",
+                        "05": "园林绿化(2023)", "08": "通用安装(2017)"}.get(
+                str(b["code"])[:4], {"01": "房建与装饰(2017)", "02": "房建与装饰(2017)",
+                                     "03": "通用安装(2017)", "05": "园林绿化(2023)"}.get(
+                    str(b["code"])[:2], "—"))
+            gap_ws.append([b["code"], b["name"], b["unit"], b["qty"], why, vol_hint])
             n_gap += 1
         if n_gap == 0:
             gap_ws.append(["—", "本工程无缺口", "", "", ""])

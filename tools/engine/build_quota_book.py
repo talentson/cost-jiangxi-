@@ -50,10 +50,22 @@ PRICE_PREFIX = re.compile(r"^(价|费|合价|单价|金额|定额编号|定额�
 TAIL_JUNK = re.compile(r"[\s.。·]+$")
 
 
+TAIL_UNIT = re.compile(r"(个|台|套|组|根|条|块|樘|座|处|株|棵|m2|m3|m|t|kg|组|对|副|只)$", re.I)
+
+
 def repair(name: str) -> str:
-    """温和修复：去掉价格列表头前缀与尾部标点（不改变语义）。"""
+    """温和修复：去掉价格表头前缀、尾部标点与重复粘连的单位（如「个个」「m3m3」）。"""
     n = PRICE_PREFIX.sub("", (name or "").strip())
-    return TAIL_JUNK.sub("", n)
+    n = TAIL_JUNK.sub("", n)
+    for _ in range(2):                     # 最多剥两段，避免把正常尾字吃掉
+        m = TAIL_UNIT.search(n)
+        if not m:
+            break
+        cand = n[:m.start()].strip()
+        if len(re.findall(r"[\u4e00-\u9fff]", cand)) < 4:
+            break
+        n = cand
+    return n
 
 
 def ok(row: tuple[str, str, str, str, str]) -> bool:
