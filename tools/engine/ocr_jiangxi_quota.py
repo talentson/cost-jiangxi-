@@ -10,15 +10,42 @@
 from __future__ import annotations
 
 import glob
+import importlib.util
 import io
 import json
 import os
 import re
 import sqlite3
 import sys
+from pathlib import Path
 
-sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
-sys.path.insert(0, r"D:/dsh/计价软件")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+
+def _runtime_installed(name: str = "onnxruntime") -> bool:
+    """site-packages 里是否已有可用的二进制包（排除 _pylibs2 自身）。"""
+    try:
+        spec = importlib.util.find_spec(name)
+    except (ImportError, ValueError):
+        return False
+    origin = getattr(spec, "origin", "") or ""
+    return spec is not None and "_pylibs2" not in origin
+
+
+def _legacy_inject_path(py_version, runtime_available: bool, root):
+    """_pylibs2 只在 cp312 且 site-packages 无运行时作后备；不 insert。"""
+    if tuple(py_version[:2]) != (3, 12):
+        return None
+    if runtime_available:
+        return None
+    legacy = Path(root) / "_pylibs2"
+    return legacy if legacy.is_dir() else None
+
+
+_LEGACY = _legacy_inject_path(sys.version_info, _runtime_installed(), ROOT)
+if _LEGACY is not None:
+    sys.path.append(str(_LEGACY))
 sys.stdout.reconfigure(encoding="utf-8")
 
 import numpy as np          # noqa: E402

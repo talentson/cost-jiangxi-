@@ -39,3 +39,11 @@ def test_parse_page_pairs_codes_with_names_and_unit():
 
 def test_parse_page_without_codes_returns_empty():
     assert oq.parse_page([item("工作内容：挖土", 300, 200)]) == []
+
+
+def test_legacy_injection_is_cp_tag_aware():
+    legacy = ROOT / "_pylibs2"
+    assert oq._legacy_inject_path((3, 12), False, ROOT) == legacy
+    assert oq._legacy_inject_path((3, 13), False, ROOT) is None
+    assert oq._legacy_inject_path((3, 12), True, ROOT) is None
+    assert oq._legacy_inject_path((3, 12), False, ROOT / "missing") is None
