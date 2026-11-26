@@ -233,6 +233,77 @@ CHAPTER = {"0101": "土石方工程", "0102": "地基处理与边坡支护", "01
            "0501": "绿化工程", "0502": "园路园桥假山", "0503": "园林景观工程"}
 
 
+OTHER_DEFAULT = [
+    ("一", "暂列金额", 0.0, "招标文件规定（一般按分部分项 10%~15%）"),
+    ("二", "暂估价", 0.0, "材料暂估价 + 专业工程暂估价"),
+    ("三", "计日工", 0.0, "人工/材料/机械按实计取"),
+    ("四", "总承包服务费", 0.0, "按分包工程造价 1.5%~3%"),
+]
+
+
+def init_other(pid: str) -> dict:
+    """按 GBQ4 默认模板初始化其他项目（幂等）。"""
+    import sqlite3 as _sq
+    con = _sq.connect(_db(pid))
+    try:
+        con.execute("""CREATE TABLE IF NOT EXISTS other_item(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, seq TEXT, name TEXT,
+            amount REAL, src TEXT)""")
+        n = con.execute("SELECT COUNT(*) FROM other_item").fetchone()[0]
+        if n == 0:
+            con.executemany("INSERT INTO other_item(seq, name, amount, src) VALUES (?,?,?,?)",
+                            [(s_, nm, amt, "默认模板") for s_, nm, amt, _ in OTHER_DEFAULT])
+            con.commit()
+    finally:
+        con.close()
+    return other_items(pid)
+
+
+def save_other(pid: str, rows: list[dict]) -> dict:
+    """保存其他项目金额（按 seq 更新）。"""
+    import sqlite3 as _sq
+    con = _sq.connect(_db(pid))
+    try:
+        for r in rows:
+            con.execute("UPDATE other_item SET amount=? WHERE seq=?",
+                        (float(r.get("amount") or 0), str(r.get("seq") or "")))
+        con.commit()
+    finally:
+        con.close()
+    return other_items(pid)
+
+
+def other_items(pid: str) -> dict:
+    import sqlite3 as _sq
+    con = _sq.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    con.row_factory = _sq.Row
+    try:
+        items = [{"seq": r["seq"], "name": r["name"], "amount": r["amount"], "src": r["src"]}
+                 for r in con.execute("SELECT seq, name, amount, src FROM other_item ORDER BY id")]
+    except _sq.OperationalError:
+        items = []
+    finally:
+        con.close()
+    return {"items": items, "total": round(sum(i["amount"] or 0 for i in items), 2)}
+
+
+def indicators(pid: str, area: float = 0.0) -> dict:
+    """造价指标：按章汇总、占比、单方造价（面积由调用方给）。"""
+    tree = project_tree(pid)
+    rows = []
+    total = 0.0
+    for ch in tree["chapters"]:
+        amt = sum(float(b.get("amount") or 0) for b in ch["items"])
+        total += amt
+        rows.append({"chapter": ch["chapter"], "code": ch["code"],
+                     "bills": len(ch["items"]), "amount": round(amt, 2)})
+    for r in rows:
+        r["ratio"] = round(r["amount"] / total, 4) if total else 0
+    rows.sort(key=lambda r: -r["amount"])
+    return {"total": round(total, 2), "rows": rows,
+            "area": area, "unit_cost": round(total / area, 2) if area else None}
+
+
 def project_tree(pid: str) -> dict:
     """分部分项树：工程 → 章 → 清单 → 已采用子目。"""
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)

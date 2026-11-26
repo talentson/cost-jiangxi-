@@ -261,3 +261,19 @@ def test_measure_items_have_amount():
     assert isinstance(m["items"], list)
     for it in m["items"][:3]:
         assert "name" in it and "amount" in it
+
+
+def test_indicators_unit_cost():
+    d = c.get(f"/api/projects/{DEMO}/indicators?area=10000").json()
+    assert d["total"] > 0
+    assert abs(d["unit_cost"] - d["total"] / 10000) < 0.01
+    assert abs(sum(r["ratio"] for r in d["rows"]) - 1) < 0.05
+
+
+def test_other_init_and_save():
+    pid = DEMO
+    r = c.post(f"/api/projects/{pid}/other/init").json()
+    assert len(r["items"]) >= 4
+    c.put(f"/api/projects/{pid}/other", json=[{"seq": "一", "amount": 1000}])
+    r2 = c.get(f"/api/projects/{pid}/other").json()
+    assert r2["total"] >= 1000

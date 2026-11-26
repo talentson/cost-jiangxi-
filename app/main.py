@@ -198,6 +198,14 @@ def api_project_profile(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/api/projects/{pid}/indicators")
+def api_indicators(pid: str, area: float = 0.0):
+    try:
+        return service.indicators(pid, area)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/tree")
 def api_tree(pid: str):
     try:
@@ -222,6 +230,22 @@ def api_measure(pid: str):
     finally:
         con.close()
     return {"items": items, "note": "措施费按费用定额费率计取；单价措施按定额另行组价"}
+
+
+@app.post("/api/projects/{pid}/other/init")
+def api_other_init(pid: str):
+    try:
+        return service.init_other(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.put("/api/projects/{pid}/other")
+def api_other_save(pid: str, rows: list[dict]):
+    try:
+        return service.save_other(pid, rows)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/projects/{pid}/other")

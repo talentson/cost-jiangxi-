@@ -75,6 +75,7 @@
     <div class="grp">费用与报表</div>
     <a href="#" data-tab="fee">取费程序</a>
     <a href="#" data-tab="report">报表</a>
+    <a href="#" data-tab="index">造价指标</a>
     <a href="#" data-tab="quality">数据质量</a>
   </aside>
   <main>
@@ -113,8 +114,12 @@
 
     <section id="tab-other" hidden>
       <div class="card"><h3>其他项目</h3>
-        <p class="muted">暂列金额、暂估价、计日工、总承包服务费。</p>
-        <table id="other"><thead><tr><th>名称</th><th>金额</th><th>说明</th></tr></thead><tbody></tbody></table>
+        <div class="row" style="margin-bottom:8px">
+          <button class="btn" id="btn-other-init">初始化默认项</button>
+          <button class="btn primary" id="btn-other-save">保存金额</button>
+          <span class="muted" id="othertotal"></span>
+        </div>
+        <table id="other"><thead><tr><th style="width:50px">序号</th><th>名称</th><th style="width:160px">金额</th><th>说明</th></tr></thead><tbody></tbody></table>
       </div>
     </section>
 
@@ -152,6 +157,17 @@
       </div>
     </section>
 
+    <section id="tab-index" hidden>
+      <div class="card"><h3>造价指标</h3>
+        <div class="row" style="margin-bottom:8px">
+          <input id="area" class="btn" style="width:160px" placeholder="建筑面积（㎡）"/>
+          <button class="btn primary" id="btn-ind">计算</button>
+          <span class="muted" id="indsum"></span>
+        </div>
+        <table id="ind"><thead><tr><th>分部</th><th>清单数</th><th>合价</th><th>占比</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
     <section id="tab-quality" hidden>
       <div class="card"><h3>数据质量</h3><div class="kpi" id="qkpi"></div>
         <p class="muted">生产层为严格校验后的条目；候选层需人工核对；隔离层永不参与出数。</p></div>
@@ -171,6 +187,7 @@ $$('aside a').forEach(a=>a.onclick=e=>{e.preventDefault();
   const t=a.dataset.tab; const el=$('#tab-'+t); if(el) el.hidden=false;
   if(t==='quality') loadQuality(); if(t==='res') loadRes(); if(t==='measure') loadMeasure();
   if(t==='other') loadOther(); if(t==='fee') loadFee(); if(t==='report') loadReport();
+  if(t==='index') loadIndicators();
 });
 
 async function loadProjects(){
@@ -231,9 +248,17 @@ async function loadMeasure(){ const r=await j(`/api/projects/${PID}/measure`).ca
   if(r.note){ }
 }
 async function loadOther(){ const r=await j(`/api/projects/${PID}/other`).catch(()=>({items:[]}));
-  $('#other tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.seq??''} ${x.name}</td>
-    <td>${x.amount??''}</td><td class="muted">${x.src||''}</td></tr>`).join('')
-    ||'<tr><td colspan="3" class="muted">暂无其他项目（暂列金额/暂估价/计日工/总承包服务费）</td></tr>'; }
+  $('#other tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.seq??''}</td><td>${x.name}</td>
+    <td><input data-seq="${x.seq}" value="${x.amount||0}" style="width:130px;padding:4px"/></td>
+    <td class="muted">${x.src||''}</td></tr>`).join('')
+    ||'<tr><td colspan="4" class="muted">点击「初始化默认项」生成暂列金额/暂估价/计日工/总承包服务费</td></tr>';
+  $('#othertotal').textContent='合计 '+(r.total??0);
+}
+$('#btn-other-init').onclick=async()=>{await fetch(`/api/projects/${PID}/other/init`,{method:'POST'});toast('已生成默认项');loadOther()};
+$('#btn-other-save').onclick=async()=>{
+  const rows=[...document.querySelectorAll('#other input')].map(i=>({seq:i.dataset.seq,amount:i.value}));
+  const r=await fetch(`/api/projects/${PID}/other`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)});
+  toast(r.ok?'其他项目已保存':'保存失败'); loadOther(); };
 async function loadRes(){ const h=await j('/api/health');
   $('#reskpi').innerHTML=Object.entries(h.consumption||{}).map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
 async function loadFee(){ const r=await j(`/api/projects/${PID}/fee-trace`).catch(()=>({rows:[]}));
@@ -242,6 +267,15 @@ async function loadFee(){ const r=await j(`/api/projects/${PID}/fee-trace`).catc
     rows.map(x=>`<tr><td>${x.name||x.项目||''}</td><td>${x.base||x.基数||''}</td><td>${x.rate||''}</td><td>${x.amount||x.金额||''}</td></tr>`).join('')+'</tbody></table>')
     :'<p class="muted">暂无取费数据（需先完成组价）</p>'; }
 async function loadReport(){}
+async function loadIndicators(){
+  const area=parseFloat($('#area').value||'0');
+  const r=await j(`/api/projects/${PID}/indicators?area=${area||0}`);
+  $('#indsum').textContent=`合计 ${r.total.toLocaleString()} 元`+(r.unit_cost?`｜单方造价 ${r.unit_cost} 元/㎡`:'');
+  $('#ind tbody').innerHTML=r.rows.map(x=>`<tr><td>${x.chapter}</td><td>${x.bills}</td>
+    <td>${x.amount.toLocaleString()}</td><td>${(x.ratio*100).toFixed(1)}%</td></tr>`).join('');
+}
+$('#btn-ind').onclick=loadIndicators;
+
 async function loadQuality(){ const h=await j('/api/health');
   $('#qkpi').innerHTML=[['生产层',h.production],['有真实基价',h.priced],['有价率',(h.price_ratio*100).toFixed(1)+'%'],
     ['候选层',h.candidates],['隔离层',h.quarantined]].map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
