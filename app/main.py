@@ -198,23 +198,46 @@ def api_project_profile(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/api/projects/{pid}/tree")
+def api_tree(pid: str):
+    try:
+        return service.project_tree(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/measure")
 def api_measure(pid: str):
     """措施项目：按费用定额费率计取，暂无逐条数据时返回说明。"""
+    import sqlite3 as _sq
+    db = service._db(pid)
+    con = _sq.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = _sq.Row
     try:
-        rows = service.fee_trace(pid).get("rows", [])
-    except Exception:
-        rows = []
-    items = [{"name": r.get("项目") or r.get("name", ""), "base": r.get("基数", ""),
-              "rate": r.get("费率", ""), "amount": r.get("金额", "")}
-             for r in rows if "措施" in str(r.get("项目") or r.get("name", ""))]
+        items = [{"name": r["name"], "base": r["base"], "rate": r["rate"],
+                  "amount": r["amount"], "src": r["src"]}
+                 for r in con.execute("SELECT name, base, rate, amount, src FROM measure_item")]
+    except _sq.OperationalError:
+        items = []
+    finally:
+        con.close()
     return {"items": items, "note": "措施费按费用定额费率计取；单价措施按定额另行组价"}
 
 
 @app.get("/api/projects/{pid}/other")
 def api_other(pid: str):
-    """其他项目：暂列金额/暂估价/计日工/总承包服务费（暂无数据）。"""
-    return {"items": [], "note": "其他项目由招标文件规定，按实填列"}
+    """其他项目：暂列金额/暂估价/计日工/总承包服务费。"""
+    import sqlite3 as _sq
+    con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+    con.row_factory = _sq.Row
+    try:
+        items = [{"seq": r["seq"], "name": r["name"], "amount": r["amount"], "src": r["src"]}
+                 for r in con.execute("SELECT seq, name, amount, src FROM other_item ORDER BY seq")]
+    except _sq.OperationalError:
+        items = []
+    finally:
+        con.close()
+    return {"items": items, "note": "其他项目由招标文件规定，按实填列"}
 
 
 @app.get("/api/projects/{pid}/coverage")

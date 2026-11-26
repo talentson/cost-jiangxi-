@@ -139,3 +139,40 @@ def test_import_is_primary_and_gbq_open_is_readonly_secondary():
     assert 'id="v1-empty"' in markup and "表-08" in markup and "表-09" in pane.group(0)
     html = _html()
     assert "function showV1Pane(" in html, "缺少 showV1Pane()"
+
+
+def test_workbench_renders_into_stable_pane_not_import_dialog():
+    src = _func_src("renderV1Workbench")
+    assert '$("#v1-workbench").innerHTML' in src or "$('#v1-workbench').innerHTML" in src, (
+        "renderV1Workbench 必须把工作台写到 #v1-workbench"
+    )
+    assert '$("#imp-result").innerHTML' not in src, "工作台不得再画进导入对话框的 #imp-result"
+    html = _html()
+    # 导入成功后应关闭对话框并回到编制页
+    assert 'showV1Pane()' in html
+    assert re.search(r'\$\("#impdlg"\)\.classList\.remove\("on"\)', html)
+    # #imp-go 成功路径里应调用 renderV1Workbench，且不要依赖对话框还开着
+    assert "renderV1Workbench(r, bills)" in html
+    markup = _markup()
+    dlg = re.search(r'<div class="ovl" id="impdlg">(.*?)</div>\s*<!--', markup, re.S)
+    # 对话框仍应有文件/体系/名称，不应再作为工作台容器来描述清单表
+    assert 'id="imp-file"' in markup and 'id="imp-system"' in markup and 'id="imp-name"' in markup
+    assert 'id="imp-go"' in markup and 'id="imp-close"' in markup
+    # 关闭处理不得删掉 #v1-workbench
+    assert re.search(r'\$\("#imp-close"\)\.onclick = \(\)=> \$\("#impdlg"\)\.classList\.remove\("on"\)', html)
+    btn = _html()
+    # 打开导入对话框时，已导入则不得清空 #v1-workbench
+    assert "V1_IMPORTED" in btn
+    assert 'v1-workbench' in _func_src("renderV1Workbench") or "$(\"#btn-import\")" in html
+
+
+def test_reopening_import_dialog_does_not_clear_workbench_when_imported():
+    html = _html()
+    # btn-import 处理必须在 V1_IMPORTED 为真时跳过对 #v1-workbench 的清空
+    assert "V1_IMPORTED" in html
+    assert re.search(r'if\s*\(\s*!V1_IMPORTED\s*\)', html), "应保留未导入才清空的守卫"
+    # 清空如果还在，只能针对对话框状态，不能写 #v1-workbench.innerHTML = ""
+    m = re.search(r'\$\("#btn-import"\)\.onclick = \(\)=>\{(.*?)\n\};', html, re.S)
+    assert m, "找不到 #btn-import 点击处理"
+    body = m.group(1)
+    assert '#v1-workbench").innerHTML = ""' not in body and "#v1-workbench').innerHTML = \"\"" not in body

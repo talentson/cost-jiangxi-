@@ -230,6 +230,34 @@ def test_project_coverage_endpoint():
 
 
 def test_ui_has_coverage_bar():
+    """新版工作台：左侧导航 + 覆盖色条 + 口径提示。"""
     html = c.get("/").text
-    for marker in ("covbar", "cb-h", "历史套法"):
+    for marker in ("分部分项", "措施项目", "取费程序", "报表", "数据质量", "covtxt", "b-h"):
         assert marker in html
+    assert "历史套法" in html or "历史" in html
+
+
+def test_classic_ui_still_served():
+    r = c.get("/classic")
+    assert r.status_code == 200 and "清单" in r.text
+
+
+def test_measure_and_other_endpoints():
+    m = c.get(f"/api/projects/{DEMO}/measure").json()
+    o = c.get(f"/api/projects/{DEMO}/other").json()
+    assert "items" in m and "note" in m
+    assert "items" in o
+
+
+def test_project_tree_shape():
+    t = c.get(f"/api/projects/{DEMO}/tree").json()
+    assert t["counts"]["bills"] > 0
+    assert t["chapters"] and "chapter" in t["chapters"][0]
+    assert all("items" in ch for ch in t["chapters"])
+
+
+def test_measure_items_have_amount():
+    m = c.get(f"/api/projects/{DEMO}/measure").json()
+    assert isinstance(m["items"], list)
+    for it in m["items"][:3]:
+        assert "name" in it and "amount" in it

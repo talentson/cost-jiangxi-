@@ -100,12 +100,7 @@
           <button class="btn" id="btn-q">搜索</button>
           <span class="muted" id="boqcount"></span>
         </div>
-        <div style="max-height:64vh;overflow:auto">
-          <table id="boq"><thead><tr>
-            <th style="width:34px"></th><th>编码</th><th>名称</th><th>单位</th><th>工程量</th>
-            <th>采用定额</th><th>综合单价</th><th>合价</th>
-          </tr></thead><tbody></tbody></table>
-        </div>
+        <div id="tree" style="max-height:64vh;overflow:auto"></div>
       </div>
     </section>
 
@@ -197,13 +192,21 @@ async function loadAll(){
   await loadBills();
 }
 async function loadBills(){
-  const r=await j(`/api/projects/${PID}/bills`);
-  BILLS=r.items||r.bills||r; $('#boqcount').textContent=`共 ${BILLS.length} 条`;
-  $('#boq tbody').innerHTML=BILLS.slice(0,400).map((b,i)=>`<tr>
-    <td><a href="#" onclick="sugFor('${b.code||b.编码||''}','${(b.name||b.名称||'').replace(/'/g,'')}');return false">＋</a></td>
-    <td>${b.code||b.编码||''}</td><td>${b.name||b.名称||''}</td><td>${b.unit||b.单位||''}</td>
-    <td>${b.qty||b.工程量||''}</td><td>${b.quota||b.定额||''}</td>
-    <td>${b.price||''}</td><td>${b.amount||''}</td></tr>`).join('');
+  const t=await j(`/api/projects/${PID}/tree`);
+  $('#boqcount').textContent=`分部 ${t.counts.chapters}｜清单 ${t.counts.bills}｜已用子目 ${t.counts.subitems}`;
+  $('#tree').innerHTML=t.chapters.map(ch=>`
+    <details ${ch===t.chapters[0]?'open':''} style="border-bottom:1px solid #eef2f7">
+      <summary style="cursor:pointer;padding:8px 4px;font-weight:600">
+        <span class="tag">${ch.code}</span> ${ch.chapter}
+        <span class="muted">（${ch.items.length} 条）</span></summary>
+      <table><thead><tr><th style="width:28px"></th><th>编码</th><th>名称</th><th>单位</th>
+        <th>工程量</th><th>合价</th><th>已用子目</th></tr></thead><tbody>
+      ${ch.items.map(b=>`<tr>
+        <td><a href="#" onclick="sugFor('${b.code}','${(b.name||'').replace(/'/g,'')}');return false">＋</a></td>
+        <td>${b.code}</td><td>${b.name||''}</td><td>${b.unit||''}</td><td>${b.qty??''}</td>
+        <td>${b.amount??''}</td>
+        <td class="muted">${(b.subitems||[]).map(x=>x.quota).join('；')||'—'}</td></tr>`).join('')}
+      </tbody></table></details>`).join('');
 }
 function sugFor(code,name){ $$('aside a').forEach(x=>x.classList.toggle('on',x.dataset.tab==='quota'));
   $$('main section').forEach(s=>s.hidden=true); $('#tab-quota').hidden=false;
@@ -222,9 +225,15 @@ async function attach(q){
   toast(r.ok?'已采用，总造价已更新':'采用失败'); await loadAll();
 }
 async function loadMeasure(){ const r=await j(`/api/projects/${PID}/measure`).catch(()=>({items:[]}));
-  $('#measure tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.base||''}</td><td>${x.rate||''}</td><td>${x.amount||''}</td></tr>`).join('')
-    ||'<tr><td colspan="4" class="muted">暂无措施项目数据（按费用定额费率计取）</td></tr>'; }
-async function loadOther(){ $('#other tbody').innerHTML='<tr><td colspan="3" class="muted">暂无其他项目（暂列金额/暂估价/计日工/总承包服务费）</td></tr>'; }
+  $('#measure tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.base||'—'}</td>
+    <td>${x.rate??'—'}</td><td>${x.amount??''}</td></tr>`).join('')
+    ||'<tr><td colspan="4" class="muted">暂无措施项目数据（按费用定额费率计取）</td></tr>';
+  if(r.note){ }
+}
+async function loadOther(){ const r=await j(`/api/projects/${PID}/other`).catch(()=>({items:[]}));
+  $('#other tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.seq??''} ${x.name}</td>
+    <td>${x.amount??''}</td><td class="muted">${x.src||''}</td></tr>`).join('')
+    ||'<tr><td colspan="3" class="muted">暂无其他项目（暂列金额/暂估价/计日工/总承包服务费）</td></tr>'; }
 async function loadRes(){ const h=await j('/api/health');
   $('#reskpi').innerHTML=Object.entries(h.consumption||{}).map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
 async function loadFee(){ const r=await j(`/api/projects/${PID}/fee-trace`).catch(()=>({rows:[]}));

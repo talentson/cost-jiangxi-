@@ -218,6 +218,49 @@ def project_profile(pid: str) -> dict:
             "note": "基价法计价；无基价条目不出数；2017 仅总价参考"}
 
 
+CHAPTER = {"0101": "土石方工程", "0102": "地基处理与边坡支护", "0103": "桩基工程",
+           "0104": "砌筑工程", "0105": "混凝土及钢筋混凝土", "0106": "金属结构",
+           "0107": "木结构", "0108": "门窗", "0109": "屋面及防水", "0110": "保温隔热防腐",
+           "0111": "楼地面装饰", "0112": "墙柱面装饰", "0113": "天棚", "0114": "油漆涂料裱糊",
+           "0115": "其他装饰", "0116": "拆除", "0117": "措施项目",
+           "0301": "机械设备安装", "0302": "电气设备安装", "0303": "热力设备安装",
+           "0304": "炉窑砌筑", "0305": "静置设备与工艺金属结构", "0306": "工业管道",
+           "0307": "消防工程", "0308": "给排水采暖燃气", "0309": "通风空调",
+           "0310": "自动化控制仪表", "0313": "措施项目",
+           "0401": "土石方工程", "0402": "道路工程", "0403": "桥涵工程", "0404": "隧道工程",
+           "0405": "市政管网工程", "0406": "水处理工程", "0407": "生活垃圾处理",
+           "0408": "路灯工程", "0409": "钢筋工程", "0410": "拆除工程", "0411": "措施项目",
+           "0501": "绿化工程", "0502": "园路园桥假山", "0503": "园林景观工程"}
+
+
+def project_tree(pid: str) -> dict:
+    """分部分项树：工程 → 章 → 清单 → 已采用子目。"""
+    con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    name = (con.execute("SELECT name FROM project LIMIT 1").fetchone() or [""])[0]
+    bills = con.execute("SELECT id, code, name, unit, qty, ref_amount FROM boq_item ORDER BY id").fetchall()
+    subs: dict[int, list] = {}
+    try:
+        for r in con.execute("SELECT item_id, quota_code, content FROM boq_subitem"):
+            subs.setdefault(r["item_id"], []).append(
+                {"quota": r["quota_code"], "content": r["content"] or ""})
+    except sqlite3.OperationalError:
+        pass
+    con.close()
+    chapters: dict[str, dict] = {}
+    for b in bills:
+        key = str(b["code"])[:4]
+        ch = chapters.setdefault(key, {"chapter": CHAPTER.get(key, "其他项目"),
+                                       "code": key, "items": []})
+        ch["items"].append({"id": b["id"], "code": b["code"], "name": b["name"],
+                            "unit": b["unit"], "qty": b["qty"],
+                            "amount": b["ref_amount"], "subitems": subs.get(b["id"], [])})
+    nodes = sorted(chapters.values(), key=lambda c: c["code"])
+    return {"project": name or pid, "chapters": nodes,
+            "counts": {"chapters": len(nodes), "bills": len(bills),
+                       "subitems": sum(len(v) for v in subs.values())}}
+
+
 def project_coverage(pid: str) -> dict:
     """本工程可组价占比：有历史套法 / 有可计价推荐 / 都没有。"""
     db = _db(pid)
