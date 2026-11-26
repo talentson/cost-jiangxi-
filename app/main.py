@@ -58,6 +58,8 @@ async function loadProject(id){cur=id;const bs=await j('/api/projects/'+id+'/bil
   set('cb-h',cov.history);set('cb-s',cov.suggested);set('cb-u',cov.suggested_unpriced);set('cb-g',cov.gap);
   document.getElementById('covbar').style.display='block';
   document.getElementById('covtxt').textContent='历史套法 '+cov.history+'｜推荐可计价 '+cov.suggested+'｜有方案缺价 '+cov.suggested_unpriced+'｜无方案 '+cov.gap;})();
+ const prof=await j('/api/projects/'+id+'/profile');
+ document.getElementById('profnote').textContent='口径：'+(prof.note||'');
  document.getElementById('rows').innerHTML=bs.map((b,i)=>'<tr data-code="'+b.code+'"><td>'+b.code+'</td><td>'+b.name+'</td><td>'+b.unit+'</td><td>'+(b.qty??'—')+'</td><td>'+(b.amount||'—')+'</td></tr>').join('');
  [...document.querySelectorAll('#rows tr')].forEach(tr=>tr.onclick=()=>showPlans(tr.dataset.code));
  const ck=await j('/api/projects/'+id+'/check');
@@ -171,6 +173,14 @@ def api_health():
 def api_quota_quality():
     try:
         return service.quota_quality()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/profile")
+def api_project_profile(pid: str):
+    try:
+        return service.project_profile(pid)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

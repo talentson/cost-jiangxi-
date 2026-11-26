@@ -201,6 +201,23 @@ def health() -> dict:
                           "usable": bool((q17[2] or 0) / max(q17[0], 1) > 0.5)}}
 
 
+def project_profile(pid: str) -> dict:
+    """工程数据说明：口径、版次分布、可计价占比（供界面与导出共用）。"""
+    cov = project_coverage(pid)
+    con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    rows = con.execute("SELECT quota_code FROM subitem").fetchall() \
+        if con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='subitem'").fetchone()[0] else []
+    con.close()
+    editions = {}
+    for r in rows:
+        code = str(r["quota_code"] or "")
+        ed = "2017" if code.startswith("17") else ("2023" if code.startswith("23") else "2000-2012")
+        editions[ed] = editions.get(ed, 0) + 1
+    return {"coverage": cov, "adopted_by_edition": editions,
+            "note": "基价法计价；无基价条目不出数；2017 仅总价参考"}
+
+
 def project_coverage(pid: str) -> dict:
     """本工程可组价占比：有历史套法 / 有可计价推荐 / 都没有。"""
     db = _db(pid)
