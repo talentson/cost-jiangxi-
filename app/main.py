@@ -119,8 +119,21 @@ loadProjects();
 </script></body></html>"""
 
 
+_TPL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "index.html")
+
+
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
+    """新版工作台（左侧导航 + 页签工作区）；旧版保留在 /classic。"""
+    try:
+        with open(_TPL, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return PAGE
+
+
+@app.get("/classic", response_class=HTMLResponse)
+def classic() -> str:
     return PAGE
 
 
@@ -183,6 +196,25 @@ def api_project_profile(pid: str):
         return service.project_profile(pid)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/measure")
+def api_measure(pid: str):
+    """措施项目：按费用定额费率计取，暂无逐条数据时返回说明。"""
+    try:
+        rows = service.fee_trace(pid).get("rows", [])
+    except Exception:
+        rows = []
+    items = [{"name": r.get("项目") or r.get("name", ""), "base": r.get("基数", ""),
+              "rate": r.get("费率", ""), "amount": r.get("金额", "")}
+             for r in rows if "措施" in str(r.get("项目") or r.get("name", ""))]
+    return {"items": items, "note": "措施费按费用定额费率计取；单价措施按定额另行组价"}
+
+
+@app.get("/api/projects/{pid}/other")
+def api_other(pid: str):
+    """其他项目：暂列金额/暂估价/计日工/总承包服务费（暂无数据）。"""
+    return {"items": [], "note": "其他项目由招标文件规定，按实填列"}
 
 
 @app.get("/api/projects/{pid}/coverage")

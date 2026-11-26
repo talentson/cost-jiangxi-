@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<title>计价工作台</title>
+<style>
+  :root{
+    --bg:#f4f6fa; --panel:#fff; --line:#e3e8f0; --ink:#1f2937; --muted:#6b7280;
+    --brand:#0f766e; --brand2:#0ea5a4; --warn:#b45309; --danger:#b91c1c; --ok:#15803d;
+    --side:#0f172a; --side-ink:#cbd5e1;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{font:14px/1.6 "Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+  .app{display:grid;grid-template-columns:212px 1fr;grid-template-rows:52px 1fr;height:100vh}
+  header{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 16px;
+    background:linear-gradient(90deg,var(--brand),var(--brand2));color:#fff}
+  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.5px}
+  header .sp{flex:1}
+  header select,header button{font:inherit;border-radius:6px;border:1px solid rgba(255,255,255,.35);
+    background:rgba(255,255,255,.14);color:#fff;padding:5px 10px;cursor:pointer}
+  header button:hover{background:rgba(255,255,255,.26)}
+  aside{background:var(--side);color:var(--side-ink);padding:10px 8px;overflow:auto}
+  aside .grp{font-size:12px;color:#64748b;margin:12px 8px 4px}
+  aside a{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;
+    color:var(--side-ink);text-decoration:none;font-size:13px}
+  aside a:hover{background:#1e293b;color:#fff}
+  aside a.on{background:var(--brand);color:#fff}
+  main{overflow:auto;padding:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+  .card h3{margin:0 0 10px;font-size:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left}
+  th{background:#f8fafc;color:#475569;font-weight:600;position:sticky;top:0}
+  tr:hover td{background:#f9fafb}
+  .tag{display:inline-block;padding:1px 6px;border-radius:4px;font-size:12px;background:#eef2f7;color:#475569}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .danger{color:var(--danger)}
+  .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e5e7eb}
+  .bar div{height:100%}
+  .kpi{display:flex;gap:16px;flex-wrap:wrap}
+  .kpi div{background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-width:120px}
+  .kpi b{display:block;font-size:18px}
+  .muted{color:var(--muted);font-size:12px}
+  .btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+  .btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+  .btn:hover{filter:brightness(.97)}
+  #toast{position:fixed;right:18px;bottom:18px;background:#111827;color:#fff;padding:10px 14px;
+    border-radius:8px;opacity:0;transition:.25s;font-size:13px}
+  #toast.on{opacity:.95}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>计价工作台</h1>
+    <select id="proj"></select>
+    <button id="btn-import">导入清单</button>
+    <button id="btn-check">清单体检</button>
+    <button id="btn-suggest">智能组价</button>
+    <button id="btn-fee">取费</button>
+    <button id="btn-export">导出</button>
+    <span class="sp"></span>
+    <span id="cov" class="muted" style="color:#e6fffb"></span>
+  </header>
+  <aside>
+    <div class="grp">工程</div>
+    <a href="#" data-tab="info" class="on">工程信息</a>
+    <a href="#" data-tab="boq">分部分项</a>
+    <a href="#" data-tab="measure">措施项目</a>
+    <a href="#" data-tab="other">其他项目</a>
+    <div class="grp">资源</div>
+    <a href="#" data-tab="quota">定额库</a>
+    <a href="#" data-tab="res">人材机</a>
+    <div class="grp">费用与报表</div>
+    <a href="#" data-tab="fee">取费程序</a>
+    <a href="#" data-tab="report">报表</a>
+    <a href="#" data-tab="quality">数据质量</a>
+  </aside>
+  <main>
+    <section id="tab-info">
+      <div class="card">
+        <h3>工程信息</h3>
+        <div class="kpi" id="kpi"></div>
+        <p class="muted" id="note"></p>
+      </div>
+      <div class="card">
+        <h3>可组价覆盖</h3>
+        <div class="bar"><div id="b-h" style="background:#0f766e"></div><div id="b-s" style="background:#65a30d"></div>
+          <div id="b-u" style="background:#f59e0b"></div><div id="b-g" style="background:#dc2626"></div></div>
+        <p class="muted" id="covtxt"></p>
+      </div>
+    </section>
+
+    <section id="tab-boq" hidden>
+      <div class="card">
+        <h3>分部分项工程量清单</h3>
+        <div class="row" style="margin-bottom:8px">
+          <input id="q" class="btn" style="min-width:220px" placeholder="搜索清单编码/名称"/>
+          <button class="btn" id="btn-q">搜索</button>
+          <span class="muted" id="boqcount"></span>
+        </div>
+        <div style="max-height:64vh;overflow:auto">
+          <table id="boq"><thead><tr>
+            <th style="width:34px"></th><th>编码</th><th>名称</th><th>单位</th><th>工程量</th>
+            <th>采用定额</th><th>综合单价</th><th>合价</th>
+          </tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-measure" hidden>
+      <div class="card"><h3>措施项目</h3>
+        <p class="muted">按费用定额费率计取（安全文明施工、夜间施工、二次搬运、冬雨季、已完工程保护等）；单价措施按定额另行组价。</p>
+        <table id="measure"><thead><tr><th>名称</th><th>计费基数</th><th>费率</th><th>金额</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section id="tab-other" hidden>
+      <div class="card"><h3>其他项目</h3>
+        <p class="muted">暂列金额、暂估价、计日工、总承包服务费。</p>
+        <table id="other"><thead><tr><th>名称</th><th>金额</th><th>说明</th></tr></thead><tbody></tbody></table>
+      </div>
+    </section>
+
+    <section id="tab-quota" hidden>
+      <div class="card">
+        <h3>定额库推荐</h3>
+        <div class="row">
+          <input id="qcode" class="btn" style="min-width:130px" placeholder="清单编码"/>
+          <input id="qname" class="btn" style="min-width:240px" placeholder="清单名称"/>
+          <button class="btn primary" id="btn-go">推荐定额</button>
+          <span class="muted">结果标注版次/册页/是否可计价</span>
+        </div>
+        <div id="sug" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <section id="tab-res" hidden>
+      <div class="card"><h3>人材机</h3>
+        <p class="muted">当前只展示消耗量可核定的定额（Σ消耗量=基价）；不闭合条目不参与调价。</p>
+        <div class="kpi" id="reskpi"></div>
+      </div>
+    </section>
+
+    <section id="tab-fee" hidden>
+      <div class="card"><h3>取费程序</h3><div id="fee"></div></div>
+    </section>
+
+    <section id="tab-report" hidden>
+      <div class="card"><h3>报表</h3>
+        <div class="row">
+          <button class="btn primary" id="btn-exp">生成导出包（xlsx）</button>
+          <button class="btn" id="btn-pdf">打印 PDF</button>
+        </div>
+        <p class="muted" style="margin-top:8px">导出包含：说明、清单、组价方案、体检、取费依据、缺口说明。</p>
+      </div>
+    </section>
+
+    <section id="tab-quality" hidden>
+      <div class="card"><h3>数据质量</h3><div class="kpi" id="qkpi"></div>
+        <p class="muted">生产层为严格校验后的条目；候选层需人工核对；隔离层永不参与出数。</p></div>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+let PID=null, BILLS=[];
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');setTimeout(()=>t.classList.remove('on'),2200)};
+const j=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(await r.text());return r.json()};
+
+$$('aside a').forEach(a=>a.onclick=e=>{e.preventDefault();
+  $$('aside a').forEach(x=>x.classList.remove('on')); a.classList.add('on');
+  $$('main section').forEach(s=>s.hidden=true);
+  const t=a.dataset.tab; const el=$('#tab-'+t); if(el) el.hidden=false;
+  if(t==='quality') loadQuality(); if(t==='res') loadRes(); if(t==='measure') loadMeasure();
+  if(t==='other') loadOther(); if(t==='fee') loadFee(); if(t==='report') loadReport();
+});
+
+async function loadProjects(){
+  const r=await j('/api/projects');
+  $('#proj').innerHTML=(r.projects||r).map(p=>`<option value="${p.id||p}">${p.name||p.id||p}</option>`).join('');
+  PID=$('#proj').value; await loadAll();
+}
+async function loadAll(){
+  const cov=await j(`/api/projects/${PID}/coverage`);
+  $('#cov').textContent=`可组价 ${cov.usable}/${cov.bills}（${(cov.usable_ratio*100).toFixed(0)}%）`;
+  $('#kpi').innerHTML=[['清单条数',cov.bills],['历史套法',cov.history],['推荐可计价',cov.suggested],
+    ['有方案缺价',cov.suggested_unpriced],['无方案',cov.gap],['措施/其他',cov.measure||0]]
+    .map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join('');
+  const t=cov.bills||1;
+  $('#b-h').style.width=100*cov.history/t+'%'; $('#b-s').style.width=100*cov.suggested/t+'%';
+  $('#b-u').style.width=100*(cov.suggested_unpriced||0)/t+'%'; $('#b-g').style.width=100*cov.gap/t+'%';
+  $('#covtxt').textContent=`历史 ${cov.history}｜可计价 ${cov.suggested}｜缺价 ${cov.suggested_unpriced}｜无方案 ${cov.gap}`;
+  try{const pr=await j(`/api/projects/${PID}/profile`); $('#note').textContent='口径：'+(pr.note||'');}catch(e){}
+  await loadBills();
+}
+async function loadBills(){
+  const r=await j(`/api/projects/${PID}/bills`);
+  BILLS=r.items||r.bills||r; $('#boqcount').textContent=`共 ${BILLS.length} 条`;
+  $('#boq tbody').innerHTML=BILLS.slice(0,400).map((b,i)=>`<tr>
+    <td><a href="#" onclick="sugFor('${b.code||b.编码||''}','${(b.name||b.名称||'').replace(/'/g,'')}');return false">＋</a></td>
+    <td>${b.code||b.编码||''}</td><td>${b.name||b.名称||''}</td><td>${b.unit||b.单位||''}</td>
+    <td>${b.qty||b.工程量||''}</td><td>${b.quota||b.定额||''}</td>
+    <td>${b.price||''}</td><td>${b.amount||''}</td></tr>`).join('');
+}
+function sugFor(code,name){ $$('aside a').forEach(x=>x.classList.toggle('on',x.dataset.tab==='quota'));
+  $$('main section').forEach(s=>s.hidden=true); $('#tab-quota').hidden=false;
+  $('#qcode').value=code; $('#qname').value=name; $('#btn-go').click(); }
+$('#btn-go').onclick=async()=>{
+  const code=$('#qcode').value.trim(), name=$('#qname').value.trim();
+  const r=await j(`/api/projects/${PID}/suggest?code=${encodeURIComponent(code)}&name=${encodeURIComponent(name)}`);
+  $('#sug').innerHTML=(r.items||[]).map(x=>`<div class="card" style="margin:8px 0">
+    <b>${x.name}</b> ${x.priceable?'<span class="tag ok">可计价</span>':'<span class="tag danger">不可计价</span>'}
+    ${x.reference?'<span class="tag">异版参照</span>':''}
+    <div class="muted">${x.src||''}｜单位 ${x.unit||'—'}｜基价 ${x.base}｜匹配度 ${x.score}</div>
+    <button class="btn" onclick="attach('${x.quota}')">采用</button></div>`).join('')||'<p class="muted">无候选</p>';
+};
+async function attach(q){
+  const r=await fetch(`/api/projects/${PID}/attach?code=${encodeURIComponent($('#qcode').value)}&quota=${encodeURIComponent(q)}&content=`,{method:'POST'});
+  toast(r.ok?'已采用，总造价已更新':'采用失败'); await loadAll();
+}
+async function loadMeasure(){ const r=await j(`/api/projects/${PID}/measure`).catch(()=>({items:[]}));
+  $('#measure tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.base||''}</td><td>${x.rate||''}</td><td>${x.amount||''}</td></tr>`).join('')
+    ||'<tr><td colspan="4" class="muted">暂无措施项目数据（按费用定额费率计取）</td></tr>'; }
+async function loadOther(){ $('#other tbody').innerHTML='<tr><td colspan="3" class="muted">暂无其他项目（暂列金额/暂估价/计日工/总承包服务费）</td></tr>'; }
+async function loadRes(){ const h=await j('/api/health');
+  $('#reskpi').innerHTML=Object.entries(h.consumption||{}).map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
+async function loadFee(){ const r=await j(`/api/projects/${PID}/fee-trace`).catch(()=>({rows:[]}));
+  const rows=r.rows||r.items||[];
+  $('#fee').innerHTML=rows.length?('<table><thead><tr><th>项目</th><th>基数</th><th>费率</th><th>金额</th></tr></thead><tbody>'+
+    rows.map(x=>`<tr><td>${x.name||x.项目||''}</td><td>${x.base||x.基数||''}</td><td>${x.rate||''}</td><td>${x.amount||x.金额||''}</td></tr>`).join('')+'</tbody></table>')
+    :'<p class="muted">暂无取费数据（需先完成组价）</p>'; }
+async function loadReport(){}
+async function loadQuality(){ const h=await j('/api/health');
+  $('#qkpi').innerHTML=[['生产层',h.production],['有真实基价',h.priced],['有价率',(h.price_ratio*100).toFixed(1)+'%'],
+    ['候选层',h.candidates],['隔离层',h.quarantined]].map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
+$('#proj').onchange=()=>{PID=$('#proj').value;loadAll()};
+$('#btn-check').onclick=async()=>{const r=await j(`/api/projects/${PID}/check-summary`);
+  toast(`体检完成：${JSON.stringify(r).slice(0,60)}`)};
+$('#btn-exp').onclick=async()=>{const r=await fetch(`/api/projects/${PID}/export?formats=xlsx`);
+  toast(r.ok?'导出完成（见 out 目录）':'导出失败')};
+loadProjects();
+</script>
+</body>
+</html>
