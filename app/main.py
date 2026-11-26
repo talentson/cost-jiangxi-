@@ -250,18 +250,11 @@ def api_other_save(pid: str, rows: list[dict]):
 
 @app.get("/api/projects/{pid}/other")
 def api_other(pid: str):
-    """其他项目：暂列金额/暂估价/计日工/总承包服务费。"""
-    import sqlite3 as _sq
-    con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
-    con.row_factory = _sq.Row
+    """其他项目：暂列金额/暂估价/计日工/总承包服务费（含合计）。"""
     try:
-        items = [{"seq": r["seq"], "name": r["name"], "amount": r["amount"], "src": r["src"]}
-                 for r in con.execute("SELECT seq, name, amount, src FROM other_item ORDER BY seq")]
-    except _sq.OperationalError:
-        items = []
-    finally:
-        con.close()
-    return {"items": items, "note": "其他项目由招标文件规定，按实填列"}
+        return service.other_items(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/api/projects/{pid}/coverage")
