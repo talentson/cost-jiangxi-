@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>江西计价引擎 · 最小界面（只读）</title>
+<title>江西计价 · 编制工作台</title>
 <style>
 :root{--ink:#1c2430;--ink2:#5a6675;--line:#d9e0ea;--card:#fff;--bg:#f4f6fa;--accent:#2a6df4;--warn:#b06500;--bad:#c0392b;--ok:#1e7d43;}
 *{box-sizing:border-box}
@@ -50,6 +50,10 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 .tag{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;background:#eef2f8;color:var(--ink2);border:1px solid var(--line)}
 .tag.q{background:#fdeeed;color:var(--bad);border-color:#f2c2bd}
 .tag.y{background:#e9f7ef;color:var(--ok);border-color:#b7e1c6}
+/* 组价结果里「挂了套法但一条价都没取到」的清单行：必须一眼看出来（后端 flag="unpriced"） */
+tr.v1-unpriced{background:#fdf3e3;box-shadow:inset 3px 0 0 var(--warn)}
+tr.v1-unpriced td{border-bottom-color:#f0d3a8}
+tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
 .rule{border:1px solid var(--line);border-radius:6px;padding:8px;margin-bottom:6px;cursor:pointer}
 .rule:hover{border-color:#c9dbfb;background:#f7faff}
 .rule.on{border-color:var(--accent);background:#eef5ff}
@@ -57,6 +61,10 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 .kv b{color:var(--ink2);font-weight:600}
 /* ---- 首屏引导 / 错误提示 / 加载 / 空状态 ---- */
 .ovl{position:fixed;inset:0;background:rgba(20,28,40,.45);display:none;align-items:center;justify-content:center;z-index:60;padding:20px}
+/* 冷启动 `?import=1` 时 #welcome 与 #impdlg 会同时打开：两者同为 .ovl（z-index 60），
+   而 #welcome 在 DOM 里更靠后 → 会盖住导入对话框和刚导入的清单区。
+   给导入对话框单独抬高层级（T-20261122-006）。 */
+#impdlg{z-index:66}
 .ovl.on{display:flex}
 .modal{background:var(--card);border-radius:12px;max-width:760px;width:100%;padding:18px 20px;box-shadow:0 18px 50px rgba(0,0,0,.28);max-height:88vh;overflow:auto}
 .modal h2{margin:0 0 4px;font-size:18px}
@@ -79,14 +87,14 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 </head>
 <body>
 <header>
-  <h1>江西计价引擎 · 最小界面</h1>
+  <h1>江西计价 · 编制工作台</h1>
   <select id="proj-sel" title="切换项目（按 真实/本地新建/演示 分组；测试残留默认隐藏）"></select>
   <input id="proj-q" type="search" placeholder="找工程…（名称/道路/目录）" title="按名称、道路或目录过滤工程">
   <label class="gh" id="proj-noise-lab" title="勾选后把自测跑出来的工程（demo_run_* 等）也列出来">
     <input id="proj-noise" type="checkbox"> 测试残留</label>
   <span id="proj-q-hit"></span>
   <span class="badge" id="b-proj">工程…</span>
-  <span class="badge ok" id="b-2013">2013 口径：可用</span>
+  <span class="badge warn" id="b-2013">2013 / 2017 口径：待核实</span>
   <span class="badge warn" id="b-2024">2024：单位 2013 继承+待核实 · 规则待核实 · 不出审定件</span>
   <span class="badge" id="b-conv">换算…</span>
   <span class="badge" id="b-mat">材料价…</span>
@@ -110,7 +118,7 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
     <div class="row">
       <label class="small">口径</label>
       <select id="regime">
-        <option value="2013">2013 清单 / 2017 费用定额（可用）</option>
+        <option value="2013">2013 清单 / 2017 费用定额（待核实）</option>
         <option value="2024">2024 清单 / GB/T 50500-2024（待核实）</option>
         <option value="2024s">2024 简易计税（待核实）</option>
       </select>
@@ -310,6 +318,7 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
       <label class="small">计价体系
         <select id="imp-system">
           <option value="jx-2013-2017">jx-2013-2017（2013 清单 / 2017 费用，正式结果待核实）</option>
+          <option value="jx-2013-2004">jx-2013-2004（2013 清单 / 2004 定额）</option>
           <option value="jx-2008-2004">jx-2008-2004（2008 清单 / 2004 定额）</option>
           <option value="jx-2024-pending">jx-2024-pending（2024，一律待核实）</option>
         </select>
@@ -347,18 +356,19 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 <!-- 首屏引导 -->
 <div class="ovl" id="welcome">
   <div class="modal">
-    <h2>开始：先选一个工程</h2>
+    <h2>开始：导入已导出清单，进入编制台</h2>
     <div class="small" id="w-sub">正在读取环境…</div>
     <div class="steps">
-      <div class="step" id="w-example"><b>① 打开示例工程</b><span class="small" id="w-ex-desc">真实工程 · 白改黑-合盛路</span></div>
-      <div class="step" id="w-new"><b>② 新建项目</b><span class="small">空白工程（2013 或 2024 口径），不代填组价</span></div>
-      <div class="step" id="w-pick"><b>③ 打开已有工程</b><span class="small" id="w-pick-desc">从顶部下拉框选</span></div>
-      <div class="step" id="w-doc"><b>④ 看使用说明</b><span class="small mono" id="w-doc-path">release\使用说明.md</span></div>
+      <div class="step" id="w-import"><b>① 导入表-08/表-09 进入编制台</b><span class="small">已导出的 .xls / .xlsx，绑定一套体系后核对套法。不打开加密 GBQ，不自动组价。</span></div>
+      <div class="step" id="w-example"><b>② 打开旧示例工程</b><span class="small" id="w-ex-desc">真实工程 · 白改黑-合盛路（旧工程库预览，不是编制主路径）</span></div>
+      <div class="step" id="w-new"><b>③ 新建空白工程库</b><span class="small">只建空 project.db，仍须再导入表-08/表-09 才能编制</span></div>
+      <div class="step" id="w-pick"><b>④ 打开已有旧工程</b><span class="small" id="w-pick-desc">从顶部下拉框选</span></div>
+      <div class="step" id="w-doc"><b>⑤ 看使用说明</b><span class="small mono" id="w-doc-path">release\使用说明.md</span></div>
     </div>
     <div id="w-newform" style="display:none">
       <div class="row">
         <input type="text" id="w-name" placeholder="工程名称，如 某某道路白改黑" style="width:290px">
-        <select id="w-boq"><option value="2013">2013 清单（可用）</option><option value="2024">2024 清单（待核实）</option></select>
+        <select id="w-boq"><option value="2013">2013 清单（待核实）</option><option value="2024">2024 清单（待核实）</option></select>
         <select id="w-tax"><option>一般</option><option>简易</option></select>
         <button class="act" id="w-create">创建</button>
         <span class="small" id="w-msg"></span>
@@ -375,7 +385,7 @@ button.gh{border:1px solid var(--line);background:#fff;color:var(--ink);border-r
 </div>
 <script>
 const $ = s => document.querySelector(s);
-const fmt = n => (n===null||n===undefined||n==="") ? "" : Number(n).toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2});
+const fmt = n => { if(n===null||n===undefined||n==="") return ""; const v = typeof n==="string" ? n.trim().replace(/,/g,"") : n; const x = Number(v); return Number.isFinite(x) ? x.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2}) : ""; };
 const fmtInt = n => (n===null||n===undefined||n==="") ? "" : Number(n).toLocaleString("zh-CN");
 let META=null, ITEMS=[], CUR=null, DIR=localStorage.getItem("jxjia_dir")||"";
 
@@ -575,7 +585,9 @@ async function loadProject(){
   const r = await j("/api/project?regime="+encodeURIComponent(reg));
   ITEMS = r.items;
   $("#proj-note").textContent = `${r.regime} · A=${fmt(r.A)} · A1=${fmt(r.A1)} · 总造价=${fmt(r.total)}`;
-  $("#proj-warn").innerHTML = r.warning ? `<div class="warnbox">⚠ ${r.warning}</div>` : `<div class="okbox">口径 ${r.caliber_status}：可出件（2013 清单 / 江西2017 费用定额）</div>`;
+  $("#proj-warn").innerHTML = r.warning
+    ? `<div class="warnbox">⚠ ${esc(r.warning)}</div>`
+    : `<div class="warnbox">口径 ${esc(r.caliber_status||"未标注")}（2013 清单 / 江西2017 费用定额，正式结果待核实；此为旧工程预览，不是 v1 正式组价）</div>`;
   renderItems(); renderSummary(r);
   if(META && META.project && META.project.kind==="real") loadVersions(); else $("#versions").innerHTML="";
   const first = ITEMS.find(x=>x.subs.length) || ITEMS[0];
@@ -876,8 +888,9 @@ function selectItem(code){
   loadEditLog(); loadEditState(); loadEditHistory();
 }
 function renderSummary(r){
-  let s = r.caliber_status==="待核实" ? `<div class="warnbox">2024 口径待核实 · 不得出审定件</div>`
-                                        : `<div class="okbox">口径可用</div>`;
+  let s = r.caliber_status==="待核实"
+    ? `<div class="warnbox">2024 口径待核实 · 不得出审定件（旧工程预览，不是 v1 正式组价）</div>`
+    : `<div class="warnbox">口径 ${esc(r.caliber_status||"未标注")}（旧工程预览，不是 v1 正式组价；v1 的 2013/2017 正式结果保持待核实）</div>`;
   if(r.direct && !r.direct.error){
     const d = r.direct;
     const kp = d["复算口径"] || {};
@@ -1525,8 +1538,8 @@ async function loadWelcome(){
     const docPath = ((ONB.docs||{})["使用说明"]) || "";
     $("#w-doc-path").textContent = docPath || "release\\使用说明.md（未随包）";
     $("#w-caliber").innerHTML = (ONB.caliber_notes||[]).map(t=>{
-      const warn = /待核实|待询价|未复算/.test(t);
-      return `<span class="badge ${warn?"warn":"ok"}">${esc(t)}</span>`;
+      const warn = /待核实|待询价|未复算|审定/.test(t) || (/(2013|2017|2024)/.test(t) && /可用/.test(t));
+      return `<span class="badge ${warn?"warn":""}">${esc(t)}</span>`;
     }).join("") + `<button class="gh" id="w-cal">看双口径出件 →</button>`;
     const wcal = $("#w-cal");
     if(wcal) wcal.onclick = ()=>{
@@ -1568,10 +1581,17 @@ $("#btn-open-dir").onclick = ()=> withBusy($("#btn-open-dir"), async ()=>{
   showOk("已打开：" + p);
 });
 
+let V1_IMPORTED = false;   // 面板里现在是不是已经有导入结果（冷启动竞态守卫，见下）
 $("#btn-import").onclick = ()=>{
-  $("#imp-result").innerHTML = "";
-  $("#imp-state").textContent = "";
+  // 只有面板里没有结果时才清空。原来无条件清空，会让启动 IIFE 末尾那次「?import=1 自动打开」
+  // 把用户刚导入的清单清掉——面板看起来像没反应（2026-11-22 T-20261122-006）。
+  if(!V1_IMPORTED){
+    $("#imp-result").innerHTML = "";
+    $("#imp-state").textContent = "";
+  }
   $("#impdlg").classList.add("on");
+  // 用户主动打开导入对话框时，首屏引导让位（它盖在对话框上没有任何用处）
+  if($("#welcome") && $("#welcome").classList.contains("on")) $("#welcome").classList.remove("on");
 };
 $("#imp-close").onclick = ()=> $("#impdlg").classList.remove("on");
 $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
@@ -1602,9 +1622,51 @@ $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
 let v1Pid = "";
 let v1Meta = {};
 let v1Bills = [];
+let v1LastPrice = null;   // 最近一次组价响应：导出预览用它对照 qty_basis 是否同源
+
+/* ---- 市场人工单价（用户填写并显式确认后才发）---------------------------
+   19# 样例按赣建价[2013]5号是建筑（tj2005）23.5→64、装饰（zs2005）33.5→78，
+   但这是**该工程**的数据，不是页面默认值：这里不预填、不自动套用。
+   只有四个格子都填成有效正数且勾选确认，v1PriceBody() 才把 labor_price
+   放进 /price 请求体；否则与 T-20261123-009 一致，只发 system_id。 */
+let v1Labor = {tjRule:"", tjMarket:"", zsRule:"", zsMarket:"", confirmed:false};
+
+function emptyV1Labor(){
+  return {tjRule:"", tjMarket:"", zsRule:"", zsMarket:"", confirmed:false};
+}
+
+function v1LaborPair(rule, market){
+  const a = String(rule==null ? "" : rule).trim();
+  const b = String(market==null ? "" : market).trim();
+  if(a === "" || b === "") return null;
+  const x = Number(a), y = Number(b);
+  if(!Number.isFinite(x) || !Number.isFinite(y) || x <= 0 || y <= 0) return null;
+  return [x, y];
+}
+
+function v1LaborPayload(){
+  if(!v1Labor || v1Labor.confirmed !== true) return null;
+  const tj = v1LaborPair(v1Labor.tjRule, v1Labor.tjMarket);
+  const zs = v1LaborPair(v1Labor.zsRule, v1Labor.zsMarket);
+  // 两库都填齐才算「已确认」：半套单价会把不同库的人工对混在一起，退回 009 行为更稳。
+  if(!tj || !zs) return null;
+  return {tj2005: tj, zs2005: zs};
+}
+
+function v1PriceBody(){
+  const body = {system_id: v1Meta.system_id};
+  const lp = v1LaborPayload();
+  if(lp) body.labor_price = lp;
+  return body;
+}
 
 function renderV1Workbench(r, bills){
-  v1Pid = r.project_id || bills.project_id || v1Pid;
+  V1_IMPORTED = true;      // 面板里已经有结果：此后自动打开对话框不得清空（见 #btn-import）
+  const prevPid = v1Pid;
+  const nextPid = r.project_id || bills.project_id || v1Pid;
+  // 换工程时上一工程确认过的人工单价作废：不许悄悄带到下一个工程请求体里。
+  if(prevPid && nextPid && prevPid !== nextPid) v1Labor = emptyV1Labor();
+  v1Pid = nextPid;
   v1Meta = Object.assign({}, v1Meta, r, {
     project_id: v1Pid,
     name: bills.name || r.name,
@@ -1646,12 +1708,217 @@ function renderV1Workbench(r, bills){
     <table style="margin-top:8px"><thead><tr>
       <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
     </tr></thead><tbody>${rows}</tbody></table>
+    <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb">
+      <div class="small"><b>市场人工单价（可选，按工程确认）</b>：不填写或未确认时，组价请求只发 system_id（不带 labor_price），结果里只有「库内基价」对照，没有「接人工」行。</div>
+      <div class="small" style="margin-top:4px">
+        建筑（tj2005）定额价 <input id="v1-labor-tj-rule" style="width:6em" value="${esc(v1Labor.tjRule)}">
+        市场价 <input id="v1-labor-tj-market" style="width:6em" value="${esc(v1Labor.tjMarket)}">
+        ｜ 装饰（zs2005）定额价 <input id="v1-labor-zs-rule" style="width:6em" value="${esc(v1Labor.zsRule)}">
+        市场价 <input id="v1-labor-zs-market" style="width:6em" value="${esc(v1Labor.zsMarket)}">
+      </div>
+      <label class="small" style="display:block;margin-top:4px">
+        <input type="checkbox" id="v1-labor-confirmed" ${v1Labor.confirmed?"checked":""}>
+        我确认以上市场人工单价用于本工程（两库都填齐才生效；清空任一项即按未确认处理，不带 labor_price）
+      </label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button type="button" class="act v1-price">组价出数（只算已确认套法）</button>
+      <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
+    </div>
+    <div id="v1-price-out"></div>
     <div id="v1-suggest" style="margin-top:10px"></div>`;
 }
 
 async function refreshV1Bills(){
   const bills = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills");
   renderV1Workbench(v1Meta, bills);
+}
+
+/* ---- 组价出数 ----------------------------------------------------------
+   后端对「挂了套法但一条价都没取到」的清单写 flag="unpriced"（带原因码）。
+   页面必须按 flag 标黄：原来这种清单会被渲染成「已挂、已计价」，等于用假状态换掉真缺口。
+   本函数只渲染接口给的数，不在前端做任何取价/合计。 */
+async function v1Price(){
+  const out = $("#v1-price-out");
+  if(!out) return;
+  out.innerHTML = '<div class="loadbar"></div>';
+  const body = v1PriceBody();   // 未确认/未填齐时只有 system_id
+  let r;
+  try{
+    r = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/price", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify(body)
+    });
+  }catch(e){
+    // 组价被拒（400/422）时不能留一根进度条在那儿转：把接口给的原因就地显示，
+    // 再抛给 withBusy 统一弹错——页面与提示不许只有一处有原因。
+    out.innerHTML = `<div class="warnbox">组价未出数：${esc((e&&e.message)||"接口报错")}</div>`;
+    throw e;
+  }
+  // 只用于结果卡的「本次是否带人工单价」提示；不改接口响应。
+  r.request_labor_price = body.labor_price || null;
+  renderV1Price(r);
+}
+
+function renderV1Price(r){
+  const out = $("#v1-price-out");
+  if(!out) return;
+  v1LastPrice = r;
+  const bills = r.bills || [];
+  const un = r.unpriced || [];
+  const rows = bills.map(b=>{
+    const bad = b.flag === "unpriced";
+    const st = bad
+      ? '<span class="tag q">未取到价</span>'
+      : `<span class="tag${b.status==="已计价"?" y":""}">${esc(b.status||"")}</span>`;
+    return `<tr class="${bad?"v1-unpriced":""}">
+      <td class="mono">${esc(b.code||"")}</td>
+      <td>${esc(b.name||"")}</td>
+      <td>${esc(b.unit||"")}</td>
+      <td class="num">${esc(String(b.quotas==null?"":b.quotas))}</td>
+      <td class="num">${esc(String(b.priced_quotas==null?"":b.priced_quotas))}</td>
+      <td>${st}</td></tr>`;
+  }).join("");
+  const detail = un.length ? `<div class="warnbox">未取到价 ${un.length} 条（已标黄，不进总价）：
+      ${un.slice(0,8).map(u=>`<span class="mono">${esc(u.quota||"")}@${esc(u.bill||"")}（${esc(u.reason_code||"原因未标注")}：${esc(u.reason||"")}）</span>`).join("；")}
+      ${un.length>8?`…（共 ${un.length} 条）`:""}</div>` : "";
+  // 口径披露：金额行只挂接口给的 total_status 原文，页面不许自己造一个口径标签——
+  // 写死的标签会把接口那半句「·金额待核实（导出件为工程量清单方案，不含价…）」盖掉；
+  // 数量口径（按清单量折算 / 单条）也不是价格口径的同义词，必须分开说。
+  const amount = (r.total==null)
+    ? `<div class="warnbox" id="v1-amount">本次不出总价——接口原文：${esc(r.total_status||"（接口未给 total_status）")}</div>`
+    : `<div id="v1-amount"><span class="small mono">${esc(r.total_status||"口径未标注·待核实")}</span>
+         <span class="total mono">${fmt(r.total)}</span></div>`;
+  // 数量口径：只照抄接口字段。接口给 quantity_caliber（旧名 qty_basis）就原样显示；
+  // 没给就写「未标注·待核实」——本件到底是「单条/定额含量」还是「按清单量折算」是接口的事实，
+  // 页面不许替它下结论，也不许用一句泛泛的话把这个问题糊过去（T-20261122-006）。
+  const qcRaw = (r.quantity_caliber != null && r.quantity_caliber !== "") ? r.quantity_caliber
+              : ((r.qty_basis != null && r.qty_basis !== "") ? r.qty_basis : null);
+  const qcText = (qcRaw == null) ? "" : String(qcRaw);
+  const caliber = `<div class="small" id="v1-quantity">数量口径：${
+    qcText ? esc(qcText) : "未标注·待核实（接口未给 quantity_caliber / qty_basis）"}</div>`;
+  // 对照口径（例如「按清单量折算」那一套）：接口给了就照原样列出标签与数字，
+  // 标签、金额、备注一个都不许丢，更不许相加或互相替换。
+  const altRows = (()=>{
+    const v = r.alt_calibers;
+    if(v==null) return [];
+    const one = x => {
+      if(x==null) return "";
+      if(typeof x==="number") return fmt(x);
+      if(typeof x==="string") return esc(x);
+      if(typeof x==="object"){
+        const label = x.label ?? x.name ?? x.caliber ?? x.title ?? "";
+        // 同一对象的标签 / A / 人工 / 总价必须写在同一行（同一次复算，跨行不得拼对）。
+        // 金额是接口给的带千分位字符串时，fmt 先剥逗号再格式化，避免 Number("5,246.48")=NaN。
+        const A = x.A ?? x.a ?? null;
+        const labor = x.labor ?? x.Labor ?? null;
+        const amt = x.total ?? x.amount ?? x.value ?? null;
+        const note = x.note ?? x.reason ?? "";
+        const cells = [esc(String(label))];
+        if(A!=null && A!=="") cells.push("A " + fmt(A));
+        if(labor!=null && labor!=="") cells.push("人工 " + fmt(labor));
+        if(amt!=null && amt!=="") cells.push("总价 " + fmt(amt));
+        return cells.join(" | ") + (note ? "（" + esc(String(note)) + "）" : "");
+      }
+      return esc(String(x));
+    };
+    if(Array.isArray(v)) return v.map(one).filter(Boolean);
+    if(typeof v==="object") return Object.keys(v).map(k =>
+      esc(k) + " " + (typeof v[k]==="number" ? fmt(v[k]) : esc(String(v[k]))));
+    return [one(v)].filter(Boolean);
+  })();
+  const altBlock = altRows.length
+    ? `<div class="small" id="v1-alt-calibers">对照口径（接口原文，不相加）：${altRows.join("；")}</div>`
+    : "";
+  out.innerHTML = `
+    <div class="card" style="margin-top:10px">
+      <h2>组价结果 · ${esc(r.system_id||"")} · 专业 ${esc(r.profession||"")}（${esc(r.profession_source||"")}）</h2>
+      ${r.request_labor_price
+        ? `<div class="small" id="v1-labor-sent">本次按请求传入的市场人工单价组价（${esc(Object.keys(r.request_labor_price).join("、"))}）；「库内基价」与「接人工」两组各自闭合。</div>`
+        : `<div class="small" id="v1-labor-sent">本次未带市场人工单价（未填写/未确认），对照只有「库内基价」。</div>`}
+      ${amount}
+      ${caliber}
+      ${altBlock}
+      <div class="small">状态 ${esc(r.status||"")}｜恒等式 ${esc(r.identity_check||"")}（${r.identity_ok?"闭合":"不闭合"}）</div>
+      ${r.note?`<div class="small" id="v1-note">${esc(r.note)}</div>`:""}
+      ${r.labor_source_note?`<div class="small">${esc(r.labor_source_note)}</div>`:""}
+      ${r.bill_rules_note?`<div class="small">${esc(r.bill_rules_note)}</div>`:""}
+      ${detail}
+      <table style="margin-top:8px"><thead><tr>
+        <th>编码</th><th>名称</th><th>单位</th><th class="num">套法</th><th class="num">取到价</th><th>状态</th>
+      </tr></thead><tbody>${rows}</tbody></table>
+      <div class="small">行底色为黄 = 挂了套法但一条价都没取到，不许当「已计价」。</div>
+      <div class="row" style="margin-top:8px">
+        <button type="button" class="act v1-export" id="v1-export">导出（带对照口径）</button>
+        <span class="small" id="v1-export-state">按本次口径新生成一份件，不覆盖历史出件。</span>
+      </div>
+      <div id="v1-export-out"></div>
+    </div>`;
+}
+
+/* ---- 导出（T-20261123-002）---------------------------------------------
+   只把已有 /export 的响应摊开给用户看：数量口径照抄，对照口径逐行列出
+   标签 / A / 人工 / 总价。页面不重算、不合并、不相加，也不许把对照数
+   传给后端（后端按本次组价现算）。 */
+async function v1Export(btn){
+  const out = $("#v1-export-out");
+  const state = $("#v1-export-state");
+  if(!v1Pid) throw uiErr({code:"E_NO_PROJECT", message:"还没有工程，先导入清单"});
+  if(out) out.innerHTML = '<div class="loadbar"></div>';
+  if(state) state.textContent = "导出中…（按本次组价现算对照口径）";
+  try{
+    const r = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/export", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({system_id: v1Meta.system_id, ...v1PriceBody()})
+    });
+    if(state) state.textContent = "已生成新件：" + (r.path || "");
+    renderV1Export(r);
+    showOk("导出完成：" + (r.path || ""));
+    return r;
+  }catch(e){
+    if(state) state.textContent = "导出失败：" + ((e && e.message) || "接口报错");
+    if(out) out.innerHTML = `<div class="warnbox">导出未完成：${esc((e&&e.message)||"接口报错")}</div>`;
+    throw e;
+  }
+}
+
+function renderV1Export(r){
+  const out = $("#v1-export-out");
+  if(!out) return;
+  const alts = Array.isArray(r.alt_calibers) ? r.alt_calibers : [];
+  const rows = alts.map(a => {
+    const label = String((a && a.label) || "");
+    return `<tr data-label="${esc(label)}">
+      <td>${esc(label)}</td>
+      <td class="num mono">${esc(String((a && a.A) || ""))}</td>
+      <td class="num mono">${esc(String((a && a.labor) || ""))}</td>
+      <td class="num mono">${esc(String((a && a.total) || ""))}</td>
+    </tr>`;
+  }).join("");
+  const qb = (r.qty_basis == null || r.qty_basis === "") ? "" : String(r.qty_basis);
+  const last = (v1LastPrice && v1LastPrice.qty_basis) ? String(v1LastPrice.qty_basis) : "";
+  const sameLine = last
+    ? `<div class="small" id="v1-export-same">与组价接口口径一致：${last === qb ? "是" : "否（" + esc(last) + "）"}</div>`
+    : "";
+  const altTable = rows
+    ? `<table id="v1-export-alt" style="margin-top:8px"><thead><tr>
+         <th>对照口径标签（出件原文）</th><th class="num">A</th><th class="num">人工</th><th class="num">总价</th>
+       </tr></thead><tbody>${rows}</tbody></table>
+       <div class="small">同一行的 A / 人工 / 总价是同一次复算，跨行不得拼成一对；各组成项不相加。</div>`
+    : `<div class="warnbox" id="v1-export-alt">本次导出未返回对照口径（alt_calibers 为空）——不补造数字。</div>`;
+  const sheets = Array.isArray(r.sheets) ? r.sheets.join("、") : String(r.sheets || "");
+  out.innerHTML = `
+    <div class="card" id="v1-export-preview" style="margin-top:10px;border-color:#c9dbfb">
+      <h2>导出预览 · 新出件已生成</h2>
+      <div class="small">文件：<span class="mono">${esc(r.path || "（响应未给 path）")}</span></div>
+      <div class="small">工作表：${esc(sheets || "（响应未给 sheets）")}</div>
+      <div class="small" id="v1-export-caliber">数量口径：${qb ? esc(qb) : "未标注·待核实（导出响应未给 qty_basis）"}</div>
+      ${sameLine}
+      <div class="small">状态：${esc(r.status || "")}｜可采信：${r.total_ok ? "是" : "否"}${r.reason ? "｜" + esc(r.reason) : ""}</div>
+      ${altTable}
+    </div>`;
 }
 
 async function v1PutQuotas(code, quotas){
@@ -1662,6 +1929,22 @@ async function v1PutQuotas(code, quotas){
   });
   await refreshV1Bills();
 }
+
+/* 人工单价输入框：清空也要能被读到——清空后 v1LaborPayload() 返回 null，
+   请求体退回只有 system_id（不得沿用上一次确认过的值）。 */
+const V1_LABOR_INPUTS = {"v1-labor-tj-rule":"tjRule", "v1-labor-tj-market":"tjMarket",
+                         "v1-labor-zs-rule":"zsRule", "v1-labor-zs-market":"zsMarket"};
+document.addEventListener("input", ev => {
+  const t = ev.target;
+  const key = t && V1_LABOR_INPUTS[t.id];
+  if(!key) return;
+  v1Labor = Object.assign({}, v1Labor, {[key]: t.value});
+});
+document.addEventListener("change", ev => {
+  const t = ev.target;
+  if(!t || t.id !== "v1-labor-confirmed") return;
+  v1Labor = Object.assign({}, v1Labor, {confirmed: !!t.checked});
+});
 
 document.addEventListener("click", ev => {
   const del = ev.target.closest && ev.target.closest(".v1-del");
@@ -1687,6 +1970,18 @@ document.addEventListener("click", ev => {
     const next = (bill && bill.quotas || []).map(q => ({no:q.no, name:q.name, unit:q.unit, qty:q.qty}));
     next.push({no, qty});
     withBusy(add, () => v1PutQuotas(code, next));
+    return;
+  }
+  const pr = ev.target.closest && ev.target.closest(".v1-price");
+  if(pr && v1Pid){
+    ev.preventDefault();
+    withBusy(pr, v1Price);
+    return;
+  }
+  const ex = ev.target.closest && ev.target.closest(".v1-export");
+  if(ex && v1Pid){
+    ev.preventDefault();
+    withBusy(ex, () => v1Export(ex));
     return;
   }
   const rec = ev.target.closest && ev.target.closest(".v1-suggest");
@@ -1795,6 +2090,11 @@ $("#gbq-go").onclick = ()=> withBusy($("#gbq-go"), async ()=>{
       Object.entries(t.by_unit||{}).map(([u,n])=>`${esc(u)} ${n}`).join(" ｜ ")}</div>`;
 });
 
+$("#w-import").onclick = ()=>{
+  closeWelcome();
+  const btn = $("#btn-import");
+  if(btn) btn.click();
+};
 $("#w-close").onclick = closeWelcome;
 $("#w-pick").onclick = ()=>{ closeWelcome(); $("#proj-sel").focus(); };
 $("#w-doc").onclick = ()=>{
@@ -1863,7 +2163,9 @@ if(QS.get("dir")) { DIR = QS.get("dir"); localStorage.setItem("jxjia_dir", DIR);
   const t = QS.get("tab");
   if(t){ const b = document.querySelector(`nav button[data-tab="${t}"]`); if(b) b.click(); }
   if(QS.get("welcome")!=="0" && (!localStorage.getItem("jxjia_seen") || QS.get("welcome")==="1")) openWelcome();
-  if(QS.get("import")==="1") $("#btn-import").click();
+  // 启动要跑 5 个 await，用户可能在这一行执行之前就已经点过「开始导入」并出了结果；
+  // 这时再自动「打开」对话框会把结果清掉。用 V1_IMPORTED 拦住（T-20261122-006）。
+  if(QS.get("import")==="1" && !V1_IMPORTED) $("#btn-import").click();
 })();
 </script>
 </body>
