@@ -101,6 +101,19 @@ def export_pack(project_dir: str, out_path: str | None = None,
             ws4.append(["", "未生成取费追溯", "", "", "",
                         "该工程无可计价定额或费率缺源，按契约不推算"])
 
+    # 说明页：口径声明（版次/可计价/缺口），随文件自证
+    try:
+        info = wb.create_sheet("说明", 0)
+        info.append(["项目", name])
+        info.append(["导出时间", datetime.datetime.now().strftime("%Y-%m-%d %H:%M")])
+        info.append(["定额依据", "江西省 2000–2006 序列定额库 + 2017/2023 定额书 OCR（每行标注版次与册页）"])
+        info.append(["计价口径", "基价法：定额基价 × 含量；无基价条目不出数，只列缺口"])
+        info.append(["2017 定额", "仅总价参考：人工费覆盖率 6%，措施费/规费链不出数"])
+        info.append(["清单条数", len(bills)])
+        info.append(["使用说明", "「缺口说明」页列出未套上/缺价条目与建议查册，可据此人工补录"])
+        info.append([])
+    except Exception:
+        pass
     # 缺口说明：本工程哪些清单既无历史套法、也无 ≥50 分可计价推荐
     try:
         from tools.engine.quota_suggest import suggest as _sug
