@@ -60,27 +60,34 @@ def main() -> int:
     gb_lines = []
     try:
         con = sqlite3.connect(f"file:{os.path.join(ROOT, 'sjms_quota.sqlite')}?mode=ro", uri=True)
-        codes = [r[0] for r in con.execute(
-            "SELECT DISTINCT 清单编码 FROM gbq_project_boq "
+        code_name = [(r[0], r[1]) for r in con.execute(
+            "SELECT DISTINCT 清单编码, 名称 FROM gbq_project_boq "
             "WHERE trim(ifnull(清单编码,''))<>''")]
+        codes = [c for c, _ in code_name]
         con.close()
         from tools.engine.quota_suggest import suggest
-        wp = ws = wsp = 0
-        for c in codes:
+        FEE = ("安全文明施工", "临时设施", "夜间施工", "二次搬运", "冬雨季", "已完工程保护",
+               "赶工", "检验试验", "工程定位", "特殊地区")
+        REAL = ("签证", "暂估", "认价", "索赔", "零星")
+        wp = ws = wsp = skipped = 0
+        for c, nm in code_name:
+            if str(c).startswith("0413") or any(w in (nm or "") for w in FEE) \
+                    or any(w in (nm or "") for w in REAL) or "B" in str(c):
+                skipped += 1
+                continue
             if plans_for(c, limit_sources=1):
                 wp += 1
                 continue
-            r = suggest(c, "", k=1)
-            if r:
+            r = suggest(c, nm or "", k=3)
+            if any(x.score >= 50 and x.base and x.base > 0 for x in r):
                 ws += 1
-                if r[0].base and r[0].base > 0:
-                    wsp += 1
-        n = max(len(codes), 1)
+                wsp += 1
+        n = max(len(codes) - skipped, 1)
         gb_lines = ["", "## GBQ 80 本真实工程清单覆盖", "",
-                    f"- 清单编码去重：{len(codes)}",
+                    f"- 清单编码去重：{len(codes)}（其中措施费/签证等 {skipped} 条不计）",
                     f"- 有历史套法：**{wp}（{100.0 * wp / n:.1f}%）**",
-                    f"- 无历史但有推荐：**{ws}（{100.0 * ws / n:.1f}%）**，其中可计价 {wsp}",
-                    f"- **合计可用（历史+推荐）：{wp + ws}（{100.0 * (wp + ws) / n:.1f}%）**"]
+                    f"- 无历史但有可计价推荐：**{ws}（{100.0 * ws / n:.1f}%）**",
+                    f"- **合计可用：{wp + ws}（{100.0 * (wp + ws) / n:.1f}%）**"]
     except Exception as exc:
         gb_lines = ["", f"（GBQ 覆盖统计失败：{exc}）"]
     real = [r for r in rows if not r[4]]
