@@ -87,6 +87,13 @@ def main() -> int:
         d["可计价"] += ok
         d[status] = d.get(status, 0) + 1
 
+    # 旧序列库/定额书条目：基价已在 quota_book_price 核定，直接按「书内基价」入表
+    old = con.execute("""SELECT 书, 编号, 名称, 单位, 基价 FROM quota_book
+                         WHERE trim(ifnull(基价,0))<>'' """).fetchall()
+    for book, code, name, unit, base in old:
+        base = float(base or 0)
+        out.append((book, code, name, unit, base, base, 0.0, 0,
+                    "书内基价" if base > 0 else "缺价不可算", 1 if base > 0 else 0))
     con.executemany("INSERT INTO quota_price_calc VALUES (?,?,?,?,?,?,?,?,?,?)", out)
     con.commit()
 
