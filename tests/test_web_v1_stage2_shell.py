@@ -89,3 +89,53 @@ def test_old_preview_copy_does_not_call_2013_fee_available():
     assert "待核实" in load, "旧工程预览在 2013 通道上应提示待核实，而不是可出件"
     summary = _func_src("renderSummary")
     assert "口径可用" not in summary
+
+
+def test_bianzhi_is_default_tab_and_old_tabs_are_demoted():
+    markup = _markup()
+    nav = re.search(r"<nav>(.*?)</nav>", markup, re.S)
+    assert nav, "缺少导航"
+    nav_html = nav.group(1)
+    assert 'data-tab="v1"' in nav_html, "导航没有编制页签"
+    assert re.search(r'<button[^>]*class="[^"]*\bon\b[^"]*"[^>]*data-tab="v1"', nav_html) or re.search(
+        r'<button[^>]*data-tab="v1"[^>]*class="[^"]*\bon\b', nav_html
+    ), "编制页签不是默认选中：%s" % nav_html
+    assert not re.search(r'<button[^>]*class="[^"]*\bon\b[^"]*"[^>]*data-tab="proj"', nav_html), (
+        "旧工程页签仍是默认选中"
+    )
+    assert "旧工程库" in nav_html or "预览" in nav_html, "旧工程页签未降级标注"
+    assert 'id="pane-v1"' in markup and re.search(r'<section[^>]*id="pane-v1"[^>]*class="[^"]*\bpane\b[^"]*\bon\b', markup) or re.search(
+        r'<section[^>]*class="[^"]*\bpane\b[^"]*\bon\b[^"]*"[^>]*id="pane-v1"', markup
+    ), "默认可见的不是 #pane-v1"
+    assert 'id="pane-proj"' in markup
+    assert not re.search(r'<section[^>]*id="pane-proj"[^>]*class="[^"]*\bon\b', markup), (
+        "#pane-proj 不应在冷启动时带 .on"
+    )
+    pane_v1 = re.search(r'<section[^>]*id="pane-v1".*?</section>', markup, re.S)
+    assert pane_v1, "找不到 #pane-v1 区块"
+    assert "P6.3" not in pane_v1.group(0), "编制主界面不得放置 P6.3 编辑"
+    assert "挂定额" not in pane_v1.group(0), "编制主界面不得放置旧挂定额入口"
+
+
+def test_import_is_primary_and_gbq_open_is_readonly_secondary():
+    markup = _markup()
+    # 两个按钮必须且只必须出现一次，避免迁入编制栏后 id 重复
+    assert markup.count('id="btn-import"') == 1
+    assert markup.count('id="btn-open-gbq"') == 1
+    m_imp = re.search(r'<button([^>]*)id="btn-import"([^>]*)>([^<]*)</button>', markup)
+    m_gbq = re.search(r'<button([^>]*)id="btn-open-gbq"([^>]*)>([^<]*)</button>', markup)
+    assert m_imp and m_gbq
+    imp_attrs = m_imp.group(1) + m_imp.group(2)
+    gbq_attrs = m_gbq.group(1) + m_gbq.group(2)
+    assert re.search(r'class="[^"]*\bact\b', imp_attrs), "导入清单必须是主按钮 act"
+    assert not re.search(r'class="[^"]*\bact\b', gbq_attrs), "打开广联达件不得再与导入同为主色 act"
+    assert re.search(r'class="[^"]*\bgh\b', gbq_attrs), "打开广联达件应为次级 gh 按钮"
+    assert "只读预览" in m_gbq.group(3) or "只读预览" in gbq_attrs
+    assert "加密" in gbq_attrs or "不是解密" in gbq_attrs or "不写工程库" in gbq_attrs or "不写工程库" in markup[markup.find("gbq-panel"):markup.find("gbq-panel")+800]
+    pane = re.search(r'<section[^>]*id="pane-v1".*?</section>', markup, re.S)
+    assert pane and 'id="btn-import"' in pane.group(0) and 'id="btn-open-gbq"' in pane.group(0), (
+        "导入与只读预览按钮应放在编制页工具条，否则不点旧标签就无法导入"
+    )
+    assert 'id="v1-empty"' in markup and "表-08" in markup and "表-09" in pane.group(0)
+    html = _html()
+    assert "function showV1Pane(" in html, "缺少 showV1Pane()"

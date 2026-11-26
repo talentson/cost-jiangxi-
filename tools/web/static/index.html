@@ -103,7 +103,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button class="gh" id="btn-diag" title="导出诊断包（只含环境与状态，不含定额库/工程库原件）">诊断包</button>
 </header>
 <nav>
-  <button class="on" data-tab="proj">工程（清单/子目/汇总）</button>
+  <button class="on" data-tab="v1">编制</button>
+  <button data-tab="proj">旧工程库 / 预览</button>
   <button data-tab="quota">定额换算（点选）</button>
   <button data-tab="mat">材料价</button>
   <button data-tab="rep">报表产物</button>
@@ -113,8 +114,17 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="iprice">信息价库（只读）</button>
 </nav>
 <main>
+  <section class="pane on" id="pane-v1">
+    <div class="row" id="v1-toolbar">
+      <button class="act" id="btn-import" title="导入已导出的表-08/表-09（.xls / .xlsx），在本页绑定体系并查看清单">导入清单…</button>
+      <button class="gh" id="btn-open-gbq" title="只读预览已导出的广联达 .xls / .xlsx，不写工程库，不是解密原生加密 GBQ">打开广联达导出件（只读预览）…</button>
+    </div>
+    <div id="v1-workbench">
+      <div class="empty" id="v1-empty">请导入已导出的表-08/表-09（.xls / .xlsx）进入编制台。不打开加密 GBQ，不自动组价。</div>
+    </div>
+  </section>
   <!-- 工程 -->
-  <section class="pane on" id="pane-proj">
+  <section class="pane" id="pane-proj">
     <div class="row">
       <label class="small">口径</label>
       <select id="regime">
@@ -123,8 +133,6 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
         <option value="2024s">2024 简易计税（待核实）</option>
       </select>
       <button class="act" id="btn-recalc">重算（只读，不落库）</button>
-      <button class="act" id="btn-import" title="导入已导出的表-08/表-09（.xls / .xlsx），在本页绑定体系并查看清单">导入清单…</button>
-      <button class="act" id="btn-open-gbq" title="直接打开广联达 GBQ4 导出件 .xls（BIFF8 直读）或导出报表 .xlsx，只读预览工程树">打开广联达件…</button>
       <input type="text" id="dir-open" placeholder="工程目录（含 project.db）" style="width:250px"
              title="打开任意位置的工程目录：不在下拉列表里的工程（例如验收夹具）用它">
       <button class="gh" id="btn-open-dir" title="按路径打开工程（只读）">打开目录…</button>
@@ -339,7 +347,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
 <!-- 打开广联达工程文件（只读预览，不写库） -->
 <div class="ovl" id="gbq-panel">
   <div class="modal" style="width:min(1000px,96vw)">
-    <h2>打开广联达工程文件</h2>
+    <h2>打开广联达导出件（只读预览）</h2>
     <div class="small">支持 <span class="mono">.xls</span>（广联达 GBQ4 导出件，按 BIFF8 记录链直读，零外部依赖）与
       <span class="mono">.xlsx</span>（广联达导出报表）。<b>只读预览</b>：不写工程库；要落成工程请走「导入清单」。
       源件的综合单价/合价列为空时（招标清单常这样导出），页面写<b>「未填」</b>，不当 0 计入任何合计。</div>
@@ -385,6 +393,10 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
 </div>
 <script>
 const $ = s => document.querySelector(s);
+function showV1Pane(){
+  const b = document.querySelector('nav button[data-tab="v1"]');
+  if(b) b.click();
+}
 const fmt = n => { if(n===null||n===undefined||n==="") return ""; const v = typeof n==="string" ? n.trim().replace(/,/g,"") : n; const x = Number(v); return Number.isFinite(x) ? x.toLocaleString("zh-CN",{minimumFractionDigits:2,maximumFractionDigits:2}) : ""; };
 const fmtInt = n => (n===null||n===undefined||n==="") ? "" : Number(n).toLocaleString("zh-CN");
 let META=null, ITEMS=[], CUR=null, DIR=localStorage.getItem("jxjia_dir")||"";
@@ -2095,7 +2107,7 @@ $("#w-import").onclick = ()=>{
   const btn = $("#btn-import");
   if(btn) btn.click();
 };
-$("#w-close").onclick = closeWelcome;
+$("#w-close").onclick = ()=>{ closeWelcome(); showV1Pane(); };
 $("#w-pick").onclick = ()=>{ closeWelcome(); $("#proj-sel").focus(); };
 $("#w-doc").onclick = ()=>{
   const p = $("#w-doc-path").textContent;
