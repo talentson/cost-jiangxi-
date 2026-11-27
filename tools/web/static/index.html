@@ -1898,6 +1898,28 @@ function renderV1Workbench(r, bills){
     preflight: (r && r.preflight) || v1Meta.preflight || ""
   });
   v1Bills = bills.bills || [];
+  // 首次绘制必须由 renderV1Workbench 写入 #v1-workbench（源合约测试读取本函数原文）。
+  // 若壳层已在（含刷新后部分节点还在），交给 ensureV1Shell 按既有逻辑补齐并保留人工/组价区。
+  if(!$("#v1-status") && !$("#v1-grid") && !$("#v1-labor-box") && !$("#v1-price-out") && !$("#v1-suggest")){
+    $("#v1-workbench").innerHTML = `
+      <div id="v1-status"></div>
+      <div class="grid" id="v1-grid">
+        <div class="card"><h2>工程与分部</h2><div id="v1-tree" class="list"></div></div>
+        <div class="card"><h2>清单</h2>
+          <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
+          <div id="v1-bills-wrap"></div>
+        </div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
+      </div>
+      <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="act v1-price">组价出数（只算已确认套法）</button>
+        <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
+      </div>
+      <div class="warnbox" id="v1-stale-note" style="display:none"></div>
+      <div id="v1-price-out"></div>
+      <div id="v1-suggest" style="margin-top:10px"></div>`;
+  }
   ensureV1Shell();
   if(switched){
     const priceOut = $("#v1-price-out");
