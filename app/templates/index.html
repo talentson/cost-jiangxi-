@@ -84,6 +84,7 @@
         <h3>工程信息</h3>
         <div class="kpi" id="kpi"></div>
         <p class="muted" id="note"></p>
+        <div id="edmix" class="muted"></div>
       </div>
       <div class="card">
         <h3>可组价覆盖</h3>
@@ -109,6 +110,7 @@
       <div class="card"><h3>措施项目</h3>
         <p class="muted">按费用定额费率计取（安全文明施工、夜间施工、二次搬运、冬雨季、已完工程保护等）；单价措施按定额另行组价。</p>
         <table id="measure"><thead><tr><th>名称</th><th>计费基数</th><th>费率</th><th>金额</th></tr></thead><tbody></tbody></table>
+        <p class="muted" id="msum"></p>
       </div>
     </section>
 
@@ -152,6 +154,7 @@
         <div class="row">
           <button class="btn primary" id="btn-exp">生成导出包（xlsx）</button>
           <button class="btn" id="btn-pdf">打印 PDF</button>
+          <select id="fmt" class="btn"><option value="xlsx">xlsx</option><option value="ods">ods</option><option value="pdf">pdf</option></select>
         </div>
         <p class="muted" style="margin-top:8px">导出包含：说明、清单、组价方案、体检、取费依据、缺口说明。</p>
       </div>
@@ -205,7 +208,11 @@ async function loadAll(){
   $('#b-h').style.width=100*cov.history/t+'%'; $('#b-s').style.width=100*cov.suggested/t+'%';
   $('#b-u').style.width=100*(cov.suggested_unpriced||0)/t+'%'; $('#b-g').style.width=100*cov.gap/t+'%';
   $('#covtxt').textContent=`历史 ${cov.history}｜可计价 ${cov.suggested}｜缺价 ${cov.suggested_unpriced}｜无方案 ${cov.gap}`;
-  try{const pr=await j(`/api/projects/${PID}/profile`); $('#note').textContent='口径：'+(pr.note||'');}catch(e){}
+  try{const pr=await j(`/api/projects/${PID}/profile`); $('#note').textContent='口径：'+(pr.note||'');
+    const mix=pr.adopted_by_edition||{}; const keys=Object.keys(mix);
+    $('#edmix').textContent = keys.length? '已采用定额版次：'+keys.map(k=>`${k} ${mix[k]} 条`).join('｜')
+      : '尚未采用定额（可在「分部分项」点 ＋ 或到「定额库」检索）';
+  }catch(e){}
   await loadBills();
 }
 async function loadBills(){
@@ -245,7 +252,8 @@ async function loadMeasure(){ const r=await j(`/api/projects/${PID}/measure`).ca
   $('#measure tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.base||'—'}</td>
     <td>${x.rate??'—'}</td><td>${x.amount??''}</td></tr>`).join('')
     ||'<tr><td colspan="4" class="muted">暂无措施项目数据（按费用定额费率计取）</td></tr>';
-  if(r.note){ }
+  const total=(r.items||[]).reduce((a,x)=>a+(parseFloat(x.amount)||0),0);
+  $('#msum').textContent='措施项目合计 '+(total?total.toLocaleString()+' 元':'0');
 }
 async function loadOther(){ const r=await j(`/api/projects/${PID}/other`).catch(()=>({items:[]}));
   $('#other tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.seq??''}</td><td>${x.name}</td>
@@ -282,8 +290,10 @@ async function loadQuality(){ const h=await j('/api/health');
 $('#proj').onchange=()=>{PID=$('#proj').value;loadAll()};
 $('#btn-check').onclick=async()=>{const r=await j(`/api/projects/${PID}/check-summary`);
   toast(`体检完成：${JSON.stringify(r).slice(0,60)}`)};
-$('#btn-exp').onclick=async()=>{const r=await fetch(`/api/projects/${PID}/export?formats=xlsx`);
-  toast(r.ok?'导出完成（见 out 目录）':'导出失败')};
+$('#btn-exp').onclick=async()=>{const f=$('#fmt').value;
+  const r=await fetch(`/api/projects/${PID}/export?formats=${f}`);
+  toast(r.ok?`导出完成（${f}，见 out 目录）`:'导出失败')};
+$('#btn-pdf').onclick=()=>{const f='pdf';toast('PDF 导出走同一接口，已切换格式');$('#fmt').value='pdf'};
 loadProjects();
 </script>
 </body>
