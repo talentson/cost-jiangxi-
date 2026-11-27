@@ -118,6 +118,78 @@ def attach(pid: str, code: str, quota: str, content: float = 1.0) -> dict:
     return {"code": code, "quota": quota, "content": content, "subitems": n}
 
 
+def update_bill(pid: str, item_id: int, fields: dict) -> dict:
+    """行内编辑清单：名称/单位/工程量/特征（仅改非空字段）。"""
+    allow = {"name", "unit", "qty", "feature"}
+    sets, args = [], []
+    for k, v in (fields or {}).items():
+        if k in allow and v is not None:
+            sets.append("%s=?" % k)
+            args.append(v)
+    if not sets:
+        raise ValueError("无可更新字段")
+    con = sqlite3.connect(_db(pid))
+    try:
+        args.append(int(item_id))
+        cur = con.execute("UPDATE boq_item SET %s WHERE id=?" % ",".join(sets), args)
+        con.commit()
+        if cur.rowcount == 0:
+            raise ValueError("清单不存在：%s" % item_id)
+        r = con.execute("SELECT id, code, name, unit, qty, feature FROM boq_item WHERE id=?",
+                        (int(item_id),)).fetchone()
+    finally:
+        con.close()
+    return {"id": r[0], "code": r[1], "name": r[2], "unit": r[3], "qty": r[4],
+            "feature": r[5]}
+
+
+def add_bill(pid: str, code: str, name: str, unit: str = "", qty: float = 0.0,
+             feature: str = "") -> dict:
+    """新增清单（补录/漏项）。"""
+    if not (code or "").strip() or not (name or "").strip():
+        raise ValueError("编码与名称必填")
+    con = sqlite3.connect(_db(pid))
+    try:
+        cur = con.execute(
+            "INSERT INTO boq_item(code, name, unit, qty, feature) VALUES (?,?,?,?,?)",
+            (code.strip(), name.strip(), unit, qty, feature))
+        con.commit()
+        return {"id": cur.lastrowid, "code": code, "name": name, "unit": unit, "qty": qty}
+    finally:
+        con.close()
+
+
+def update_subitem(pid: str, sub_id: int, content: float | None = None,
+                   quota: str | None = None) -> dict:
+    """调整子目含量/换算（content 为含量系数）。"""
+    con = sqlite3.connect(_db(pid))
+    try:
+        row = con.execute("SELECT item_id, quota_code, content FROM boq_subitem WHERE id=?",
+                          (int(sub_id),)).fetchone()
+        if not row:
+            raise ValueError("子目不存在：%s" % sub_id)
+        new_content = float(content) if content is not None else (row[2] or 1)
+        new_quota = quota or row[1]
+        con.execute("UPDATE boq_subitem SET content=?, quota_code=? WHERE id=?",
+                    (new_content, new_quota, int(sub_id)))
+        con.commit()
+    finally:
+        con.close()
+    return {"id": sub_id, "quota": new_quota, "content": new_content}
+
+
+def subitems(pid: str, item_id: int) -> dict:
+    con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        rows = [dict(r) for r in con.execute(
+            "SELECT id, item_id, quota_code, content FROM boq_subitem WHERE item_id=?",
+            (int(item_id),))]
+    finally:
+        con.close()
+    return {"items": rows, "count": len(rows)}
+
+
 def quota_quality() -> dict:
     """定额库数据质量概览：生产表（严格校验）与隔离表条数，按书分组。"""
     db = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -405,8 +477,10 @@ def audit_export_formats(send_id: str, audit_id: str, formats: tuple[str, ...] =
     return {"files": outs}
 
 
-def export(pid: str) -> str:
-    return export_pack(os.path.join(ROOT, pid))
+def export(pid: str, sheets: tuple[str, ...] | None = None) -> str:
+    """导出包；sheets 为空则按默认五表。"""
+    kw = {"sheets": sheets} if sheets else {}
+    return export_pack(os.path.join(ROOT, pid), **kw)
 
 
 def delete_project(pid: str) -> dict:

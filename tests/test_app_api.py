@@ -277,3 +277,19 @@ def test_other_init_and_save():
     c.put(f"/api/projects/{pid}/other", json=[{"seq": "一", "amount": 1000}])
     r2 = c.get(f"/api/projects/{pid}/other").json()
     assert r2["total"] >= 1000
+
+
+def test_bill_crud_and_subitem_content():
+    pid = DEMO
+    new = c.post(f"/api/projects/{pid}/bills", params={
+        "code": "019999001001", "name": "测试补录清单", "unit": "m3", "qty": 5}).json()
+    assert new["id"]
+    upd = c.put(f"/api/projects/{pid}/bills/{new['id']}", json={"qty": 8}).json()
+    assert float(upd["qty"]) == 8
+    subs = c.get(f"/api/projects/{pid}/bills/{new['id']}/subitems").json()
+    assert "items" in subs
+
+
+def test_export_sheet_selection():
+    r = c.post(f"/api/projects/{DEMO}/export", params={"sheets": "清单,体检"})
+    assert r.status_code == 200 and r.json()["path"].endswith(".xlsx")

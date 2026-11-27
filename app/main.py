@@ -206,6 +206,37 @@ def api_indicators(pid: str, area: float = 0.0):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.put("/api/projects/{pid}/bills/{item_id}")
+def api_update_bill(pid: str, item_id: int, fields: dict):
+    try:
+        return service.update_bill(pid, item_id, fields)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/projects/{pid}/bills")
+def api_add_bill(pid: str, code: str, name: str, unit: str = "", qty: float = 0.0,
+                 feature: str = ""):
+    try:
+        return service.add_bill(pid, code, name, unit, qty, feature)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/projects/{pid}/bills/{item_id}/subitems")
+def api_subitems(pid: str, item_id: int):
+    return service.subitems(pid, item_id)
+
+
+@app.put("/api/projects/{pid}/subitems/{sub_id}")
+def api_update_subitem(pid: str, sub_id: int, content: float | None = None,
+                       quota: str | None = None):
+    try:
+        return service.update_subitem(pid, sub_id, content, quota)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/tree")
 def api_tree(pid: str):
     try:
@@ -390,8 +421,9 @@ def api_fee_trace(pid: str, profession: str = "建筑工程"):
 
 
 @app.post("/api/projects/{pid}/export")
-def api_export(pid: str):
+def api_export(pid: str, sheets: str = ""):
     try:
-        return {"path": service.export(pid)}
+        sel = tuple(x for x in (sheets or "").split(",") if x) or None
+        return {"path": service.export(pid, sel)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
