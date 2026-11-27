@@ -240,3 +240,55 @@ def test_bills_api_already_returns_unit_and_section_names(tmp_path, monkeypatch)
         assert "unit_name" in bill and "section_name" in bill
         assert "source_amount" in bill
         assert "priced_amount" not in bill
+
+
+def test_refresh_does_not_rebuild_labor_or_price_or_suggest_nodes():
+    html = _html()
+    assert "function ensureV1Shell(" in html
+    refresh = _func_src("refreshV1Bills")
+    assert "renderV1Workbench(" not in refresh, (
+        "refreshV1Bills 不得再走整台 renderV1Workbench，否则会清掉确认态和结果区"
+    )
+    assert "renderV1Tree(" in refresh and "renderV1BillsTable(" in refresh
+    assert 'innerHTML' not in refresh or (
+        "#v1-price-out" not in refresh and "$(\"#v1-price-out\")" not in refresh
+    )
+    # 更严：刷新函数源码里不得出现清空结果区或人工区
+    assert 'v1-price-out").innerHTML' not in refresh
+    assert 'v1-labor-box").innerHTML' not in refresh
+    assert 'v1-suggest").innerHTML' not in refresh
+    wb = _func_src("renderV1Workbench")
+    assert "ensureV1Shell(" in wb
+    assert "emptyV1Labor(" in wb, "换工程时仍须作废人工确认"
+
+
+def test_confirm_message_and_stale_price_hint_exist():
+    html = _html()
+    suggest = _func_src("showV1Suggest")
+    assert "尚未组价" in suggest, "确认写入后应提示尚未组价"
+    assert "refreshV1Bills(" in suggest
+    # 确认提示必须在刷新之后仍写入，或写到刷新不会毁掉的节点
+    assert suggest.rfind("尚未组价") > suggest.rfind("refreshV1Bills(") or "v1-confirm-msg" in suggest
+    assert "v1-stale-note" in html
+    assert "需重新出数" in html
+    assert re.search(r"v1-stale-note", _func_src("v1PutQuotas") + _func_src("refreshV1Bills") + html)
+    # 不得自动组价
+    put = _func_src("v1PutQuotas")
+    assert "v1Price(" not in put and "/price" not in put
+
+
+def test_price_and_export_hooks_stay_on_main_pane_with_same_rules():
+    markup = _markup()
+    pane = re.search(r'<section[^>]*id="pane-v1".*?</section>', markup, re.S)
+    # 稳定挂点应在编制页标记里预留，或由 ensureV1Shell / renderV1Workbench 创建
+    html = _html()
+    assert 'id="v1-price-out"' in html
+    price = _func_src("renderV1Price")
+    assert 'id="v1-export"' in price and 'id="v1-export-out"' in price
+    assert "total_status" in price and "qty_basis" in price and "alt_calibers" in price
+    assert "不相加" in price or "不相加" in _func_src("renderV1Export")
+    exp = _func_src("v1Export")
+    assert '"alt_calibers"' not in exp
+    assert "v1PriceBody()" in exp
+    assert re.search(r'encodeURIComponent\(v1Pid\)\s*\+\s*"/export"', exp)
+    assert "不覆盖" in price or "不覆盖" in _func_src("renderV1Export") or "不覆盖历史" in html

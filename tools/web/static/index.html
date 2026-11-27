@@ -1803,15 +1803,57 @@ function renderV1Current(){
     <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>`;
 }
 
+function v1MarkStaleIfPriced(){
+  const note = $("#v1-stale-note");
+  if(!note) return;
+  if(v1LastPrice){
+    note.textContent = "套法已改、结果是上次组价，需重新出数。";
+    note.style.display = "";
+  }
+}
+
+function ensureV1Shell(){
+  const root = $("#v1-workbench");
+  if(!root) return;
+  if(!$("#v1-status") || !$("#v1-grid") || !$("#v1-labor-box") || !$("#v1-price-out") || !$("#v1-suggest")){
+    const laborKeep = $("#v1-labor-box") ? $("#v1-labor-box").innerHTML : "";
+    const priceKeep = $("#v1-price-out") ? $("#v1-price-out").innerHTML : "";
+    const sugKeep = $("#v1-suggest") ? $("#v1-suggest").innerHTML : "";
+    root.innerHTML = `
+      <div id="v1-status"></div>
+      <div class="grid" id="v1-grid">
+        <div class="card"><h2>工程与分部</h2><div id="v1-tree" class="list"></div></div>
+        <div class="card"><h2>清单</h2>
+          <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
+          <div id="v1-bills-wrap"></div>
+        </div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
+      </div>
+      <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
+      <div class="row" style="margin-top:10px">
+        <button type="button" class="act v1-price">组价出数（只算已确认套法）</button>
+        <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
+      </div>
+      <div class="warnbox" id="v1-stale-note" style="display:none"></div>
+      <div id="v1-price-out"></div>
+      <div id="v1-suggest" style="margin-top:10px"></div>`;
+    if(laborKeep && !$("#v1-labor-tj-rule")) $("#v1-labor-box").innerHTML = laborKeep;
+    if(priceKeep) $("#v1-price-out").innerHTML = priceKeep;
+    if(sugKeep) $("#v1-suggest").innerHTML = sugKeep;
+  }
+}
+
 function renderV1Workbench(r, bills){
   V1_IMPORTED = true;      // 面板里已经有结果：此后自动打开对话框不得清空（见 #btn-import）
   const prevPid = v1Pid;
   const nextPid = r.project_id || bills.project_id || v1Pid;
   // 换工程时上一工程确认过的人工单价作废：不许悄悄带到下一个工程请求体里。
-  if(prevPid && nextPid && prevPid !== nextPid){
+  const switched = !!(prevPid && nextPid && prevPid !== nextPid);
+  if(switched){
     v1Labor = emptyV1Labor();
     v1TreeFilter = {unit:null, section:null};
     v1SelectedCode = "";
+    v1LastPrice = null;
   }
   v1Pid = nextPid;
   v1Meta = Object.assign({}, v1Meta, r, {
@@ -1826,17 +1868,16 @@ function renderV1Workbench(r, bills){
     preflight: (r && r.preflight) || v1Meta.preflight || ""
   });
   v1Bills = bills.bills || [];
-  $("#v1-workbench").innerHTML = `
-    <div id="v1-status"></div>
-    <div class="grid" id="v1-grid">
-      <div class="card"><h2>工程与分部</h2><div id="v1-tree" class="list"></div></div>
-      <div class="card"><h2>清单</h2>
-        <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
-        <div id="v1-bills-wrap"></div>
-      </div>
-      <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
-    </div>
-    <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb">
+  ensureV1Shell();
+  if(switched){
+    const priceOut = $("#v1-price-out");
+    if(priceOut) priceOut.innerHTML = "";
+    const sug = $("#v1-suggest");
+    if(sug) sug.innerHTML = "";
+  }
+  if(!$("#v1-labor-tj-rule")){
+    const box = $("#v1-labor-box");
+    if(box) box.innerHTML = `
       <div class="small"><b>市场人工单价（可选，按工程确认）</b>：不填写或未确认时，组价请求只发 system_id（不带 labor_price），结果里只有「库内基价」对照，没有「接人工」行。</div>
       <div class="small" style="margin-top:4px">
         建筑（tj2005）定额价 <input id="v1-labor-tj-rule" style="width:6em" value="${esc(v1Labor.tjRule)}">
@@ -1847,14 +1888,8 @@ function renderV1Workbench(r, bills){
       <label class="small" style="display:block;margin-top:4px">
         <input type="checkbox" id="v1-labor-confirmed" ${v1Labor.confirmed?"checked":""}>
         我确认以上市场人工单价用于本工程（两库都填齐才生效；清空任一项即按未确认处理，不带 labor_price）
-      </label>
-    </div>
-    <div class="row" style="margin-top:10px">
-      <button type="button" class="act v1-price">组价出数（只算已确认套法）</button>
-      <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
-    </div>
-    <div id="v1-price-out"></div>
-    <div id="v1-suggest" style="margin-top:10px"></div>`;
+      </label>`;
+  }
   renderV1Status(r, bills);
   renderV1Tree();
   renderV1BillsTable();
@@ -1863,7 +1898,17 @@ function renderV1Workbench(r, bills){
 
 async function refreshV1Bills(){
   const bills = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills");
-  renderV1Workbench(v1Meta, bills);
+  v1Meta = Object.assign({}, v1Meta, {
+    project_id: bills.project_id || v1Pid,
+    name: bills.name || v1Meta.name,
+    system_id: bills.system_id || v1Meta.system_id,
+    status: bills.status || v1Meta.status
+  });
+  v1Bills = bills.bills || [];
+  renderV1Status(v1Meta, bills);
+  renderV1Tree();
+  renderV1BillsTable();
+  renderV1Current();
 }
 
 /* ---- 组价出数 ----------------------------------------------------------
@@ -1894,6 +1939,7 @@ async function v1Price(){
 }
 
 function renderV1Price(r){
+  const stale=$("#v1-stale-note"); if(stale && stale.style) stale.style.display="none";
   const out = $("#v1-price-out");
   if(!out) return;
   v1LastPrice = r;
@@ -2060,6 +2106,7 @@ async function v1PutQuotas(code, quotas){
     body: JSON.stringify({system_id: v1Meta.system_id, quotas})
   });
   await refreshV1Bills();
+  v1MarkStaleIfPriced();
 }
 
 /* 人工单价输入框：清空也要能被读到——清空后 v1LaborPayload() 返回 null，
@@ -2162,8 +2209,10 @@ async function showV1Suggest(code){
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({quotas})
     });
-    box.innerHTML = `<div class="okbox">已确认写入 ${picked.length} 条套法，尚未组价。</div>`;
     await refreshV1Bills();
+    const msg = $("#v1-suggest");
+    if(msg) msg.innerHTML = `<div class="okbox" id="v1-confirm-msg">已确认写入 ${picked.length} 条套法，尚未组价。</div>`;
+    v1MarkStaleIfPriced();
   });
 }
 
