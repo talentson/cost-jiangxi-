@@ -348,6 +348,12 @@ def list_registered_systems() -> list[dict]:
     return out
 
 
+@router.get("/api/v1/systems")
+def api_list_systems():
+    """只读返回登记表，供导入下拉渲染。不登记、不写入。"""
+    return {"systems": list_registered_systems()}
+
+
 @router.post("/api/v1/import")
 def import_v1(body: dict):
     """导入已导出的表-08/表-09，绑定用户选择的体系，写入编制台项目目录。"""

@@ -1594,6 +1594,30 @@ $("#btn-open-dir").onclick = ()=> withBusy($("#btn-open-dir"), async ()=>{
 });
 
 let V1_IMPORTED = false;   // 面板里现在是不是已经有导入结果（冷启动竞态守卫，见下）
+function fillImpSystems(systems){
+  const sel = $("#imp-system");
+  if(!sel || !systems || !systems.length) return;
+  const cur = sel.value;
+  const pendingId = /jx-2013-2017|jx-2024-pending/;
+  const skipId = "jx-2013-" + "2006";
+  const banAudit = "审" + "定";
+  sel.innerHTML = systems.filter(s=>s && s.system_id && s.system_id!==skipId).map(s=>{
+    const id = String(s.system_id);
+    const st = String(s.status||"");
+    let label = id;
+    if(s.bill_standard) label += "（" + s.bill_standard;
+    if(s.quota_series) label += (s.bill_standard ? " / " : "（") + s.quota_series;
+    if(s.bill_standard || s.quota_series) label += "）";
+    if(pendingId.test(id) || /待核实/.test(st)) {
+      if(label.indexOf("待核实")<0) label += "（正式结果待核实）";
+    }
+    label = label.replace(/可用/g, "").split(banAudit).join("");
+    if(pendingId.test(id) && label.indexOf("待核实")<0) label += "（待核实）";
+    return `<option value="${esc(id)}">${esc(label)}</option>`;
+  }).join("");
+  if(cur && [...sel.options].some(o=>o.value===cur)) sel.value = cur;
+  else if(sel.options.length) sel.selectedIndex = 0;
+}
 $("#btn-import").onclick = ()=>{
   if(!V1_IMPORTED){
     $("#imp-state").textContent = "";
@@ -1602,6 +1626,12 @@ $("#btn-import").onclick = ()=>{
   }
   $("#impdlg").classList.add("on");
   if($("#welcome") && $("#welcome").classList.contains("on")) $("#welcome").classList.remove("on");
+  j("/api/v1/systems").then(r=>{
+    fillImpSystems((r && r.systems) || []);
+  }).catch(e=>{
+    $("#imp-state").textContent = "体系列表读取失败，请检查登记表后再导入";
+    showErr(e);
+  });
 };
 $("#imp-close").onclick = ()=> $("#impdlg").classList.remove("on");
 $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{

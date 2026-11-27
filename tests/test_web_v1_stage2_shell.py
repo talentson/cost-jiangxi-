@@ -292,3 +292,35 @@ def test_price_and_export_hooks_stay_on_main_pane_with_same_rules():
     assert "v1PriceBody()" in exp
     assert re.search(r'encodeURIComponent\(v1Pid\)\s*\+\s*"/export"', exp)
     assert "不覆盖" in price or "不覆盖" in _func_src("renderV1Export") or "不覆盖历史" in html
+
+
+ALLOWED_SYS = {"jx-2008-2004", "jx-2013-2004", "jx-2013-2017", "jx-2024-pending"}
+
+
+def test_systems_endpoint_lists_registry_without_2006(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    r = client.get("/api/v1/systems")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "systems" in body and isinstance(body["systems"], list) and body["systems"]
+    ids = [row["system_id"] for row in body["systems"]]
+    assert "jx-2013-2006" not in ids
+    assert set(ids) <= ALLOWED_SYS or set(ids).isdisjoint({"jx-2013-2006"})
+    for sid in ("jx-2008-2004", "jx-2013-2004", "jx-2013-2017"):
+        assert sid in ids, "登记表缺少 %s：%s" % (sid, ids)
+    by = {row["system_id"]: row for row in body["systems"]}
+    if "jx-2024-pending" in by:
+        st = str(by["jx-2024-pending"].get("status") or "")
+        assert "待核实" in st or "pending" in st.lower() or "2024" in st
+
+
+def test_import_dropdown_is_filled_from_registry_and_keeps_pending_wording():
+    html = _html()
+    assert "function fillImpSystems(" in html
+    src = _func_src("fillImpSystems")
+    assert "system_id" in src and "imp-system" in src
+    assert "jx-2013-2006" not in src
+    assert "待核实" in src
+    assert "审定" not in src
+    assert re.search(r"/api/v1/systems", html), "打开导入对话框时应请求 /api/v1/systems"
+    assert "fillImpSystems(" in html
