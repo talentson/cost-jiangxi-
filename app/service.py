@@ -159,6 +159,20 @@ def add_bill(pid: str, code: str, name: str, unit: str = "", qty: float = 0.0,
         con.close()
 
 
+def delete_bill(pid: str, item_id: int) -> dict:
+    """删除清单及其子目。"""
+    con = sqlite3.connect(_db(pid))
+    try:
+        con.execute("DELETE FROM boq_subitem WHERE item_id=?", (int(item_id),))
+        cur = con.execute("DELETE FROM boq_item WHERE id=?", (int(item_id),))
+        con.commit()
+        if cur.rowcount == 0:
+            raise ValueError("清单不存在：%s" % item_id)
+    finally:
+        con.close()
+    return {"deleted": item_id}
+
+
 def update_subitem(pid: str, sub_id: int, content: float | None = None,
                    quota: str | None = None) -> dict:
     """调整子目含量/换算（content 为含量系数）。"""

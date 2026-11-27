@@ -232,7 +232,8 @@ async function loadBills(){
       <table><thead><tr><th style="width:28px"></th><th>编码</th><th>名称</th><th>单位</th>
         <th>工程量</th><th>合价</th><th>已用子目</th></tr></thead><tbody>
       ${ch.items.map(b=>`<tr data-id="${b.id}">
-        <td><a href="#" onclick="sugFor('${b.code}','${(b.name||'').replace(/'/g,'')}');return false">＋</a></td>
+        <td><a href="#" onclick="sugFor('${b.code}','${(b.name||'').replace(/'/g,'')}');return false">＋</a>
+            <a href="#" onclick="delBill(${b.id});return false" title="删除清单" style="color:#b91c1c">×</a></td>
         <td>${b.code}</td>
         <td contenteditable="true" onblur="editBill(${b.id},'name',this.textContent)">${b.name||''}</td>
         <td>${b.unit||''}</td>
@@ -259,6 +260,11 @@ $('#btn-go').onclick=async()=>{
 async function attach(q){
   const r=await fetch(`/api/projects/${PID}/attach?code=${encodeURIComponent($('#qcode').value)}&quota=${encodeURIComponent(q)}&content=`,{method:'POST'});
   toast(r.ok?'已采用，总造价已更新':'采用失败'); await loadAll();
+}
+async function delBill(id){
+  if(!confirm('确认删除该清单及其子目？')) return;
+  const r=await fetch(`/api/projects/${PID}/bills/${id}`,{method:'DELETE'});
+  toast(r.ok?'已删除':'删除失败'); loadBills();
 }
 async function editBill(id, field, val){
   const body={}; body[field]= field==='qty'? parseFloat(val||0) : val;

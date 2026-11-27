@@ -231,6 +231,14 @@ def api_add_bill(pid: str, code: str, name: str, unit: str = "", qty: float = 0.
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.delete("/api/projects/{pid}/bills/{item_id}")
+def api_delete_bill(pid: str, item_id: int):
+    try:
+        return service.delete_bill(pid, item_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/bills/{item_id}/subitems")
 def api_subitems(pid: str, item_id: int):
     return service.subitems(pid, item_id)

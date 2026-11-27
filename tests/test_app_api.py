@@ -281,13 +281,16 @@ def test_other_init_and_save():
 
 def test_bill_crud_and_subitem_content():
     pid = DEMO
+    import uuid
+    code = "0199" + uuid.uuid4().hex[:8]
     new = c.post(f"/api/projects/{pid}/bills", params={
-        "code": "019999001001", "name": "测试补录清单", "unit": "m3", "qty": 5}).json()
+        "code": code, "name": "测试补录清单", "unit": "m3", "qty": 5}).json()
     assert new["id"]
     upd = c.put(f"/api/projects/{pid}/bills/{new['id']}", json={"qty": 8}).json()
     assert float(upd["qty"]) == 8
     subs = c.get(f"/api/projects/{pid}/bills/{new['id']}/subitems").json()
     assert "items" in subs
+    assert c.delete(f"/api/projects/{pid}/bills/{new['id']}").status_code == 200
 
 
 def test_export_sheet_selection():
