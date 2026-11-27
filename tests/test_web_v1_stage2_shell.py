@@ -176,3 +176,20 @@ def test_reopening_import_dialog_does_not_clear_workbench_when_imported():
     assert m, "找不到 #btn-import 点击处理"
     body = m.group(1)
     assert '#v1-workbench").innerHTML = ""' not in body and "#v1-workbench').innerHTML = \"\"" not in body
+
+
+def test_main_path_has_no_audit_or_reduction_entry():
+    pane = re.search(r'<section[^>]*id="pane-v1".*?</section>', _markup(), re.S)
+    assert pane, "缺少 #pane-v1"
+    for banned in ("审核主通道", "审减", "送审", "审定"):
+        assert banned not in pane.group(0), "编制主界面出现了审核路径文案：%s" % banned
+    src = _func_src("renderV1Workbench")
+    for banned in ("审核主通道", "审减", "送审", "审定"):
+        assert banned not in src, "编制台渲染出现了审核路径文案：%s" % banned
+    summary = _func_src("renderSummary")
+    assert "审核主通道" not in summary, "旧汇总仍把直价计费称作审核主通道"
+    markup = _markup()
+    m_def = re.search(r'<button[^>]*data-tab="defects"[^>]*>([^<]*)</button>', markup)
+    assert m_def, "旧口径事项页签应保留但须降级，而不是删除"
+    assert "审减" not in m_def.group(1)
+    assert "旧" in m_def.group(1) or "预览" in m_def.group(1) or "不是编制" in m_def.group(1)

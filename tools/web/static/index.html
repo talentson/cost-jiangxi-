@@ -110,7 +110,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="rep">报表产物</button>
   <button data-tab="health">健康</button>
   <button data-tab="unit24">2024 单位（待核实）</button>
-  <button data-tab="defects">真实工程口径事项（13 本·下浮待核实）</button>
+  <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
 </nav>
 <main>
@@ -906,7 +906,7 @@ function renderSummary(r){
   if(r.direct && !r.direct.error){
     const d = r.direct;
     const kp = d["复算口径"] || {};
-    s += `<div class="small" style="margin-top:6px">入口 B 直价计费（审核主通道）</div>
+    s += `<div class="small" style="margin-top:6px">入口 B 直价计费（旧工程预览，不是编制主路径）</div>
       <div class="row" style="justify-content:space-between"><span class="small">一 分部分项</span><span class="mono">${fmt(d.A)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="small">三 措施</span><span class="mono">${fmt(d.M)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="small">五 规费</span><span class="mono">${fmt(d.I)}</span></div>
@@ -1595,14 +1595,12 @@ $("#btn-open-dir").onclick = ()=> withBusy($("#btn-open-dir"), async ()=>{
 
 let V1_IMPORTED = false;   // 面板里现在是不是已经有导入结果（冷启动竞态守卫，见下）
 $("#btn-import").onclick = ()=>{
-  // 只有面板里没有结果时才清空。原来无条件清空，会让启动 IIFE 末尾那次「?import=1 自动打开」
-  // 把用户刚导入的清单清掉——面板看起来像没反应（2026-11-22 T-20261122-006）。
   if(!V1_IMPORTED){
-    $("#imp-result").innerHTML = "";
     $("#imp-state").textContent = "";
+    const slot = $("#imp-result");
+    if(slot) slot.innerHTML = "";
   }
   $("#impdlg").classList.add("on");
-  // 用户主动打开导入对话框时，首屏引导让位（它盖在对话框上没有任何用处）
   if($("#welcome") && $("#welcome").classList.contains("on")) $("#welcome").classList.remove("on");
 };
 $("#imp-close").onclick = ()=> $("#impdlg").classList.remove("on");
@@ -1629,6 +1627,8 @@ $("#imp-go").onclick = ()=> withBusy($("#imp-go"), async ()=>{
   const bills = await j("/api/v1/projects/" + encodeURIComponent(r.project_id) + "/bills");
   $("#imp-state").textContent = "导入完成";
   renderV1Workbench(r, bills);
+  showV1Pane();
+  $("#impdlg").classList.remove("on");
 });
 
 let v1Pid = "";
@@ -1713,7 +1713,7 @@ function renderV1Workbench(r, bills){
       <td class="num">${esc(b.source_amount||"")}</td>
     </tr>`;
   }).join("");
-  $("#imp-result").innerHTML = `
+  $("#v1-workbench").innerHTML = `
     <div class="okbox">工程 <b>${esc(v1Meta.name||"")}</b> 已绑定 ${esc(v1Meta.system_id||"")}，状态 ${esc(v1Meta.status||"")}。
       清单 <b>${v1Bills.length}</b> 条，已挂套法 <b>${attached}</b> 条，未挂 <b>${missing}</b> 条。</div>
     <div class="small">${esc(r.preflight||"")} 下表「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
