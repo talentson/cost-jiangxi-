@@ -1672,6 +1672,26 @@ function v1PriceBody(){
   return body;
 }
 
+function renderV1Status(r, bills){
+  const box = $("#v1-status");
+  if(!box) return;
+  const meta = Object.assign({}, v1Meta, r || {});
+  const warns = [].concat((r && r.warnings) || (meta.warnings) || []);
+  const note = (r && (r.source_priced_note || r.detect_note)) || (meta.source_priced_note || meta.detect_note) || "";
+  const pre = (r && r.preflight) || (meta.preflight) || "";
+  const warnHtml = warns.length
+    ? `<div class="warnbox">${warns.map(w=>esc(w)).join("<br>")}</div>`
+    : "";
+  const noteHtml = note
+    ? `<div class="warnbox">${esc(note)}</div>`
+    : "";
+  const ok = `<div class="okbox">工程 <b>${esc(meta.name||"")}</b> 已绑定 ${esc(meta.system_id||"")}，状态 ${esc(meta.status||"")}。
+      清单 <b>${(v1Bills||[]).length}</b> 条。</div>`;
+  box.innerHTML = ok
+    + (pre ? `<div class="small">${esc(pre)} 下表「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>` : "")
+    + warnHtml + noteHtml;
+}
+
 function renderV1Workbench(r, bills){
   V1_IMPORTED = true;      // 面板里已经有结果：此后自动打开对话框不得清空（见 #btn-import）
   const prevPid = v1Pid;
@@ -1683,7 +1703,12 @@ function renderV1Workbench(r, bills){
     project_id: v1Pid,
     name: bills.name || r.name,
     system_id: bills.system_id || r.system_id,
-    status: bills.status || r.status
+    status: bills.status || r.status,
+    warnings: (r && r.warnings) || v1Meta.warnings || [],
+    source_priced: (r && r.source_priced),
+    source_priced_note: (r && r.source_priced_note) || v1Meta.source_priced_note || "",
+    detect_note: (r && r.detect_note) || v1Meta.detect_note || "",
+    preflight: (r && r.preflight) || v1Meta.preflight || ""
   });
   v1Bills = bills.bills || [];
   const attached = v1Bills.filter(b => b.quota_status === "已挂").length;
@@ -1714,9 +1739,7 @@ function renderV1Workbench(r, bills){
     </tr>`;
   }).join("");
   $("#v1-workbench").innerHTML = `
-    <div class="okbox">工程 <b>${esc(v1Meta.name||"")}</b> 已绑定 ${esc(v1Meta.system_id||"")}，状态 ${esc(v1Meta.status||"")}。
-      清单 <b>${v1Bills.length}</b> 条，已挂套法 <b>${attached}</b> 条，未挂 <b>${missing}</b> 条。</div>
-    <div class="small">${esc(r.preflight||"")} 下表「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
+    <div id="v1-status"></div>
     <table style="margin-top:8px"><thead><tr>
       <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
     </tr></thead><tbody>${rows}</tbody></table>
@@ -1739,6 +1762,7 @@ function renderV1Workbench(r, bills){
     </div>
     <div id="v1-price-out"></div>
     <div id="v1-suggest" style="margin-top:10px"></div>`;
+  renderV1Status(r, bills);
 }
 
 async function refreshV1Bills(){

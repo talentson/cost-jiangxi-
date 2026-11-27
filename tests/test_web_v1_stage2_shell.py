@@ -193,3 +193,16 @@ def test_main_path_has_no_audit_or_reduction_entry():
     assert m_def, "旧口径事项页签应保留但须降级，而不是删除"
     assert "审减" not in m_def.group(1)
     assert "旧" in m_def.group(1) or "预览" in m_def.group(1) or "不是编制" in m_def.group(1)
+
+
+def test_workbench_status_renders_warnings_and_source_priced_note():
+    html = _html()
+    assert "function renderV1Status(" in html, "缺少 renderV1Status"
+    src = _func_src("renderV1Status")
+    for field in ("warnings", "source_priced_note", "detect_note", "preflight"):
+        assert field in src, "状态区没有展示字段 %s" % field
+    assert "warnbox" in src, "有警告时必须用 warnbox，不能只画成功条"
+    assert 'id="v1-status"' in src or 'id="v1-status"' in _func_src("renderV1Workbench")
+    wb = _func_src("renderV1Workbench")
+    assert "renderV1Status(" in wb, "renderV1Workbench 应调用 renderV1Status"
+    assert "/price" not in src, "状态渲染不得发起组价"
