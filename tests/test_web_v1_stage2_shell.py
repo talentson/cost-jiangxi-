@@ -206,3 +206,37 @@ def test_workbench_status_renders_warnings_and_source_priced_note():
     wb = _func_src("renderV1Workbench")
     assert "renderV1Status(" in wb, "renderV1Workbench 应调用 renderV1Status"
     assert "/price" not in src, "状态渲染不得发起组价"
+
+
+def test_workbench_builds_tree_from_existing_unit_and_section_fields():
+    html = _html()
+    for name in ("v1GroupLabel", "v1BillsFiltered", "renderV1Tree", "renderV1BillsTable", "renderV1Current"):
+        assert re.search(r"function %s\(" % name, html), "缺少 %s" % name
+    assert 'V1_UNSECTIONED' in html and "未分部分类" in html
+    assert "v1TreeFilter" in html and "v1SelectedCode" in html
+    tree = _func_src("renderV1Tree")
+    assert "unit_name" in tree and "section_name" in tree
+    table = _func_src("renderV1BillsTable")
+    for col in ("编码", "名称", "单位", "数量", "套法", "源表金额"):
+        assert col in table, "清单表缺少列 %s" % col
+    assert "不是本软件组价" in _func_src("renderV1Workbench") or "不是本软件组价" in _func_src("renderV1Status")
+    cur = _func_src("renderV1Current")
+    assert "推荐套法" in cur or "v1-suggest" in cur
+    wb = _func_src("renderV1Workbench")
+    assert "class=\"grid\"" in wb or "class='grid'" in wb or 'id="v1-grid"' in wb
+    assert "renderV1Tree(" in wb and "renderV1BillsTable(" in wb
+
+
+def test_bills_api_already_returns_unit_and_section_names(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    r = client.post("/api/v1/import", json={"path": SAMPLE_2013, "system_id": SYS13})
+    assert r.status_code == 200, r.text
+    pid = r.json()["project_id"]
+    g = client.get("/api/v1/projects/%s/bills" % pid)
+    assert g.status_code == 200, g.text
+    bills = g.json()["bills"]
+    assert bills, "导入后应有清单"
+    for bill in bills:
+        assert "unit_name" in bill and "section_name" in bill
+        assert "source_amount" in bill
+        assert "priced_amount" not in bill

@@ -1692,37 +1692,72 @@ function renderV1Status(r, bills){
     + warnHtml + noteHtml;
 }
 
-function renderV1Workbench(r, bills){
-  V1_IMPORTED = true;      // 面板里已经有结果：此后自动打开对话框不得清空（见 #btn-import）
-  const prevPid = v1Pid;
-  const nextPid = r.project_id || bills.project_id || v1Pid;
-  // 换工程时上一工程确认过的人工单价作废：不许悄悄带到下一个工程请求体里。
-  if(prevPid && nextPid && prevPid !== nextPid) v1Labor = emptyV1Labor();
-  v1Pid = nextPid;
-  v1Meta = Object.assign({}, v1Meta, r, {
-    project_id: v1Pid,
-    name: bills.name || r.name,
-    system_id: bills.system_id || r.system_id,
-    status: bills.status || r.status,
-    warnings: (r && r.warnings) || v1Meta.warnings || [],
-    source_priced: (r && r.source_priced),
-    source_priced_note: (r && r.source_priced_note) || v1Meta.source_priced_note || "",
-    detect_note: (r && r.detect_note) || v1Meta.detect_note || "",
-    preflight: (r && r.preflight) || v1Meta.preflight || ""
+const V1_UNSECTIONED = "未分部分类";
+let v1TreeFilter = {unit: null, section: null};
+let v1SelectedCode = "";
+
+function v1GroupLabel(name){
+  const s = (name==null ? "" : String(name)).trim();
+  return s ? s : V1_UNSECTIONED;
+}
+
+function v1BillsFiltered(){
+  return (v1Bills||[]).filter(b=>{
+    if(v1TreeFilter.unit!=null && (b.unit_name||"") !== v1TreeFilter.unit) return false;
+    if(v1TreeFilter.section!=null && (b.section_name||"") !== v1TreeFilter.section) return false;
+    return true;
   });
-  v1Bills = bills.bills || [];
-  const attached = v1Bills.filter(b => b.quota_status === "已挂").length;
-  const missing = v1Bills.filter(b => b.quota_status !== "已挂").length;
-  const rows = v1Bills.map(b => {
+}
+
+function renderV1Tree(){
+  const box = $("#v1-tree");
+  if(!box) return;
+  const groups = new Map();
+  (v1Bills||[]).forEach(b=>{
+    const u = b.unit_name||"";
+    const s = b.section_name||"";
+    if(!groups.has(u)) groups.set(u, new Map());
+    const sec = groups.get(u);
+    sec.set(s, (sec.get(s)||0)+1);
+  });
+  let html = `<div class="item${v1TreeFilter.unit==null?" on":""}" data-unit="*" data-section="*">全部清单（${(v1Bills||[]).length}）</div>`;
+  groups.forEach((secs, u)=>{
+    const uCount = Array.from(secs.values()).reduce((a,b)=>a+b,0);
+    const uOn = v1TreeFilter.unit===u && v1TreeFilter.section==null;
+    html += `<div class="item${uOn?" on":""}" data-unit="${esc(u)}" data-section=""><b>${esc(v1GroupLabel(u))}</b> · ${uCount}</div>`;
+    secs.forEach((n, s)=>{
+      const on = v1TreeFilter.unit===u && v1TreeFilter.section===s;
+      html += `<div class="item${on?" on":""}" data-unit="${esc(u)}" data-section="${esc(s)}" style="padding-left:18px">${esc(v1GroupLabel(s))} · ${n}</div>`;
+    });
+  });
+  box.innerHTML = html || `<div class="empty">${esc(V1_UNSECTIONED)}</div>`;
+  box.querySelectorAll(".item").forEach(el=>{
+    el.onclick = ()=>{
+      const u = el.getAttribute("data-unit");
+      const s = el.getAttribute("data-section");
+      if(u==="*" ){ v1TreeFilter = {unit:null, section:null}; }
+      else if(s===""){ v1TreeFilter = {unit:u, section:null}; }
+      else { v1TreeFilter = {unit:u, section:s}; }
+      renderV1Tree();
+      renderV1BillsTable();
+    };
+  });
+}
+
+function renderV1BillsTable(){
+  const box = $("#v1-bills-wrap");
+  if(!box) return;
+  const rows = v1BillsFiltered().map(b=>{
     const quotas = (b.quotas && b.quotas.length)
-      ? b.quotas.map((q,i) =>
+      ? b.quotas.map((q,i)=>
           `${esc(q.no)} × ${esc(q.qty)} <button type="button" class="link v1-del" data-code="${esc(b.code)}" data-idx="${i}">删</button>`
         ).join("<br>")
       : '<span style="color:var(--warn)">缺套法</span>';
     const recBtn = b.quota_status === "缺套法"
       ? `<button type="button" class="v1-suggest" data-code="${esc(b.code)}">推荐套法</button>`
       : `<button type="button" class="v1-suggest" data-code="${esc(b.code)}">再推荐</button>`;
-    return `<tr data-code="${esc(b.code)}">
+    const on = v1SelectedCode===b.code ? " on" : "";
+    return `<tr class="v1-bill-row${on}" data-code="${esc(b.code)}">
       <td class="mono">${esc(b.code||"")}</td>
       <td>${esc(b.name||"")}</td>
       <td>${esc(b.unit||"")}</td>
@@ -1738,11 +1773,69 @@ function renderV1Workbench(r, bills){
       <td class="num">${esc(b.source_amount||"")}</td>
     </tr>`;
   }).join("");
+  box.innerHTML = `<table><thead><tr>
+      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  box.querySelectorAll("tr.v1-bill-row").forEach(tr=>{
+    tr.addEventListener("click", ev=>{
+      if(ev.target.closest("button,input")) return;
+      v1SelectedCode = tr.getAttribute("data-code") || "";
+      renderV1BillsTable();
+      renderV1Current();
+    });
+  });
+}
+
+function renderV1Current(){
+  const box = $("#v1-current");
+  if(!box) return;
+  const bill = (v1Bills||[]).find(b=>b.code===v1SelectedCode);
+  if(!bill){
+    box.innerHTML = `<div class="empty">请选择一条清单，查看已有套法并推荐套法。</div>`;
+    return;
+  }
+  const qh = (bill.quotas||[]).map(q=>`<div class="mono">${esc(q.no)} × ${esc(q.qty)} ${esc(q.name||"")}</div>`).join("")
+    || `<div class="small" style="color:var(--warn)">缺套法</div>`;
+  const rec = `<button type="button" class="v1-suggest" data-code="${esc(bill.code)}">${bill.quota_status==="缺套法"?"推荐套法":"再推荐"}</button>`;
+  box.innerHTML = `<div><b class="mono">${esc(bill.code)}</b> ${esc(bill.name||"")}</div>
+    <div class="small">${esc(v1GroupLabel(bill.unit_name))} / ${esc(v1GroupLabel(bill.section_name))}</div>
+    <div style="margin-top:8px">${qh}</div>
+    <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>`;
+}
+
+function renderV1Workbench(r, bills){
+  V1_IMPORTED = true;      // 面板里已经有结果：此后自动打开对话框不得清空（见 #btn-import）
+  const prevPid = v1Pid;
+  const nextPid = r.project_id || bills.project_id || v1Pid;
+  // 换工程时上一工程确认过的人工单价作废：不许悄悄带到下一个工程请求体里。
+  if(prevPid && nextPid && prevPid !== nextPid){
+    v1Labor = emptyV1Labor();
+    v1TreeFilter = {unit:null, section:null};
+    v1SelectedCode = "";
+  }
+  v1Pid = nextPid;
+  v1Meta = Object.assign({}, v1Meta, r, {
+    project_id: v1Pid,
+    name: bills.name || r.name,
+    system_id: bills.system_id || r.system_id,
+    status: bills.status || r.status,
+    warnings: (r && r.warnings) || v1Meta.warnings || [],
+    source_priced: (r && r.source_priced),
+    source_priced_note: (r && r.source_priced_note) || v1Meta.source_priced_note || "",
+    detect_note: (r && r.detect_note) || v1Meta.detect_note || "",
+    preflight: (r && r.preflight) || v1Meta.preflight || ""
+  });
+  v1Bills = bills.bills || [];
   $("#v1-workbench").innerHTML = `
     <div id="v1-status"></div>
-    <table style="margin-top:8px"><thead><tr>
-      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
-    </tr></thead><tbody>${rows}</tbody></table>
+    <div class="grid" id="v1-grid">
+      <div class="card"><h2>工程与分部</h2><div id="v1-tree" class="list"></div></div>
+      <div class="card"><h2>清单</h2>
+        <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
+        <div id="v1-bills-wrap"></div>
+      </div>
+      <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
+    </div>
     <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb">
       <div class="small"><b>市场人工单价（可选，按工程确认）</b>：不填写或未确认时，组价请求只发 system_id（不带 labor_price），结果里只有「库内基价」对照，没有「接人工」行。</div>
       <div class="small" style="margin-top:4px">
@@ -1763,6 +1856,9 @@ function renderV1Workbench(r, bills){
     <div id="v1-price-out"></div>
     <div id="v1-suggest" style="margin-top:10px"></div>`;
   renderV1Status(r, bills);
+  renderV1Tree();
+  renderV1BillsTable();
+  renderV1Current();
 }
 
 async function refreshV1Bills(){
