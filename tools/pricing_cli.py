@@ -284,6 +284,7 @@ def write_table04(
     profession: str,
     caliber: str | None,
     status: str | None,
+    qty_caliber: str | None = None,
 ) -> None:
     """表-04：表头写明体系 id、清单标准、定额序列、费用文件与状态（2024 必带「待核实」）。"""
     system = get_system(result.system_id)
@@ -325,12 +326,21 @@ def write_table04(
     # 进项税额披露：K1/K2 从未回填 ⇒ M 结构性偏高，税率盘上无出处 → 披露不填数。
     _tax = result.tax_note() if hasattr(result, "tax_note") else ""
     if _tax:
+        # 税务披露里带「总造价真实区间 [下限, 上限]」——那个区间是本件工程量口径下的数，
+        # 不标口径就会与另一套（单条/按件）的区间混在一起（T-20261122-003）。
+        if qty_caliber:
+            _tax = "%s（区间口径：%s）" % (_tax, qty_caliber)
         header.append(("税务披露", _tax))
     _diff = price_diff_note(result)
     if _diff:
         header.append(("价差口径", _diff))
     if caliber:
         header.insert(3, ("口径", caliber))
+    # 工程量口径（T-20261122-003）：清单标准口径（caliber）说的是「用哪套清单/定额」，
+    # 这里说的是「金额按哪种量算」。不传就不加行（CLI 既有出件不变）；
+    # 导出包等会同时引用两套数的地方必须传，否则「总造价」缺量纲（按清单量折算 vs 单条/按件）。
+    if qty_caliber:
+        header.append(("工程量口径", qty_caliber))
     for i, (label, value) in enumerate(header, start=1):
         ws.cell(i, 1, label)
         ws.cell(i, 2, str(value))
@@ -349,7 +359,10 @@ def write_table04(
         if key not in result.fee:
             continue
         ws.cell(row, 1, key)
-        ws.cell(row, 2, labels.get(key, key))
+        lab = labels.get(key, key)
+        if qty_caliber and (str(key) in ("M", "总造价") or "总造价" in str(lab)):
+            lab = "%s（%s）" % (lab, qty_caliber)
+        ws.cell(row, 2, lab)
         # 无源费项写「缺源·不出数」：表内每个 0.00 都要能回答
         # 「它是算出来的 0，还是没算」。答不出就不能写 0.00（2026-11-18）。
         if key in result.fee_missing:

@@ -20,6 +20,7 @@ r"""阶段 4 Task 4.2：组价结果导出包（表-04 / 表-08 / 表-09，能�
 """
 from __future__ import annotations
 
+import re
 import tempfile
 from decimal import Decimal
 from pathlib import Path
@@ -41,6 +42,126 @@ MISSING = "缺源·不出数"
 FORBIDDEN_WORDS = ("可用", "审定")
 # 2013 与 2017 同属「有价可算但不得出审定件」的一侧（阶段 4 规格）；2024 本来就必须待核实。
 PENDING_CALIBERS = ("2013", "2017", "2024")
+
+# --------------------------------------------------------------------------- 工程量口径
+# 与「清单标准口径」（caliber=2013/2017/2024）不是一回事。这里说的是**量**的基数：
+#   按清单量折算：定额单位量＝表-09 含量×表-08 清单量，A＝Σ(定额基价×定额单位量)
+#   单条/按件：  A＝Σ(定额基价×1)，总价随按件人工变（19#楼 64/78 即此口径）
+# 19#楼三组数都 check=0.00 闭合（每组是一次独立复算，不得跨组拼对）：
+#   · 按清单量折算：A=19,928.70、总价=26,354.39；
+#   · 单条/按件·库内基价：A=5,246.48、人工=744.48、总价=6,938.11；
+#   · 单条/按件·接人工 64/78 后：A=6,529.52、人工=2,027.52、总价=8,634.87。
+# 差异是量纲，不是算错；对外同时引用时必须各自带标签（T-20261122-003 验收 1）。
+QTY_BASIS_LIST = "按清单量折算口径"
+QTY_BASIS_SINGLE = "单条/按件口径"
+QTY_BASIS_TAGS = (QTY_BASIS_LIST, QTY_BASIS_SINGLE, "定额价口径")
+_MONEY_RE = re.compile(r"\d[\d,]*\.\d{2}")
+
+
+def _has_money(row) -> bool:
+    """这一行有没有金额（数值或带两位小数的数字串）。"""
+    for v in row:
+        if isinstance(v, bool):
+            continue
+        if isinstance(v, (int, float, Decimal)):
+            return True
+        if isinstance(v, str) and _MONEY_RE.search(v):
+            return True
+    return False
+
+
+def assert_caliber_labeled(rows, *, where: str = "") -> None:
+    """凡「总造价/总价」与金额同现的一行，同格必须有工程量口径标签。
+
+    反面就是本次要防的形态：只给一个未标明口径的「总造价 26,354.39」，
+    读者会拿它去对另一套（单条/按件·接人工后的 8,634.87），然后当成互相打脸。
+    """
+    for row in rows:
+        text = " | ".join(str(v) for v in row if v is not None)
+        # 「总价措施费」是费项名，不是总价；先剔掉再判，否则合法行名会被误杀
+        # （2026-11-22 实测：表-13 的「措施项目费（单价措施费＋总价措施费）」命中过）。
+        probe = text.replace("总价措施", "措施")
+        if ("总造价" not in probe) and ("总价" not in probe):
+            continue
+        if not _has_money(row):
+            continue
+        if not any(tag in text for tag in QTY_BASIS_TAGS):
+            raise AssertionError(
+                "%s 的总价数字未标工程量口径：%r（须标「%s」或「%s」）"
+                % (where or "材料", text, QTY_BASIS_LIST, QTY_BASIS_SINGLE))
+
+
+def _assert_workbook_labeled(wb) -> None:
+    """把机检落到整份件：抬头、明细、结论页都过一遍，防止只改说明页。"""
+    for ws in wb.worksheets:
+        assert_caliber_labeled(
+            [list(r) for r in ws.iter_rows(values_only=True)],
+            where="页「%s」" % ws.title,
+        )
+
+
+def caliber_rows(result, g: dict, *, qty_basis: str = QTY_BASIS_LIST,
+                 alt_calibers: list[dict] | None = None) -> list[list]:
+    """出表说明里的口径对照块：本件口径 + 外部对照口径 + 引用规则。
+
+    `alt_calibers` 由调用方给（它知道外部材料引的是哪套数），每项是一次独立复算：
+      {"label": "单条/按件口径·库内基价", "A": "5,246.48", "labor": "744.48",
+       "total": "6,938.11", "source": "…"}
+      {"label": "单条/按件口径·接人工（请求传入）", "A": "6,529.52", "labor": "2,027.52",
+       "total": "8,634.87", "source": "…"}
+    同一行的 A/人工/总价是同一次复算，跨行不得拼成一对；
+    不给也要写明「另一套存在、不得互否」，不能装作只有一套。
+    """
+    fee = result.fee or {}
+    total = fee.get("M", fee.get("总造价"))
+    if total is None:
+        try:
+            total = result.total()
+        except Exception:
+            total = None
+    a_val = fee.get("A")
+    if g.get("total_ok") and total is not None:
+        total_disp = "%s=%s" % ("总价（%s）" % qty_basis, total)
+        a_disp = "A=%s" % (a_val if a_val is not None else MISSING)
+    else:
+        total_disp = "%s（本次不出数）" % MISSING
+        a_disp = "A=%s" % MISSING
+
+    rows: list[list] = [
+        ["工程量口径（本件）",
+         "%s —— 定额单位量＝表-09 含量×表-08 清单量；A＝Σ(定额基价×定额单位量)" % qty_basis],
+        ["本件总造价（%s）" % qty_basis, "%s；%s" % (total_disp, a_disp)],
+    ]
+    alts = list(alt_calibers or [])
+    if alts:
+        for i, alt in enumerate(alts, 1):
+            label = str(alt.get("label") or "").strip()
+            # 对照数也是「总价」：给了数字却没标口径的条目必须被拒，不能靠「对照口径N」
+            # 这种序号蒙混（T-20261122-005 验收 3）。
+            has_numbers = any(alt.get(k) not in (None, "") for k in ("A", "labor", "total"))
+            if has_numbers and not any(tag in label for tag in QTY_BASIS_TAGS):
+                raise AssertionError(
+                    "对照口径%d 给出了数字但未标工程量口径：%r（须标「%s」或「%s」）"
+                    % (i, label or alt, QTY_BASIS_LIST, QTY_BASIS_SINGLE))
+            if not label:
+                label = "对照口径%d" % i
+            parts = []
+            for key, shown in (("A", "A"), ("labor", "人工"), ("total", "总价")):
+                if alt.get(key) not in (None, ""):
+                    parts.append("%s=%s" % (shown, alt[key]))
+            if alt.get("source"):
+                parts.append(str(alt["source"]))
+            rows.append(["对照口径%d：%s" % (i, label),
+                         "%s；与本件不同量纲，各自闭合，不得互证/互否" % "；".join(parts)])
+    else:
+        rows.append(["对照口径：%s（外部材料若引用）" % QTY_BASIS_SINGLE,
+                     "A＝Σ定额基价（不乘清单量），总价随按件人工变；本件不采用该口径。"
+                     "两套数各自闭合，差异是量纲不是算错；引用时各自标口径，不得用一个否定另一个"])
+    rows.append(["两套口径的引用规则",
+                 "任一「总造价/总价」必须同格带口径标签；不得只写一个未标口径的总价；"
+                 "同一行的 A/人工/总价是同一次复算，跨行不得拼成一对；"
+                 "两套数各自闭合（check 为 0）时不得互证/互否"])
+    return rows
 
 
 # --------------------------------------------------------------------------- 闸门（与接口同源）
@@ -180,7 +301,7 @@ def _dec(value) -> Decimal:
 # --------------------------------------------------------------------------- 各表内容
 
 
-def _rows_t08(project, result, g: dict) -> list[list]:
+def _rows_t08(project, result, g: dict, qty_basis: str = QTY_BASIS_LIST) -> list[list]:
     """表-08：分部分项工程和单价措施项目清单与计价表（一张平表）。"""
     heads = ["序号", "项目编码", "项目名称", "项目特征", "计量单位", "工程量", "综合单价", "合价"]
     rows = [heads]
@@ -199,7 +320,10 @@ def _rows_t08(project, result, g: dict) -> list[list]:
                 ])
                 total += _dec(bill.amount)
     fee_a = (result.fee or {}).get("A")
-    rows.append(["合计", "", "", "", "", "", "", _money(fee_a if fee_a is not None else total, ok=ok)])
+    rows.append(["合计（%s）" % qty_basis, "", "", "", "", "", "",
+                 _money(fee_a if fee_a is not None else total, ok=ok)])
+    rows.append(["注：本表合价合计＝%s（Σ综合单价×清单量）；"
+                 "%s的定额价 A 不在此表汇总，引用时各自标口径。" % (qty_basis, QTY_BASIS_SINGLE)])
     return rows
 
 
@@ -237,7 +361,7 @@ def _rows_t09(project, result, g: dict) -> list[list]:
     return rows
 
 
-def _rows_t11(project) -> list[list] | None:
+def _rows_t11(project, qty_basis: str = QTY_BASIS_LIST) -> list[list] | None:
     """表-11：总价措施项目清单与计价表。工程里没有措施段时返回 None（能出则带）。"""
     heads = ["序号", "项目名称", "计算基础", "费率(%)", "金额"]
     rows = [heads]
@@ -251,7 +375,7 @@ def _rows_t11(project) -> list[list] | None:
                 rows.append([seq, bill.name, (bill.feature or "").strip(), "", _dec(bill.amount)])
     if seq == 0:
         return None
-    rows.append(["合计", "", "", "", sum(_dec(r[4]) for r in rows[1:])])
+    rows.append(["合计（%s）" % qty_basis, "", "", "", sum(_dec(r[4]) for r in rows[1:])])
     return rows
 
 
@@ -320,7 +444,8 @@ def fee_vocabulary(result, profession: str = "") -> tuple[dict, str]:
     return {}, "未知体系（不套用任何行名族）"
 
 
-def _rows_t13(result, g: dict, caliber: str | None = None, profession: str = "") -> list[list]:
+def _rows_t13(result, g: dict, caliber: str | None = None, profession: str = "",
+              qty_basis: str = QTY_BASIS_LIST) -> list[list]:
     """表-13：规费、税金项目清单计价表。取组价结果的费用项，缺源的写「缺源·不出数」。
 
     行名族按**体系**给（见 `fee_vocabulary`），不按清单口径 —— 混合口径件必须印 2004 的 A–M。
@@ -334,10 +459,14 @@ def _rows_t13(result, g: dict, caliber: str | None = None, profession: str = "")
     for key, value in (result.fee or {}).items():
         seq += 1
         k_ok = ok and key not in missing_keys
-        rows.append([seq, str(key), labels.get(str(key), ""), _money(value, ok=k_ok)])
+        lab = labels.get(str(key), "")
+        if str(key) in ("M", "总造价") or "总造价" in str(lab):
+            lab = "%s（%s）" % (lab or "工程总造价", qty_basis)
+        rows.append([seq, str(key), lab, _money(value, ok=k_ok)])
     if seq == 0:
         rows.append(["（本次组价未产出费用项）", "", "", MISSING])
     rows.append(["取费行名族：%s（按体系分派，不按清单口径）" % family])
+    rows.append(["工程量口径：%s；%s的定额价不在本表汇总。" % (qty_basis, QTY_BASIS_SINGLE)])
     return rows
 
 
@@ -360,11 +489,16 @@ def _copy_sheet_values(src_ws, dst_ws) -> None:
 
 
 def build_pack(project, result, *, caliber: str | None, out_path, project_name: str = "",
-               profession: str = "", status: str | None = None) -> dict:
+               profession: str = "", status: str | None = None,
+               qty_basis: str = QTY_BASIS_LIST,
+               alt_calibers: list[dict] | None = None) -> dict:
     """出导出包（单文件多页 xlsx）。返回 dict：path/sheets/status/reason/gate/total_ok。
 
     - 门禁判「整份不许出」（gate['forbidden'] 非空）时抛 ``PermissionError``，不写半套件。
     - 其余情况一律落盘，抬头如实标；缺项件总造价写「缺源·不出数」。
+    - `qty_basis`：本件金额的**工程量口径**（默认按清单量折算）。调用方若用 qty=1 组价，
+      必须显式传 `QTY_BASIS_SINGLE`，不得把单条口径冒充成清单量口径。
+    - `alt_calibers`：外部材料同时引用的另一套口径数（各自带标签写进「出表说明」）。
     """
     g = gate(project, result, caliber)
     if g["forbidden"]:
@@ -385,23 +519,24 @@ def build_pack(project, result, *, caliber: str | None, out_path, project_name: 
     with tempfile.TemporaryDirectory() as td:
         t04 = Path(td) / "t04.xlsx"
         write_table04(t04, result, project_name=project_name or project.name,
-                      profession=profession, caliber=caliber, status=g["status"])
+                      profession=profession, caliber=caliber, status=g["status"],
+                      qty_caliber=qty_basis)
         src = load_workbook(t04)
         for name in src.sheetnames:
             _copy_sheet_values(src[name], wb.create_sheet(name if name == "表-04" else name))
         src.close()
 
     ws8 = wb.create_sheet("表-08")
-    _append(ws8, _rows_t08(project, result, g))
+    _append(ws8, _rows_t08(project, result, g, qty_basis))
     ws9 = wb.create_sheet("表-09")
     _append(ws9, _rows_t09(project, result, g))
 
     sheets = ["表-04", "表-08", "表-09"]
-    r11 = _rows_t11(project)
+    r11 = _rows_t11(project, qty_basis)
     if r11:
         _append(wb.create_sheet("表-11"), r11)
         sheets.append("表-11")
-    _append(wb.create_sheet("表-13"), _rows_t13(result, g, caliber, profession))
+    _append(wb.create_sheet("表-13"), _rows_t13(result, g, caliber, profession, qty_basis))
     sheets.append("表-13")
 
     # 结论页：把「能不能用这个总造价」写在一眼能看到的地方（与接口同一个 reason）
@@ -413,6 +548,7 @@ def build_pack(project, result, *, caliber: str | None, out_path, project_name: 
         ["计价口径（清单标准）", str(caliber or "")],
         ["计价体系", str(getattr(result, "system_id", "") or "")],
         ["取费行名族", _fam],
+    ] + caliber_rows(result, g, qty_basis=qty_basis, alt_calibers=alt_calibers) + [
         ["抬头状态", g["status"]],
         # 刻意不用「可用」二字：那是引擎 trust_level 的档位词（可用/可用·含已知偏差/受限/不可用），
         # 与本行的「能不能拿来出数」不是一件事。混用会让读者把「档位=可用」当成「总造价可信」。
@@ -432,6 +568,8 @@ def build_pack(project, result, *, caliber: str | None, out_path, project_name: 
     sheets.append("出表说明")
 
     assert_no_forbidden(g["status"], caliber, where="出表说明")
+    # 口径标签不是说明页装饰：整份件逐行机检，任何「总造价/总价+金额」的行都必须带标签。
+    _assert_workbook_labeled(wb)
     wb.save(out)
     wb.close()
     return {"path": str(out), "sheets": sheets, "status": g["status"],

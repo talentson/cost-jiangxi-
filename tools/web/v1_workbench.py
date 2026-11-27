@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from tools.import_.gbq_source import (
     load_source_project,
 )
 from tools.model.project import BillItem, Project, QuotaItem, Section, Unit
+from tools.reports.export_pack import QTY_BASIS_LIST
 
 router = APIRouter()
 _IMPORT_EXT = {".xls", ".xlsx"}
@@ -733,6 +735,12 @@ def price_project(project_id: str, body: dict):
     identity = result.check()
     identity_ok = (identity == 0)
 
+    # 对照口径：与导出路由共用 `_single_caliber_alts()`（T-20261123-003），
+    # 不另写一套、不写死任何工程的数。出不出数都返回字段：无对照数时是空列表，
+    # 不缺席、不写 null、不补造数字。
+    alt_calibers = _single_caliber_alts(project, result, system_id=system_id,
+                                        profession=profession, labor_price=labor_price)
+
     total = format(result.total(), "f") if total_ok else None
     if total_ok:
         total_status = "出数（定额价口径）"
@@ -778,6 +786,14 @@ def price_project(project_id: str, body: dict):
         "engine_status": result.status,
         "total": total,
         "total_status": total_status,
+        # 数量口径：本路由固定按表-08 清单量组价（定额单位量＝表-09 含量×清单量），
+        # 与导出路由同用 QTY_BASIS_LIST 这一个常量；出不出数都要报，不许留空。
+        # T-20261122-007 固定字段名 `qty_basis`（DSH T-20261122-006 消费）。
+        "qty_basis": QTY_BASIS_LIST,
+        # 字段形态与导出路由对齐（label / A / labor / total），页面只照抄，不相加。
+        "alt_calibers": [{"label": a.get("label"), "A": a.get("A"),
+                          "labor": a.get("labor"), "total": a.get("total")}
+                         for a in alt_calibers],
         "reason": reason_text,
         # 两句必须常驻的披露（引擎 2026-11-20 已给字段，永不为空）：
         #   · 清单规则未参与本次取价（bill_rules 由清单层消费，别让人以为过了清单校验）
@@ -814,6 +830,9 @@ def export_pack_route(project_id: str, body: dict):
 
     报表格式**复用** `tools/reports/export_pack.build_pack`，不在这里另写一套；
     抬头状态与原因取它内部那一份 `gate()`——接口与件同源，不是两份措辞。
+
+    T-20261122-005：出件必须同时带「本件口径」与「单条/按件口径」两套标签和数字，
+    对照数由本路由按本次组价结果现算（不写死任何工程的数）。
     """
     body = body or {}
     project = _load(project_id)
@@ -821,6 +840,20 @@ def export_pack_route(project_id: str, body: dict):
     system_id = (project.system_id or "").strip()
     if not system_id:
         raise HTTPException(400, "工程未绑定计价体系，先选择合法体系再出件")
+    from tools.reports.export_pack import QTY_BASIS_LIST, QTY_BASIS_TAGS
+    # 本路由按表-08 清单量组价，本件口径固定是「按清单量折算」；显式给空口径或给错口径
+    # 一律拒件——不接「先出个没标口径的总价，回头再补标签」这条路。
+    qty_basis = QTY_BASIS_LIST
+    if "qty_basis" in body:
+        asked_basis = str(body.get("qty_basis") or "").strip()
+        if not asked_basis:
+            raise HTTPException(400, "出件必须标明工程量口径：请求给了空口径，拒绝出件")
+        if asked_basis not in QTY_BASIS_TAGS:
+            raise HTTPException(400, "未知工程量口径「%s」，拒绝出件" % asked_basis)
+        if asked_basis != QTY_BASIS_LIST:
+            raise HTTPException(
+                400, "本路由按表-08 清单量组价，只能标「%s」，不能标「%s」"
+                % (QTY_BASIS_LIST, asked_basis))
     meta = _load_meta(project_id)
     trade = str((meta.get("axes") or {}).get("Trade") or "").strip()
     asked = str(body.get("profession") or "").strip()
@@ -840,10 +873,13 @@ def export_pack_route(project_id: str, body: dict):
 
     out_dir = _project_dir(project_id) / "export"
     out_path = out_dir / ("%s_%s.xlsx" % (system_id, time.strftime("%Y%m%d_%H%M%S")))
+    alt_calibers = _single_caliber_alts(project, result, system_id=system_id,
+                                        profession=profession, labor_price=labor_price)
     try:
         from tools.reports.export_pack import build_pack
         info = build_pack(project, result, caliber=caliber, out_path=out_path,
-                          project_name=project.name, profession=profession)
+                          project_name=project.name, profession=profession,
+                          qty_basis=qty_basis, alt_calibers=alt_calibers)
     except PermissionError as exc:
         # 门禁判「整份不许出」：不写半套件，把原因原样交出去
         raise HTTPException(409, str(exc)) from exc
@@ -860,7 +896,96 @@ def export_pack_route(project_id: str, body: dict):
         "status": info.get("status"),
         "reason": info.get("reason"),
         "total_ok": bool(info.get("total_ok")),
+        "qty_basis": qty_basis,
+        "alt_calibers": [{"label": a.get("label"), "A": a.get("A"),
+                          "labor": a.get("labor"), "total": a.get("total")}
+                         for a in alt_calibers],
     }
+
+
+# ---------------------------------------------------------------- 对照口径（T-20261122-005）
+ALT_CALIBER_MAX = 8
+# 单条/按件口径要逐条定额子目复算（每条一次取费），不能无界跑；超出上限只列前 N 条，
+# 出表说明仍有「另一套口径存在、不得互否」的默认披露兜底。
+
+
+def _money_text(value) -> str:
+    """金额统一千分位两位小数；None/空 保留空串（不写 0.00 冒充已算）。"""
+    if value in (None, ""):
+        return ""
+    try:
+        return format(Decimal(str(value)), ",.2f")
+    except Exception:
+        return str(value)
+
+
+def _clone_single_quota(project, bill_code: str, quota_no: str):
+    """复制出「单条/按件口径」的工程：只留指定清单下的一条定额，定额单位量取 1。
+
+    「单条」不是把全件所有子目都改成 qty=1（那会得到整件的另一个大数），而是
+    **一条定额子目**按 1 个定额单位计价——19#楼样例的 A=5,246.48 就是 A6-29 这一条。
+    """
+    clone = copy.deepcopy(project)
+    for _unit, _section, bill in _iter_bills(clone):
+        bill.quotas = [q for q in bill.quotas
+                       if bill.code == bill_code and q.no == quota_no]
+        for quota in bill.quotas:
+            quota.qty = Decimal("1")
+    return clone
+
+
+def _price_single_once(project, *, system_id: str, profession: str, labor_price):
+    """单条口径复算一次；取不到价、组成项不齐或恒等式不闭合就返回 None（不端出没闭合的数）。"""
+    try:
+        r = _pricing.price_project(project, system_id=system_id, profession=profession,
+                                   official_db_path=None, labor_price=labor_price)
+        if r.priced_quotas <= 0 or not r.total_usable() or r.check() != 0:
+            return None
+        return r
+    except Exception:
+        return None
+
+
+def _single_caliber_alts(project, result, *, system_id: str, profession: str,
+                         labor_price) -> list[dict]:
+    """按本次组价结果生成「单条/按件口径」对照数（不写死任何工程的数）。
+
+    每条已挂定额按 qty=1 单独复算：A＝该条定额基价，总价随按件人工变。
+    请求带了人工单价时同时给「库内基价」与「接人工」两行——19#楼已公布锚
+    A=5,246.48/总价=6,938.11 与 A=6,529.52/总价=8,634.87 就是这么来的：
+    它们是**两次单条复算**，5,246.48 与 8,634.87 不是同一对。
+    """
+    if not (getattr(result, "priced_quotas", 0) and result.total_usable()):
+        return []
+    from tools.reports.export_pack import QTY_BASIS_SINGLE
+    # 已知取不到价的子目不占对照名额（它们在主结果里已经进了 missing/unpriced）。
+    failed = {(str(row[0]), str(row[1]))
+              for row in (list(getattr(result, "missing", [])) +
+                          list(getattr(result, "unpriced", [])))}
+    targets = [(bill.code, q.no, q.name)
+               for _unit, _section, bill in _iter_bills(project) for q in bill.quotas
+               if (bill.code, q.no) not in failed]
+    alts: list[dict] = []
+    for bill_code, quota_no, quota_name in targets[:ALT_CALIBER_MAX]:
+        one = _clone_single_quota(project, bill_code, quota_no)
+        for state, lp in (("库内基价", None), ("接人工（请求传入）", labor_price)):
+            if state != "库内基价" and not labor_price:
+                continue
+            r = _price_single_once(one, system_id=system_id, profession=profession,
+                                   labor_price=lp)
+            if r is None:
+                continue
+            fee = r.fee or {}
+            labor = getattr(r, "labor", None)
+            alts.append({
+                "label": "%s·%s·%s" % (QTY_BASIS_SINGLE, quota_no, state),
+                "A": _money_text(fee.get("A")),
+                "labor": _money_text(labor if labor not in (None, Decimal("0")) else ""),
+                "total": _money_text(r.fee.get(r.total_key)),
+                "source": "定额 %s %s 按 qty=1 单条复算（%s；check=0.00）"
+                          % (quota_no, quota_name, state),
+            })
+    return alts
 
 
 def _status_basis(system_id: str, result) -> str:
