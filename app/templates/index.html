@@ -140,10 +140,11 @@
     </section>
 
     <section id="tab-res" hidden>
-      <div class="card"><h3>人材机</h3>
-        <p class="muted">当前只展示消耗量可核定的定额（Σ消耗量=基价）；不闭合条目不参与调价。</p>
-        <div class="kpi" id="reskpi"></div>
+      <div class="card"><h3>人材机汇总</h3>
+        <p class="muted" id="resnote">按已采用子目的消耗量汇总；仅统计有消耗量明细的定额。</p>
+        <table id="res"><thead><tr><th>名称</th><th>单位</th><th>数量</th><th>单价</th><th>合价</th></tr></thead><tbody></tbody></table>
       </div>
+      <div class="card"><h3>全库消耗量口径</h3><div class="kpi" id="reskpi"></div></div>
     </section>
 
     <section id="tab-fee" hidden>
@@ -300,7 +301,13 @@ $('#btn-other-save').onclick=async()=>{
   const rows=[...document.querySelectorAll('#other input')].map(i=>({seq:i.dataset.seq,amount:i.value}));
   const r=await fetch(`/api/projects/${PID}/other`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(rows)});
   toast(r.ok?'其他项目已保存':'保存失败'); loadOther(); };
-async function loadRes(){ const h=await j('/api/health');
+async function loadRes(){
+  const r=await j(`/api/projects/${PID}/resources`).catch(()=>({items:[],note:''}));
+  $('#resnote').textContent=r.note||'';
+  $('#res tbody').innerHTML=(r.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.unit||''}</td>
+    <td>${x.qty}</td><td>${x.price}</td><td>${x.amount.toLocaleString()}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="muted">暂无（所采用定额无消耗量明细）</td></tr>';
+  const h=await j('/api/health');
   $('#reskpi').innerHTML=Object.entries(h.consumption||{}).map(([k,v])=>`<div><span class="muted">${k}</span><b>${v}</b></div>`).join(''); }
 async function loadFee(){ const r=await j(`/api/projects/${PID}/fee-trace`).catch(()=>({rows:[]}));
   const rows=r.rows||r.items||[];

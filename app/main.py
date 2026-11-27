@@ -198,6 +198,14 @@ def api_project_profile(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/api/projects/{pid}/resources")
+def api_resources(pid: str):
+    try:
+        return service.project_resources(pid)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.get("/api/projects/{pid}/indicators")
 def api_indicators(pid: str, area: float = 0.0):
     try:

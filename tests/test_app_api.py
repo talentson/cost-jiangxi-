@@ -293,3 +293,9 @@ def test_bill_crud_and_subitem_content():
 def test_export_sheet_selection():
     r = c.post(f"/api/projects/{DEMO}/export", params={"sheets": "清单,体检"})
     assert r.status_code == 200 and r.json()["path"].endswith(".xlsx")
+
+
+def test_project_resources_shape():
+    r = c.get(f"/api/projects/{DEMO}/resources").json()
+    assert "items" in r and "note" in r
+    assert isinstance(r["items"], list)

@@ -376,6 +376,53 @@ def indicators(pid: str, area: float = 0.0) -> dict:
             "area": area, "unit_cost": round(total / area, 2) if area else None}
 
 
+def project_resources(pid: str) -> dict:
+    """人材机汇总：按已采用子目的消耗量 × 含量 × 清单工程量 汇总（仅神机妙算库有明细）。"""
+    proj = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
+    proj.row_factory = sqlite3.Row
+    try:
+        rows = proj.execute(
+            "SELECT b.code AS bcode, b.qty AS qty, s.quota_code AS quota, ifnull(s.content,1) AS content "
+            "FROM boq_subitem s JOIN boq_item b ON b.id=s.item_id").fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    finally:
+        proj.close()
+    if not rows:
+        return {"items": [], "note": "尚未采用定额，无法汇总人材机"}
+    qdb = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "out", "sjms_quota.sqlite")
+    con = sqlite3.connect(f"file:{qdb}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    agg: dict[tuple[str, str], dict] = {}
+    missing = 0
+    try:
+        for r in rows:
+            q = str(r["quota"] or "")
+            lib = con.execute("SELECT 库 FROM quota WHERE 编号=? LIMIT 1", (q,)).fetchone()
+            if not lib:
+                missing += 1
+                continue
+            factor = float(r["content"] or 1) * float(r["qty"] or 1)
+            for c in con.execute(
+                    "SELECT 名称, 单位, 单价, 数量 FROM consumption WHERE 库=? AND 定额编号=?",
+                    (lib["库"], q)):
+                key = (c["名称"] or "", c["单位"] or "")
+                d = agg.setdefault(key, {"name": key[0], "unit": key[1],
+                                         "price": float(c["单价"] or 0), "qty": 0.0})
+                d["qty"] += float(c["数量"] or 0) * factor
+    finally:
+        con.close()
+    items = []
+    for d in agg.values():
+        d["amount"] = round(d["qty"] * d["price"], 2)
+        d["qty"] = round(d["qty"], 3)
+        items.append(d)
+    items.sort(key=lambda x: -x["amount"])
+    return {"items": items[:200], "count": len(items),
+            "note": "仅统计有消耗量明细的定额；缺明细 %d 条" % missing}
+
+
 def project_tree(pid: str) -> dict:
     """分部分项树：工程 → 章 → 清单 → 已采用子目。"""
     con = sqlite3.connect(f"file:{_db(pid)}?mode=ro", uri=True)
