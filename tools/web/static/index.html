@@ -118,6 +118,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="unit24">2024 单位（待核实）</button>
   <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
+  <button data-tab="modinfo">材料信息价</button>
+  <button data-tab="modindlib">造价指标库</button>
   <button data-tab="modquota">定额库推荐</button>
   <button data-tab="modmeasure">措施项目</button>
   <button data-tab="modres">人材机汇总</button>
@@ -294,6 +296,28 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="warnbox" id="ip-caliber" style="margin-top:12px">口径：不可用行按无价处理，不参与任何价差与 A10 计算；usable=1 才进池</div>
   </section>
   <!-- 健康 -->
+  <section class="pane" id="pane-modinfo">
+    <div class="row">
+      <input id="mi-q" placeholder="材料名称（如 水泥 / 螺纹钢）" style="width:220px"/>
+      <input id="mi-spec" placeholder="规格（可选）" style="width:160px"/>
+      <select id="mi-city" class="btn"><option value="">全部城市</option></select>
+      <select id="mi-period" class="btn"><option value="">最新期</option></select>
+      <button class="act" id="mi-go">检索信息价</button>
+      <span class="small" id="mi-note"></span>
+    </div>
+    <table class="tbl" id="mi-tbl"><thead><tr><th>期数</th><th>城市</th><th>名称</th><th>规格</th>
+      <th>单位</th><th>价格</th><th>税率</th><th>页</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section class="pane" id="pane-modindlib">
+    <div class="row">
+      <input id="il-code" placeholder="清单编码（前9位，如 010416001）" style="width:240px"/>
+      <button class="act" id="il-go">查指标区间</button>
+      <span class="small" id="il-note"></span>
+    </div>
+    <table class="tbl" id="il-tbl"><thead><tr><th>清单编码</th><th>样本数</th><th>最小</th><th>中位</th><th>最大</th></tr></thead><tbody></tbody></table>
+  </section>
+
   <section class="pane" id="pane-modquota">
     <div class="row">
       <label class="small">工程</label><select id="mq-dir" style="min-width:260px"></select>
@@ -490,6 +514,8 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="unit24") loadUnit24();
      if(b.dataset.tab==="defects") loadDefects();
   if(b.dataset.tab==="iprice") loadInfoPrice();
+  if(b.dataset.tab==="modinfo") loadInfoFilters();
+  if(b.dataset.tab==="modindlib") loadIndicatorLib();
   if(b.dataset.tab==="modquota") loadModProjects("mq-dir");
   if(b.dataset.tab==="modmeasure") loadModProjects("mm-dir");
   if(b.dataset.tab==="modres") loadModProjects("mr-dir");
@@ -497,6 +523,49 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="modq") loadModQuality();
   if(b.dataset.tab==="mat") { if(!$("#m-stat").textContent) loadMaterials($("#m-q").value||"商品砼"); loadCovSplit(); }
 });
+
+/* ---------- 材料信息价 / 造价指标库 ---------- */
+async function loadInfoFilters(){
+  const selC=$("#mi-city"), selP=$("#mi-period");
+  if(selC.dataset.filled) return;
+  try{
+    const d=await (await fetch("/mod/info/issues")).json();
+    $("#mi-note").textContent=`共 ${(d.issues||[]).length} 期，可用 ${fmtInt(d.usable_rows)} 行`;
+    const periods=(d.issues||[]).map(x=>x.issue);
+    selP.innerHTML='<option value="">最新期</option>'+periods.map(p=>`<option value="${p}">${p}</option>`).join("");
+    const s2=await (await fetch("/mod/info/search?limit=1")).json();
+    selC.innerHTML='<option value="">全部城市</option>'+(s2.cities||[]).map(c=>`<option value="${c}">${c}</option>`).join("");
+    selC.dataset.filled="1";
+  }catch(e){}
+}
+$("#mi-go").onclick=async()=>{
+  const p=new URLSearchParams({name:$("#mi-q").value.trim(), spec:$("#mi-spec").value.trim(),
+    city:$("#mi-city").value, period:$("#mi-period").value, limit:"60"});
+  $("#mi-note").textContent="检索中…";
+  const d=await (await fetch("/mod/info/search?"+p.toString())).json();
+  const items=d.items||[];
+  $("#mi-note").textContent=`命中 ${items.length} 条（仅 usable=1）`;
+  $("#mi-tbl tbody").innerHTML=items.map(x=>`<tr><td>${x.period}</td><td>${x.city}</td>
+    <td>${x.name}</td><td class="small">${x.spec||""}</td><td>${x.unit||""}</td>
+    <td style="text-align:right">${fmt(x.price)}</td><td>${x.tax||""}</td><td>${x.page||""}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">无匹配（换关键词或城市）</td></tr>';
+};
+async function loadIndicatorLib(){
+  if($("#il-tbl tbody").innerHTML) return;
+  const d=await (await fetch("/mod/indicator-lib?limit=15")).json();
+  $("#il-note").textContent=`${d.note||""}（剔除离群 ${d.dropped_outliers||0} 条）`;
+  $("#il-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.code}</td><td>${x.count}</td>
+    <td style="text-align:right">${fmt(x.min)}</td><td style="text-align:right">${fmt(x.median)}</td>
+    <td style="text-align:right">${fmt(x.max)}</td></tr>`).join("");
+}
+$("#il-go").onclick=async()=>{
+  const d=await (await fetch(`/mod/indicator-lib?code=${encodeURIComponent($("#il-code").value.trim())}&limit=20`)).json();
+  $("#il-note").textContent=d.note||"";
+  $("#il-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.code}</td><td>${x.count}</td>
+    <td style="text-align:right">${fmt(x.min)}</td><td style="text-align:right">${fmt(x.median)}</td>
+    <td style="text-align:right">${fmt(x.max)}</td></tr>`).join("")
+    ||'<tr><td colspan="5" class="small">无样本</td></tr>';
+};
 
 /* ---------- 模块：定额库推荐 / 人材机 / 造价指标 / 数据质量 ---------- */
 async function loadModProjects(selId){

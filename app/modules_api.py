@@ -296,6 +296,88 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/info/issues")
+def mod_info_issues():
+    """材料信息价期数与可靠性（全省，2021-04 起）。"""
+    try:
+        from tools.engine import info_price as ip
+        if not ip.available():
+            return {"issues": [], "usable_rows": 0, "note": "未发现 out/信息价/info_price.sqlite"}
+        return ip.issues()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/info/search")
+def mod_info_search(name: str = "", spec: str = "", city: str = "", period: str = "",
+                    limit: int = 50):
+    try:
+        from tools.engine import info_price as ip
+        return ip.search(name, spec, city, period, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/{pid}/info-compare")
+def mod_info_compare(pid: str, city: str = "", limit: int = 100):
+    """工程人材机 ↔ 信息价对照（仅本系统工程库）。"""
+    try:
+        from tools.engine import info_price as ip
+        res = service.project_resources(pid)
+        got = ip.suggest_for_materials(res.get("items") or [], city=city, limit=limit)
+        got["project_note"] = res.get("note")
+        return got
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/indicator-lib")
+def mod_indicator_lib(code: str = "", limit: int = 20):
+    """造价指标库：按清单编码前 9 位统计「综合单价」区间（Σ 基价×折算含量）。"""
+    try:
+        import sqlite3 as _sq
+        import statistics as _st
+        root = os.environ.get(
+            "PRICING_ROOT",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out"))
+        con = _sq.connect(f"file:{os.path.join(root, 'sjms_quota.sqlite')}?mode=ro", uri=True)
+        try:
+            key = (code or "")[:9]
+            sql = ("SELECT r.清单编码, r.定额编号, ifnull(r.折算含量, r.含量) AS k, q.基价 "
+                   "FROM bill_quota_ref_all r LEFT JOIN quota q ON q.编号=r.定额编号")
+            args: list = []
+            if key:
+                sql += " WHERE r.清单编码 LIKE ?"
+                args.append(key + "%")
+            rows = con.execute(sql, args).fetchall()
+        finally:
+            con.close()
+        unit: dict[str, float] = {}
+        for c_, no, k, base in rows:
+            try:
+                kk = float(k or 0)
+                bb = float(base or 0)
+            except (TypeError, ValueError):
+                continue
+            if kk <= 0 or bb <= 0:
+                continue
+            unit[str(c_)] = unit.get(str(c_), 0.0) + kk * bb
+        dropped = sum(1 for v in unit.values() if v > 100000)   # 单位折算异常的离群值
+        unit = {k: v for k, v in unit.items() if 0 < v <= 100000}
+        buckets: dict[str, list] = {}
+        for c_, v in unit.items():
+            buckets.setdefault(c_[:9], []).append(v)
+        items = [{"code": k, "count": len(v), "min": round(min(v), 2),
+                  "max": round(max(v), 2), "median": round(_st.median(v), 2)}
+                 for k, v in buckets.items()]
+        items.sort(key=lambda x: -x["count"])
+        return {"items": items[:limit], "dropped_outliers": dropped,
+                "source": "bill_quota_ref_all × quota.基价（历史套法反算综合单价）",
+                "note": "已剔除 >10 万的单位折算离群值；仅作分布参考，不作审定依据"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/ops-log")
 def mod_ops_log(pid: str = "", limit: int = 100):
     """操作留痕：定额采用/手录记录。"""

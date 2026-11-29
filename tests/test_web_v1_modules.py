@@ -167,3 +167,30 @@ def test_export_tender_endpoint():
     d = r.json()
     assert d["path"].endswith(".xlsx") and "表-06" in d["sheets"]
     assert "btn-gen-tender" in c.get("/").text
+
+
+def test_info_price_endpoints():
+    iss = c.get("/mod/info/issues").json()
+    if not iss.get("issues"):
+        pytest.skip("未接入信息价库")
+    assert iss["usable_rows"] > 1000
+    d = c.get("/mod/info/search", params={"name": "水泥", "limit": 5}).json()
+    assert d["items"] and d["cities"] and d["periods"]
+    for it in d["items"]:
+        assert it["price"] and it["period"] and it["city"]
+
+
+def test_indicator_lib_ranges():
+    d = c.get("/mod/indicator-lib", params={"limit": 10}).json()
+    assert "items" in d and "note" in d
+    for it in d["items"]:
+        assert it["count"] >= 1 and it["min"] <= it["median"] <= it["max"]
+
+    d2 = c.get("/mod/indicator-lib", params={"code": "010416001"}).json()
+    assert all(i["code"].startswith("010416001") for i in d2["items"])
+
+
+def test_shell_has_info_panes():
+    html = c.get("/").text
+    for kw in ("pane-modinfo", "pane-modindlib", "材料信息价", "造价指标库"):
+        assert kw in html
