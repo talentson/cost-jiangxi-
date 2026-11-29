@@ -97,3 +97,8 @@ def test_library_search_by_name_without_project():
     assert items, "按名称检索应返回候选"
     assert any(i["base"] and i["base"] > 0 for i in items), "TopN 中应有可计价项"
     assert all("score" in i and "priceable" in i for i in items)
+
+
+def test_shell_embeds_module_reco_hook():
+    html = c.get("/").text
+    assert "loadV1ModuleReco" in html and "v1-mod-reco" in html

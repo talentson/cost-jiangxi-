@@ -2010,7 +2010,10 @@ function renderV1Current(){
   box.innerHTML = `<div><b class="mono">${esc(bill.code)}</b> ${esc(bill.name||"")}</div>
     <div class="small">${esc(v1GroupLabel(bill.unit_name))} / ${esc(v1GroupLabel(bill.section_name))}</div>
     <div style="margin-top:8px">${qh}</div>
-    <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>`;
+    <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>
+    <div id="v1-mod-reco" class="small" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">
+      <span class="small">定额库推荐（模块）加载中…</span></div>`;
+  loadV1ModuleReco(bill.code);
 }
 
 function v1MarkStaleIfPriced(){
@@ -2127,6 +2130,30 @@ function renderV1Workbench(r, bills){
   renderV1Tree();
   renderV1BillsTable();
   renderV1Current();
+}
+
+async function loadV1ModuleReco(code){
+  const box=$("#v1-mod-reco"); if(!box) return;
+  try{
+    const r=await fetch(`/mod/${encodeURIComponent(v1Pid)}/suggest?code=${encodeURIComponent(code)}&k=5`);
+    const d=await r.json(); const items=d.items||[];
+    if(!items.length){ box.innerHTML='<span class="small">定额库无候选（该专业名称可能不可用）</span>'; return; }
+    box.innerHTML='<div class="small" style="margin-bottom:4px">定额库推荐（模块，据此采用会直接写入本工程）</div>'+
+      items.map(x=>`<div style="display:flex;gap:8px;align-items:center;padding:3px 0">
+        <span style="flex:1">${x.name} <span class="small">${x.src||""} · 基价 ${x.base} · ${x.score}</span></span>
+        ${x.priceable?'<span class="small" style="color:#15803d">可计价</span>':'<span class="small" style="color:#b91c1c">不可计价</span>'}
+        ${x.reference?'<span class="small" style="color:#6b7280">异版</span>':''}
+        <button type="button" class="act" data-q="${encodeURIComponent(x.quota)}" data-n="${encodeURIComponent(x.name||"")}"
+          data-u="${encodeURIComponent(x.unit||"")}" data-p="${x.base||0}">采用</button></div>`).join("");
+    box.querySelectorAll("button[data-q]").forEach(b=>b.onclick=async()=>{
+      const q=decodeURIComponent(b.dataset.q), nm=decodeURIComponent(b.dataset.n), u=decodeURIComponent(b.dataset.u);
+      b.disabled=true;
+      const rr=await fetch(`/mod/${encodeURIComponent(v1Pid)}/attach?code=${encodeURIComponent(code)}&quota=${encodeURIComponent(q)}&name=${encodeURIComponent(nm)}&unit=${encodeURIComponent(u)}&price=${b.dataset.p}`,{method:"POST"});
+      const dd=await rr.json().catch(()=>({}));
+      if(rr.ok){ b.textContent="已采用"; await refreshV1Bills(); }
+      else { b.disabled=false; b.textContent="采用失败"; box.insertAdjacentHTML("beforeend",`<div class="small" style="color:#b91c1c">${dd.detail||"采用失败"}</div>`); }
+    });
+  }catch(e){ box.innerHTML='<span class="small">定额库推荐不可用</span>'; }
 }
 
 async function refreshV1Bills(){
