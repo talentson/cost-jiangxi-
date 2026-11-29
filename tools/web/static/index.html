@@ -119,6 +119,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
   <button data-tab="modquota">定额库推荐</button>
+  <button data-tab="modmeasure">措施项目</button>
   <button data-tab="modres">人材机汇总</button>
   <button data-tab="modind">造价指标</button>
   <button data-tab="modq">数据质量</button>
@@ -303,6 +304,19 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     </div>
     <div id="mq-list" class="small"></div>
   </section>
+  <section class="pane" id="pane-modmeasure">
+    <div class="row">
+      <label class="small">工程</label><select id="mm-dir" style="min-width:260px"></select>
+      <button class="act" id="mm-go">读取措施项目</button>
+      <button class="gh" id="mm-follow">跟随编制工程</button>
+      <span class="small" id="mm-note"></span>
+    </div>
+    <h4 class="small">总价措施（按费率）</h4>
+    <table class="tbl" id="mm-tbl"><thead><tr><th>名称</th><th>基数</th><th>费率</th><th>金额</th></tr></thead><tbody></tbody></table>
+    <h4 class="small">单价措施（0411/0413 清单，按定额组价）</h4>
+    <table class="tbl" id="mm-unit"><thead><tr><th>编码</th><th>名称</th><th>单位</th><th>工程量</th><th>合价</th></tr></thead><tbody></tbody></table>
+  </section>
+
   <section class="pane" id="pane-modres">
     <div class="row">
       <label class="small">工程</label><select id="mr-dir" style="min-width:260px"></select>
@@ -457,6 +471,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
      if(b.dataset.tab==="defects") loadDefects();
   if(b.dataset.tab==="iprice") loadInfoPrice();
   if(b.dataset.tab==="modquota") loadModProjects("mq-dir");
+  if(b.dataset.tab==="modmeasure") loadModProjects("mm-dir");
   if(b.dataset.tab==="modres") loadModProjects("mr-dir");
   if(b.dataset.tab==="modind") loadModProjects("mi-dir");
   if(b.dataset.tab==="modq") loadModQuality();
@@ -510,6 +525,21 @@ async function modAttach(pid, code, quota, name, unit, price){
                                      : ("采用失败："+(d.detail||""));
   }catch(e){ $("#mq-note").textContent="采用失败"; }
 }
+$("#mm-follow").onclick=()=>followV1("mm-dir");
+$("#mm-go").onclick=async()=>{
+  const pid=$("#mm-dir").value; if(!pid) return;
+  $("#mm-note").textContent="读取中…";
+  try{
+    const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/measure`)).json();
+    $("#mm-note").textContent=d.note||"";
+    $("#mm-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.base||"—"}</td>
+      <td>${x.rate??"—"}</td><td>${fmt(x.amount)}</td></tr>`).join("")
+      || `<tr><td colspan="4" class="small">无总价措施数据</td></tr>`;
+    $("#mm-unit tbody").innerHTML=(d.unit_measure||[]).map(x=>`<tr><td>${x.code}</td><td>${x.name||""}</td>
+      <td>${x.unit||""}</td><td>${x.qty||""}</td><td>${fmt(x.amount)}</td></tr>`).join("")
+      || `<tr><td colspan="5" class="small">本工程无 0411/0413 单价措施清单</td></tr>`;
+  }catch(e){ $("#mm-note").textContent="读取失败"; }
+};
 $("#mr-go").onclick=async()=>{
   const pid=$("#mr-dir").value; if(!pid) return;
   $("#mr-note").textContent="汇总中…";

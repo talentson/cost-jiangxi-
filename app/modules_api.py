@@ -103,7 +103,21 @@ def mod_measure(pid: str):
             items = []
         finally:
             con.close()
-        return {"items": items, "note": "措施费按费用定额费率计取"}
+        # 单价措施（0411/0413 清单）单列，避免在可用率里被隐形
+        unit_measure = []
+        try:
+            from app import v1_bridge
+            t = v1_bridge.tree(pid) or service.project_tree(pid)
+            for ch in (t or {}).get("chapters", []):
+                for b in ch.get("items", []):
+                    if str(b.get("code", "")).startswith(("0411", "0413")):
+                        unit_measure.append({"code": b.get("code"), "name": b.get("name"),
+                                             "unit": b.get("unit"), "qty": b.get("qty"),
+                                             "amount": b.get("amount")})
+        except Exception:
+            pass
+        return {"items": items, "unit_measure": unit_measure,
+                "note": "总价措施按费用定额费率计取；单价措施（0411/0413）按定额另行组价"}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

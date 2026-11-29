@@ -79,3 +79,13 @@ def test_v1_attach_writeback(tmp_path, monkeypatch):
     # 覆盖同一编号不叠加
     c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "T-1"})
     assert c.get(f"/mod/{pid}/tree").json()["counts"]["subitems"] == 1
+
+
+def test_measure_includes_unit_measure_list():
+    items = c.get("/mod/projects").json()["items"]
+    if not items:
+        pytest.skip("无工程")
+    pid = next((x["id"] for x in items if x.get("store") == "db"), items[0]["id"])
+    d = c.get(f"/mod/{pid}/measure").json()
+    assert "items" in d and "unit_measure" in d
+    assert isinstance(d["unit_measure"], list)
