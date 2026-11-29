@@ -296,6 +296,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <section class="pane" id="pane-modquota">
     <div class="row">
       <label class="small">工程</label><select id="mq-dir" style="min-width:260px"></select>
+      <button class="gh" id="mq-follow" title="选中编制台当前工程">跟随编制工程</button>
       <input id="mq-code" placeholder="清单编码" style="width:140px"/>
       <button class="act" id="mq-go">按编码推荐定额</button>
       <span class="small" id="mq-note"></span>
@@ -306,6 +307,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="row">
       <label class="small">工程</label><select id="mr-dir" style="min-width:260px"></select>
       <button class="act" id="mr-go">汇总人材机</button>
+      <button class="gh" id="mr-follow" title="选中编制台当前工程">跟随编制工程</button>
       <span class="small" id="mr-note"></span>
     </div>
     <table class="tbl" id="mr-tbl"><thead><tr><th>名称</th><th>单位</th><th>数量</th><th>单价</th><th>合价</th></tr></thead><tbody></tbody></table>
@@ -315,6 +317,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <label class="small">工程</label><select id="mi-dir" style="min-width:260px"></select>
       <input id="mi-area" placeholder="建筑面积（㎡）" style="width:150px"/>
       <button class="act" id="mi-go">计算指标</button>
+      <button class="gh" id="mi-follow" title="选中编制台当前工程">跟随编制工程</button>
       <span class="small" id="mi-note"></span>
     </div>
     <table class="tbl" id="mi-tbl"><thead><tr><th>分部</th><th>清单数</th><th>合价</th><th>占比</th></tr></thead><tbody></tbody></table>
@@ -467,9 +470,22 @@ async function loadModProjects(selId){
     const r=await fetch("/mod/projects"); const d=await r.json();
     const items=(d.items||[]);
     sel.innerHTML=items.map(p=>`<option value="${p.id}">${p.name||p.id}（${p.bills||0} 条）</option>`).join("")||"";
+    const follow=localStorage.getItem("jx_mod_pid")||"";
+    if(follow && items.some(x=>x.id===follow)) sel.value=follow;
     sel.dataset.filled="1";
   }catch(e){ sel.innerHTML="<option value=\"\">（工程列表不可用）</option>"; }
 }
+function followV1(selId){
+  const pid=localStorage.getItem("jx_mod_pid")||"";
+  if(!pid){ $("#"+selId).closest("section").querySelector(".small").textContent="编制台还没有工程"; return; }
+  const sel=$("#"+selId);
+  if([...sel.options].some(o=>o.value===pid)){ sel.value=pid; return; }
+  sel.dataset.filled=""; loadModProjects(selId).then(()=>{ if([...sel.options].some(o=>o.value===pid)) sel.value=pid; });
+}
+$("#mq-follow").onclick=()=>followV1("mq-dir");
+$("#mr-follow").onclick=()=>followV1("mr-dir");
+$("#mi-follow").onclick=()=>followV1("mi-dir");
+
 $("#mq-go").onclick=async()=>{
   const pid=$("#mq-dir").value, code=$("#mq-code").value.trim();
   if(!pid||!code){ $("#mq-note").textContent="先选工程并填清单编码"; return; }
@@ -481,10 +497,19 @@ $("#mq-go").onclick=async()=>{
     $("#mq-list").innerHTML=items.map(x=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
       <b>${x.name}</b> ${x.priceable?'<span style="color:#15803d">可计价</span>':'<span style="color:#b91c1c">不可计价</span>'}
       ${x.reference?'<span style="color:#6b7280">[异版参照]</span>':''}
-      <div class="small">${x.src||""}｜单位 ${x.unit||"—"}｜基价 ${x.base}｜匹配度 ${x.score}</div></div>`).join("")
+      <div class="small">${x.src||""}｜单位 ${x.unit||"—"}｜基价 ${x.base}｜匹配度 ${x.score}</div>
+      <button class="act" style="margin-top:6px" onclick="modAttach('${encodeURIComponent(pid)}','${encodeURIComponent(code)}','${encodeURIComponent(x.quota)}','${encodeURIComponent(x.name||"")}','${encodeURIComponent(x.unit||"")}','${x.base}')">采用</button></div>`).join("")
       || `<div class="small">无候选</div>`;
   }catch(e){ $("#mq-note").textContent="查询失败"; }
 };
+async function modAttach(pid, code, quota, name, unit, price){
+  try{
+    const r=await fetch(`/mod/${pid}/attach?code=${code}&quota=${quota}&name=${name}&unit=${unit}&price=${price}`,{method:"POST"});
+    const d=await r.json();
+    $("#mq-note").textContent = r.ok ? `已采用：${decodeURIComponent(quota)}（该清单现有 ${d.subitems} 个子目）`
+                                     : ("采用失败："+(d.detail||""));
+  }catch(e){ $("#mq-note").textContent="采用失败"; }
+}
 $("#mr-go").onclick=async()=>{
   const pid=$("#mr-dir").value; if(!pid) return;
   $("#mr-note").textContent="汇总中…";
@@ -1993,6 +2018,7 @@ function renderV1Workbench(r, bills){
     v1LastPrice = null;
   }
   v1Pid = nextPid;
+  try{ localStorage.setItem("jx_mod_pid", v1Pid || ""); }catch(e){}
   v1Meta = Object.assign({}, v1Meta, r, {
     project_id: v1Pid,
     name: bills.name || r.name,

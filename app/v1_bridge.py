@@ -98,6 +98,37 @@ def indicators(pid: str, area: float = 0.0) -> dict | None:
             "unit_cost": round(total / area, 2) if area else None, "store": "v1"}
 
 
+def attach(pid: str, code: str, quota: str, qty: str | float = "", name: str = "",
+           unit: str = "", price: str | float = "") -> dict | None:
+    """把定额写入 v1 工程指定清单（同编号覆盖）。返回 None 表示不是 v1 工程。"""
+    data = _load(pid)
+    if data is None:
+        return None
+    hit = None
+    for u in data.get("project", {}).get("units", []):
+        for sec in u.get("sections", []):
+            for b in sec.get("bills", []):
+                if str(b.get("code")) == str(code):
+                    hit = b
+                    break
+            if hit:
+                break
+        if hit:
+            break
+    if hit is None:
+        raise ValueError("清单不存在：%s" % code)
+    quotas = hit.setdefault("quotas", [])
+    quotas[:] = [q for q in quotas if str(q.get("no")) != str(quota)]
+    quotas.append({"no": str(quota), "name": name, "unit": unit,
+                   "qty": str(qty or ""), "price": str(price or ""), "amount": ""})
+    pj = os.path.join(V1_ROOT, pid, "project.json")
+    tmp = pj + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, pj)
+    return {"store": "v1", "code": code, "quota": quota, "subitems": len(quotas)}
+
+
 def resources(pid: str) -> dict | None:
     t = tree(pid)
     if t is None:

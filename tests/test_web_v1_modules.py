@@ -53,3 +53,29 @@ def test_v1_projects_visible_to_modules():
     assert ind["store"] == "v1" and "total" in ind
     res = c.get(f"/mod/{pid}/resources").json()
     assert res["store"] == "v1" and "items" in res
+
+
+def _make_v1(tmp_path, monkeypatch):
+    """在临时目录造一个 v1 工程，避免动真实工程。"""
+    from app import v1_bridge
+    root = tmp_path / "v1"
+    proj = root / "tmp-proj"
+    proj.mkdir(parents=True)
+    data = {"project": {"name": "临时工程", "units": [{"name": "单位工程", "sections": [
+        {"name": "土石方", "bills": [{"code": "040101001001", "name": "挖一般土方",
+                                      "unit": "m3", "qty": "10", "amount": "100", "quotas": []}]}]}]}}
+    (proj / "project.json").write_text(__import__("json").dumps(data, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(v1_bridge, "V1_ROOT", str(root))
+    return "tmp-proj"
+
+
+def test_v1_attach_writeback(tmp_path, monkeypatch):
+    pid = _make_v1(tmp_path, monkeypatch)
+    r = c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "T-1",
+                                             "name": "测试", "unit": "m3", "price": 10})
+    assert r.status_code == 200 and r.json()["subitems"] == 1
+    t = c.get(f"/mod/{pid}/tree").json()
+    assert t["counts"]["subitems"] == 1
+    # 覆盖同一编号不叠加
+    c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "T-1"})
+    assert c.get(f"/mod/{pid}/tree").json()["counts"]["subitems"] == 1

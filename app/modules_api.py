@@ -116,6 +116,22 @@ def mod_other(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.post("/{pid}/attach")
+def mod_attach(pid: str, code: str, quota: str, qty: str = "", name: str = "",
+               unit: str = "", price: str = ""):
+    """采用定额：v1 工程写 project.json，工程库写 boq_subitem。"""
+    try:
+        from app import v1_bridge
+        got = v1_bridge.attach(pid, code, quota, qty, name, unit, price)
+        if got is not None:
+            return got
+        return service.attach(pid, code, quota, float(qty or 1))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/suggest")
 def mod_suggest(pid: str, code: str = "", k: int = 5, edition: str = ""):
     try:
