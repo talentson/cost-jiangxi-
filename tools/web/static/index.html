@@ -304,6 +304,15 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <button class="act" id="mq-go">按编码推荐定额</button>
       <span class="small" id="mq-note"></span>
     </div>
+    <div class="row" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">
+      <span class="small">手工指定（书里有、库里没有时用）</span>
+      <input id="mh-code" placeholder="清单编码" style="width:120px"/>
+      <input id="mh-quota" placeholder="定额编号" style="width:120px"/>
+      <input id="mh-name" placeholder="定额名称" style="width:200px"/>
+      <input id="mh-price" placeholder="基价" style="width:90px"/>
+      <button class="act" id="mh-go">写入</button>
+      <span class="small" id="mh-note"></span>
+    </div>
     <div id="mq-list" class="small"></div>
   </section>
   <section class="pane" id="pane-modmeasure">
@@ -535,6 +544,13 @@ async function modSearchByName(){
   }catch(e){ $("#mq-note").textContent="检索失败"; }
 }
 $("#mq-name-go").onclick=modSearchByName;
+$("#mh-go").onclick=async()=>{
+  const pid=$("#mq-dir").value, code=$("#mh-code").value.trim(), quota=$("#mh-quota").value.trim();
+  if(!pid||!code||!quota){ $("#mh-note").textContent="工程/清单编码/定额编号必填"; return; }
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/attach?code=${encodeURIComponent(code)}&quota=${encodeURIComponent(quota)}&name=${encodeURIComponent($("#mh-name").value.trim())}&price=${encodeURIComponent($("#mh-price").value.trim())}`,{method:"POST"});
+  const d=await r.json().catch(()=>({}));
+  $("#mh-note").textContent = r.ok ? `已写入（该清单现有 ${d.subitems} 个子目）` : ("写入失败："+(d.detail||""));
+};
 async function modAttach(pid, code, quota, name, unit, price){
   try{
     const r=await fetch(`/mod/${pid}/attach?code=${code}&quota=${quota}&name=${name}&unit=${unit}&price=${price}`,{method:"POST"});

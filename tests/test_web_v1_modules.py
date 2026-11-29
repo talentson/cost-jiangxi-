@@ -102,3 +102,16 @@ def test_library_search_by_name_without_project():
 def test_shell_embeds_module_reco_hook():
     html = c.get("/").text
     assert "loadV1ModuleReco" in html and "v1-mod-reco" in html
+
+
+def test_shell_has_manual_entry():
+    html = c.get("/").text
+    for kw in ("手工指定", "mh-quota", "mh-go"):
+        assert kw in html
+
+
+def test_manual_attach_creates_subitem(tmp_path, monkeypatch):
+    pid = _make_v1(tmp_path, monkeypatch)
+    r = c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "手-001",
+                                             "name": "书里补录", "unit": "m3", "price": 88})
+    assert r.status_code == 200 and r.json()["subitems"] == 1
