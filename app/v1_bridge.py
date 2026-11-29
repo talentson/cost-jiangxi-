@@ -134,6 +134,42 @@ def attach(pid: str, code: str, quota: str, qty: str | float = "", name: str = "
     return {"store": "v1", "code": code, "quota": quota, "subitems": len(quotas)}
 
 
+def detach(pid: str, code: str, quota: str) -> dict | None:
+    """撤销一次采用：从指定清单移除该定额（同编号）。"""
+    data = _load(pid)
+    if data is None:
+        return None
+    hit = None
+    for u in data.get("project", {}).get("units", []):
+        for sec in u.get("sections", []):
+            for b in sec.get("bills", []):
+                if str(b.get("code")) == str(code):
+                    hit = b
+                    break
+            if hit:
+                break
+        if hit:
+            break
+    if hit is None:
+        raise ValueError("清单不存在：%s" % code)
+    quotas = hit.get("quotas") or []
+    kept = [q for q in quotas if str(q.get("no")) != str(quota)]
+    if len(kept) == len(quotas):
+        raise ValueError("该清单下没有这条定额：%s" % quota)
+    hit["quotas"] = kept
+    pj = os.path.join(V1_ROOT, pid, "project.json")
+    tmp = pj + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=1)
+    os.replace(tmp, pj)
+    try:
+        from app import audit_log
+        audit_log.write(pid, "detach-v1", code, quota, "", "", "撤销")
+    except Exception:
+        pass
+    return {"store": "v1", "code": code, "quota": quota, "subitems": len(kept)}
+
+
 def resources(pid: str) -> dict | None:
     t = tree(pid)
     if t is None:

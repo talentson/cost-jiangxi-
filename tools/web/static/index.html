@@ -300,6 +300,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <button class="gh" id="mq-follow" title="选中编制台当前工程">跟随编制工程</button>
       <button class="act" id="mq-name-go">按名称查定额</button>
       <button class="gh" id="mq-batch">批量出建议（缺套法清单）</button>
+      <label class="small"><input type="checkbox" id="mq-batch-priced" checked/>只看可计价</label>
+      <label class="small">阈值 <input type="number" id="mq-batch-min" value="50" style="width:64px"/></label>
       <input id="mq-code" placeholder="清单编码" style="width:120px"/>
       <input id="mq-name" placeholder="或直接输入清单名称" style="width:200px"/>
       <button class="act" id="mq-go">按编码推荐定额</button>
@@ -353,7 +355,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="row"><button class="act" id="mq2-go">刷新数据质量</button><span class="small" id="mq2-note"></span></div>
     <div id="mq2-kpi" class="small"></div>
     <h4 class="small" style="margin-top:12px">操作留痕（最近 20 条）</h4>
-    <table class="tbl" id="mq2-log"><thead><tr><th>时间</th><th>工程</th><th>动作</th><th>清单</th><th>定额</th><th>基价</th></tr></thead><tbody></tbody></table>
+    <table class="tbl" id="mq2-log"><thead><tr><th>时间</th><th>工程</th><th>动作</th><th>清单</th><th>定额</th><th>基价</th><th>操作</th></tr></thead><tbody></tbody></table>
     <table class="tbl" id="mq2-tbl"><thead><tr><th>库/版次</th><th>可用</th><th>隔离</th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -552,8 +554,11 @@ $("#mq-batch").onclick=async()=>{
   const pid=$("#mq-dir").value; if(!pid){ $("#mq-note").textContent="先选工程"; return; }
   $("#mq-note").textContent="批量检索中…";
   const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/suggest-all?limit=40`)).json();
-  const items=d.items||[];
-  $("#mq-note").textContent=`缺套法清单 ${items.length} 条（逐条确认后采用）`;
+  const onlyPriced=$("#mq-batch-priced").checked;
+  const minsc=parseFloat($("#mq-batch-min").value||"0");
+  const items=(d.items||[]).map(it=>Object.assign({}, it, {candidates:(it.candidates||[]).filter(x=>
+      (!onlyPriced || x.priceable) && (x.score||0) >= minsc)})).filter(it=>it.candidates.length);
+  $("#mq-note").textContent=`缺套法清单 ${items.length} 条（阈值 ${minsc}，${onlyPriced?"仅可计价":"含不可计价"}）`;
   $("#mq-list").innerHTML=items.map(it=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
     <div><b class="mono">${it.code}</b> ${it.name} <span class="small">${it.unit||""}</span></div>
     ${(it.candidates||[]).map(x=>`<div class="small" style="display:flex;gap:8px;align-items:center;margin-top:4px">
@@ -631,8 +636,13 @@ async function loadModQuality(){
       .map(([k,v])=>`<div><span class="small">${k}</span><b>${v}</b></div>`).join("");
     const lg=await (await fetch("/mod/ops-log?limit=20")).json();
     $("#mq2-log tbody").innerHTML=(lg.items||[]).map(x=>`<tr><td>${x.ts}</td><td>${(x.pid||"").slice(0,18)}</td>
-      <td>${x.action}</td><td>${x.code||""}</td><td>${x.quota||""} ${x.name||""}</td><td>${x.price||""}</td></tr>`).join("")
-      || `<tr><td colspan="6" class="small">暂无操作记录</td></tr>`;
+      <td>${x.action}</td><td>${x.code||""}</td><td>${x.quota||""} ${x.name||""}</td><td>${x.price||""}</td>
+      <td>${String(x.action||"").startsWith("attach")?`<button type="button" class="gh" data-undo="${x.id}">撤销</button>`:""}</td></tr>`).join("")
+      || `<tr><td colspan="7" class="small">暂无操作记录</td></tr>`;
+    $("#mq2-log").querySelectorAll("button[data-undo]").forEach(b=>b.onclick=async()=>{
+      const r=await fetch(`/mod/ops-log/${b.dataset.undo}/undo`,{method:"POST"});
+      b.textContent = r.ok ? "已撤销" : "失败"; if(r.ok) loadModQuality();
+    });
     const q=await (await fetch("/mod/quota-quality")).json();
     $("#mq2-tbl tbody").innerHTML=(q.books||[]).map(b=>`<tr><td>${b.book}</td><td>${b.ok}</td>
       <td>${b.quarantined}</td></tr>`).join("");

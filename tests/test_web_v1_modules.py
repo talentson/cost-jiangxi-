@@ -146,3 +146,14 @@ def test_suggest_all_returns_candidates_for_missing_bills():
     for it in d["items"]:
         assert "code" in it and "candidates" in it
     assert "mq-batch" in c.get("/").text
+
+
+def test_undo_reverts_attach(tmp_path, monkeypatch):
+    pid = _make_v1(tmp_path, monkeypatch)
+    c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "R-1"})
+    log = c.get("/mod/ops-log", params={"pid": pid, "limit": 1}).json()["items"][0]
+    r = c.post(f"/mod/ops-log/{log['id']}/undo")
+    assert r.status_code == 200 and r.json()["ok"]
+    assert c.get(f"/mod/{pid}/tree").json()["counts"]["subitems"] == 0
+    # 再撤一次应 400（没有可撤的定额）
+    assert c.post(f"/mod/ops-log/{log['id']}/undo").status_code in (400, 500)

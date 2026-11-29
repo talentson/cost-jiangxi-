@@ -178,6 +178,64 @@ def mod_measure_check(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.post("/{pid}/detach")
+def mod_detach(pid: str, code: str, quota: str):
+    """撤销采用：v1 工程移除 project.json 里的该定额；工程库删除子目。"""
+    try:
+        from app import v1_bridge
+        got = v1_bridge.detach(pid, code, quota)
+        if got is not None:
+            return got
+        import sqlite3 as _sq
+        con = _sq.connect(service._db(pid))
+        try:
+            con.execute("DELETE FROM boq_subitem WHERE quota_code=? AND item_id IN "
+                        "(SELECT id FROM boq_item WHERE code=?)", (quota, code))
+            con.commit()
+        finally:
+            con.close()
+        try:
+            from app import audit_log
+            audit_log.write(pid, "detach-db", code, quota, "", "", "撤销")
+        except Exception:
+            pass
+        return {"store": "db", "code": code, "quota": quota}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/ops-log/{log_id}/undo")
+def mod_undo(log_id: int):
+    """按操作留痕撤销一次采用（只支持 attach 类记录）。"""
+    try:
+        from app import audit_log, v1_bridge
+        rows = [r for r in audit_log.read("", 500) if r["id"] == int(log_id)]
+        if not rows:
+            raise HTTPException(status_code=404, detail="记录不存在")
+        rec = rows[0]
+        if not str(rec["action"]).startswith("attach"):
+            raise HTTPException(status_code=400, detail="该记录不是采用动作，不能撤销")
+        pid, code, quota = rec["pid"], rec["code"], rec["quota"]
+        got = v1_bridge.detach(pid, code, quota)
+        if got is None:
+            import sqlite3 as _sq
+            con = _sq.connect(service._db(pid))
+            try:
+                con.execute("DELETE FROM boq_subitem WHERE quota_code=? AND item_id IN "
+                            "(SELECT id FROM boq_item WHERE code=?)", (quota, code))
+                con.commit()
+            finally:
+                con.close()
+            audit_log.write(pid, "detach-db", code, quota, "", "", "撤销(log %d)" % log_id)
+        return {"ok": True, "undone": log_id, "pid": pid, "code": code, "quota": quota}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/suggest-all")
 def mod_suggest_all(pid: str, limit: int = 50, only_missing: bool = True, k: int = 2):
     """批量建议：逐条清单给 Top-N 候选，供人工逐条确认（不自动写入）。"""
