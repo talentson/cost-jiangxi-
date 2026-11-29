@@ -360,3 +360,26 @@ def test_2017_fee_parsing_tables_and_report():
     h = c.get("/mod/health").json()
     q = h["quota2017"]
     assert q["fee_coverage"] > 0.2, "2017 人工费覆盖应显著高于原 6%"
+
+
+def test_2017_full_table_and_health():
+    import sqlite3
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db = os.path.join(root, "out", "sjms_quota.sqlite")
+    if not os.path.isfile(db):
+        pytest.skip("缺库")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        n, lab = con.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN 人工费>0 THEN 1 ELSE 0 END) FROM quota_2017_full").fetchone()
+        row = con.execute(
+            "SELECT 基价,人工费,材料费,机械费 FROM quota_2017_full LIMIT 1").fetchone()
+    finally:
+        con.close()
+    assert n and n > 10000
+    assert lab == n, "全量条目应全部带人工费"
+    assert abs((row[1] + row[2] + row[3]) - row[0]) <= 0.06
+    q = c.get("/mod/health").json()["quota2017"]
+    assert q["full_items"] >= 10000 and q["full_with_labor"] == q["full_items"]
+    assert "full_name_ok" in q

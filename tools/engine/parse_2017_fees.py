@@ -63,24 +63,32 @@ def parse_page(page) -> list[dict]:
 
     # 基价行不一定是第一条数值行：逐行试，取「人工+材料(+机械)=基价」成立的那组
     base_y, base = None, []
-    for cand_y in below[:3]:
+    for cand_y in below[:5]:
         cand = row_values(cand_y)
         sample_x = cand[0][0]
         later = []
         for y in below:
-            if cand_y < y <= cand_y + 90:
+            if cand_y < y <= cand_y + 100:
                 got = [v for xx, v in row_values(y) if abs(xx - sample_x) <= 40]
                 if got:
-                    later.append(got[0])
-        if len(later) >= 2 and any(abs(cand[0][1] - sum(later[:k])) <= 0.06 for k in (2, 3)):
-            base_y, base = cand_y, cand
+                    later.append((y, got[0]))
+        # 允许多种版式：2 行（人工+材料）/3 行（+机械）/4 行（参数行在最前）
+        for k in (2, 3, 4):
+            if len(later) < k:
+                continue
+            tail = [v for _, v in later[:k]]
+            if abs(cand[0][1] - sum(tail[-2:])) <= 0.06 or abs(cand[0][1] - sum(tail[-3:])) <= 0.06 \
+                    or abs(cand[0][1] - sum(tail)) <= 0.06:
+                base_y, base = cand_y, cand
+                break
+        if base_y is not None:
             break
     if base_y is None:
         base_y, base = below[0], row_values(below[0])
     out = []
     for i, (x, b) in enumerate(base):
         vals_found: list[float] = []
-        for y in below[1:]:
+        for y in [yy for yy in below if yy > base_y]:
             if y - base_y > 90:            # 只在本表块内找
                 break
             got = [v for xx, v in row_values(y) if abs(xx - x) <= 40]

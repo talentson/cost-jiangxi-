@@ -289,6 +289,23 @@ def health() -> dict:
                 "SELECT 编号 FROM quota_book_fee WHERE 状态='OK'")}
         except sqlite3.OperationalError:
             fee_codes = set()
+        full_items = full_labor = 0
+        try:
+            row = con.execute(
+                "SELECT COUNT(*), SUM(CASE WHEN 人工费>0 THEN 1 ELSE 0 END) FROM quota_2017_full"
+            ).fetchone()
+            full_items, full_labor = int(row[0] or 0), int(row[1] or 0)
+        except sqlite3.OperationalError:
+            pass
+        full_name_ok = 0
+        try:
+            import re as _re2
+            for (nm,) in con.execute("SELECT 名称 FROM quota_2017_full"):
+                t = (nm or "").strip()
+                if len(_re2.findall(r"[\u4e00-\u9fff]", t)) >= 4 and not t.startswith(("定额", "项目", "单价")):
+                    full_name_ok += 1
+        except sqlite3.OperationalError:
+            pass
         import re as _re
         std_rows = con.execute("SELECT 定额编号 FROM std17_item_v2").fetchall()
         covered = 0
@@ -306,8 +323,13 @@ def health() -> dict:
                           "fee_covered": covered,
                           "fee_coverage": round(covered / max(q17[0], 1), 3),
                           "fee_verified_rows": len(fee_codes),
-                          "usable": bool(covered / max(q17[0], 1) > 0.5),
-                          "note": "人工费覆盖以文本层直取+自校验结果为口径（原库内人工费仅 6%）"}}
+                          "full_items": full_items,
+                          "full_with_labor": full_labor,
+                          "full_name_ok": full_name_ok,
+                          "usable": bool(full_labor / max(full_items, 1) > 0.5),
+                          "note": ("2017/2023 全量条目 %d 条（其中 %d 条带人工费）：三费由 PDF 文本层直取并自校验；"
+                                   "名称取自同页 OCR，部分为片段，作候选使用"
+                                   % (full_items, full_labor))}}
 
 
 def project_profile(pid: str) -> dict:
