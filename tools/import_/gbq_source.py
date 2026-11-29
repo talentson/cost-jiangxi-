@@ -247,6 +247,12 @@ def read_gbq6_axes(path: str) -> dict[str, str]:
         Overview.ini
           Version=6.4100.16.103  Region=JiangXi  TaxMethod=1  ProjectAmount=16845346.19
     与 GBQ4 分工相反（那本在外层 comment），所以必须按扩展名分两条入口。
+
+    返回值约定：
+        AccordingAs          —— 件内只有一个定额库代号时才给；
+        AccordingAsConflict  —— 件内出现**多个不同**库代号时给（`、` 连接，去重保序），
+                                此时**不设** `AccordingAs`：混了两套定额的件不许判成一套，
+                                上层按「定额轴冲突·待核实」处理（2026-11-22 T-20261122-004）。
     """
     axes: dict[str, str] = {}
     try:
@@ -261,11 +267,22 @@ def read_gbq6_axes(path: str) -> dict[str, str]:
                     match = re.search(r"ClassificationID\s*=\s*([^\r\n]+)", block.group(1))
                     if match:
                         axes["BQAccordingAs"] = match.group(1).strip()
+                # 定额轴：先**收集全部**与清单轴不同的库代号，再决定给不给单值。
+                # 原实现在这里取第一个就 break —— 一份件若混了两个库代号（等于一份工程混了
+                # 两套定额），会静默取第一个，上层看不出冲突（2026-11-22 T-20261122-004）。
+                codes: list[str] = []
                 for match in re.finditer(r"^\[[^\]]+\]\r?\n([^\[]*)", text, re.M):
                     hit = re.search(r"ClassificationID\s*=\s*([^\r\n]+)", match.group(1))
-                    if hit and hit.group(1).strip() != axes.get("BQAccordingAs"):
-                        axes["AccordingAs"] = hit.group(1).strip()
-                        break
+                    if not hit:
+                        continue
+                    code = hit.group(1).strip()
+                    if code and code != axes.get("BQAccordingAs") and code not in codes:
+                        codes.append(code)
+                if len(codes) == 1:
+                    axes["AccordingAs"] = codes[0]
+                elif len(codes) > 1:
+                    # 不给 AccordingAs：给出单值就等于替这份工程选了一套定额。
+                    axes["AccordingAsConflict"] = "、".join(codes)
             if "Overview.ini" in names:
                 overview = archive.read("Overview.ini").decode("gbk", "replace")
                 for key in ("TaxMethod", "ProjectAmount", "Region"):
@@ -340,6 +357,11 @@ def detect_caliber_ex(path: str) -> tuple[str | None, str]:
     src = Path(path)
     if src.suffix.lower() in (".gbq6", ".gbq7"):
         axes = read_gbq6_axes(str(src))
+        conflict = axes.get("AccordingAsConflict", "")
+        if conflict:
+            # 冲突不是「缺轴」：一份件里两个定额库代号 = 混了两套定额，必须停下来待人判。
+            return (None, "%s 内出现多个定额库代号（%s）→ 定额轴冲突·待核实，不取第一个"
+                    % (src.name, conflict))
         caliber = caliber_from_axes(axes)
         if caliber:
             return (caliber, "取自 %s 内 GSPFiles/Config.ini：清单轴「%s」／定额轴「%s」"

@@ -46,7 +46,7 @@ def main() -> int:
     rows = []
     for code, name in bills:
         cs, ns = str(code), (name or "")
-        if cs.startswith("0413") or any(w in ns for w in FEE) or any(w in ns for w in REAL) or "B" in cs:
+        if cs.startswith(("0413", "0411")) or any(w in ns for w in FEE) or any(w in ns for w in REAL) or "B" in cs:
             continue
         if plans_for(code, limit_sources=1):
             continue

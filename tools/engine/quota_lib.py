@@ -12,8 +12,12 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-import urllib.parse
 from decimal import Decimal
+
+if __package__:
+    from .quota_db import open_quota_ro, quota_db_path
+else:  # tools/cli.py 等既有脚本以顶层模块导入 quota_lib
+    from quota_db import open_quota_ro, quota_db_path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(os.path.dirname(HERE))
@@ -22,27 +26,15 @@ DB_PATH = os.path.join(WS, "out", "sjms_quota.sqlite")
 _cache: dict[str, dict | None] = {}
 
 
-def _open_ro(path):
-    """只读打开：优先包路径导入；单独运行本模块时兜底把 tools/lib 挂上。
-
-    不写裸 `from sqopen import ...`——WS 的 sys.path 只有 WS 与 WS\tools\engine，
-    tools\lib 不在其中，任何经 cli.py 的调用都会 ModuleNotFoundError（2026-11-16 实测）。
-    """
-    try:
-        from tools.lib.sqopen import open_ro
-    except ModuleNotFoundError:
-        import sys as _sys
-        _lib = os.path.join(WS, "tools", "lib")
-        if _lib not in _sys.path:
-            _sys.path.insert(0, _lib)
-        from sqopen import open_ro
-    return open_ro(path)
+def _open_ro(path=None):
+    """只读打开完整定额库，并保留调用方使用的 sqlite3.Row 行工厂。"""
+    con = open_quota_ro(quota_db_path(path))
+    con.row_factory = sqlite3.Row
+    return con
 
 
 def _db():
-    if not os.path.exists(DB_PATH):
-        return None
-    return _open_ro(DB_PATH)
+    return _open_ro()
 
 
 def lookup(code: str) -> dict | None:
@@ -50,24 +42,24 @@ def lookup(code: str) -> dict | None:
     code = str(code or "").strip()
     if not code:
         return None
+    quota_db_path()
     if code in _cache:
         return _cache[code]
     con = _db()
     row = None
-    if con is not None:
-        try:
-            r = con.execute(
-                "select 库,编号,名称,单位,单位系数,基价,人工费,材料费,机械费,工作内容"
-                " from quota where 编号=? order by 库 limit 1", (code,)).fetchone()
-        finally:
-            con.close()
-        if r is not None:
-            row = {"lib": r["库"], "code": r["编号"], "name": r["名称"], "unit": r["单位"],
-                   "unit_factor": str(r["单位系数"] or 1), "base": str(r["基价"] or 0),
-                   "labor": str(r["人工费"] or 0), "material": str(r["材料费"] or 0),
-                   "machine": str(r["机械费"] or 0), "work": r["工作内容"] or ""}
-        else:
-            row = _lookup_book(con, code) or _lookup_std17(con, code)
+    try:
+        r = con.execute(
+            "select 库,编号,名称,单位,单位系数,基价,人工费,材料费,机械费,工作内容"
+            " from quota where 编号=? order by 库 limit 1", (code,)).fetchone()
+    finally:
+        con.close()
+    if r is not None:
+        row = {"lib": r["库"], "code": r["编号"], "name": r["名称"], "unit": r["单位"],
+               "unit_factor": str(r["单位系数"] or 1), "base": str(r["基价"] or 0),
+               "labor": str(r["人工费"] or 0), "material": str(r["材料费"] or 0),
+               "machine": str(r["机械费"] or 0), "work": r["工作内容"] or ""}
+    else:
+        row = _lookup_book(con, code) or _lookup_std17(con, code)
     _cache[code] = row
     return row
 

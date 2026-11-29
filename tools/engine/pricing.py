@@ -22,6 +22,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from tools.engine import fee_program
 from tools.engine.fee_program import FeeOutcome, FeeProgramError, q2, q6
+from tools.engine.quota_db import open_quota_ro, quota_db_path
 from tools.engine.system_registry import (
     MixedSystemError,
     UnknownSystemError,
@@ -64,7 +65,7 @@ def dimension_check(project: Project, db_path: str | None = None) -> dict:
     返回 {"by_qty": {...}, "by_qty_over_factor": {...}, "differs": bool}；
     `by_qty` 是**正确口径**（qty 已是定额单位量）。
     """
-    con = sqlite3.connect("file:%s?mode=ro" % (db_path or DB).replace("\\", "/"), uri=True)
+    con = open_quota_ro(quota_db_path(db_path))
     a = b = m1 = m2 = r1 = r2 = ZERO
     try:
         for bill in _bill_loop(project):
@@ -679,7 +680,7 @@ def _price_2008(project: Project, profession: str, db_path: str | None,
     labor = material = machine = ZERO
     n_quota = 0          # 挂了几条定额
     n_priced = 0         # 其中真正取到价的条数——「取到价 0 条」是判事实，不是判字符串
-    con = sqlite3.connect("file:%s?mode=ro" % (db_path or DB).replace("\\", "/"), uri=True)
+    con = open_quota_ro(quota_db_path(db_path))
     try:
         for bill in _bill_loop(project):
             result.bills += 1
@@ -998,7 +999,7 @@ def price_std17_project(
     labor = machine = fenbu = ZERO
     result = PriceResult(profession=profession, system_id="jx-2013-2017",
                          status="待核实", total_key="总造价")
-    con = sqlite3.connect("file:%s?mode=ro" % (db_path or DB).replace("\\", "/"), uri=True)
+    con = open_quota_ro(quota_db_path(db_path))
     try:
         for bill in _bill_loop(project):
             result.bills += 1

@@ -46,9 +46,17 @@ PATHWAYS = {
     "表-05 抬头填数": ["reports.fill_t05_header"],
     "编辑留痕": ["reports.gen_edit_diff"],
     "取费引擎": ["cli"],
+    "v1 编制台": ["web.v1_workbench"],
+    "工程模型": ["model.project"],
 }
 
 SNIPPET = "import importlib, sys; importlib.import_module(sys.argv[1])"
+REQUIRED_ASSETS = (
+    "tools/web/v1_workbench.py",
+    "tools/model/project.py",
+    "out/sjms_quota.sqlite",
+    "out/samples/v1_import_sample.xls",
+)
 
 
 def _py_files(pkg):
@@ -83,6 +91,19 @@ def check(pkg=None):
     if not os.path.isdir(pkg):
         return {"status": "UNVER", "detail": "包目录不存在：%s" % pkg,
                 "cmd": "package_import_gate.check()", "obs": {}}
+
+    missing = []
+    for rel in REQUIRED_ASSETS:
+        path = os.path.join(pkg, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            missing.append("%s（%s）" % (rel, path))
+    if missing:
+        return {"status": "FAIL",
+                "detail": "缺 v1 必需资产（import 冒烟前拒绝）：%s" % "；".join(missing),
+                "cmd": "python tools\\qa\\package_import_gate.py",
+                "obs": {"smoke": [], "pathways": [],
+                        "pkg_reports_py": 0, "src_reports_py": 0,
+                        "missing_assets": missing}}
 
     py = _py_files(pkg)
     src_py = sorted(glob.glob(os.path.join(WS, "tools", "reports", "*.py")))

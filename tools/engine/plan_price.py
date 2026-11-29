@@ -7,10 +7,14 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
 
-DB = r"D:\dsh\计价软件\out\sjms_quota.sqlite"
+from tools.engine.quota_db import open_quota_ro, quota_db_path
+
+DB = str(Path(__file__).resolve().parents[2] / "out" / "sjms_quota.sqlite")
 
 
 @dataclass
@@ -84,22 +88,16 @@ def load_base(con) -> dict[str, Decimal]:
     return out
 
 
-def plans_for(code9: str, db: str = DB, limit_sources: int = 12) -> list[Plan]:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
-    try:
-        bases = load_base(con)
-        rows = con.execute(
-            "SELECT 清单编码, 定额编号, 定额名称, 含量, 折算含量, 来源文件 FROM bill_quota_ref_all "
-            "WHERE replace(replace(清单编码,'-',''),' ','') LIKE ?", (code9 + "%",)
-        ).fetchall()
-    finally:
-        con.close()
+def _normalized_code(value: str | None) -> str:
+    return (value or "").replace("-", "").replace(" ", "")
+
+
+def _plans_from_rows(rows, bases: dict[str, Decimal], limit_sources: int) -> list[Plan]:
     buckets: dict[str, Plan] = {}
     for r in rows:
         qty = _d(r["含量"])
         norm = _d(r["折算含量"]) if r["折算含量"] is not None else qty
-        if not (0.0001 <= float(norm) <= 10):     # 口径异常的行不进方案
+        if not (0.0001 <= float(norm) <= 10):
             continue
         base = bases.get(r["定额编号"])
         if base is None:
@@ -113,6 +111,42 @@ def plans_for(code9: str, db: str = DB, limit_sources: int = 12) -> list[Plan]:
     plans = [p for p in buckets.values() if p.rows]
     plans.sort(key=lambda p: (len(p.rows), str(p.cost)))
     return plans[:limit_sources]
+
+
+def plans_for(code9: str, db: str | None = None, limit_sources: int = 12) -> list[Plan]:
+    con = open_quota_ro(quota_db_path(db))
+    con.row_factory = sqlite3.Row
+    try:
+        bases = load_base(con)
+        rows = con.execute(
+            "SELECT 清单编码, 定额编号, 定额名称, 含量, 折算含量, 来源文件 FROM bill_quota_ref_all "
+            "WHERE replace(replace(清单编码,'-',''),' ','') LIKE ?", (code9 + "%",)
+        ).fetchall()
+    finally:
+        con.close()
+    return _plans_from_rows(rows, bases, limit_sources)
+
+
+def plans_for_codes(code9s: Iterable[str], db: str | None = None,
+                    limit_sources: int = 12) -> dict[str, list[Plan]]:
+    codes = list(dict.fromkeys(code9s))
+    if not codes:
+        return {}
+    con = open_quota_ro(quota_db_path(db))
+    con.row_factory = sqlite3.Row
+    try:
+        bases = load_base(con)
+        rows = con.execute(
+            "SELECT 清单编码, 定额编号, 定额名称, 含量, 折算含量, 来源文件 "
+            "FROM bill_quota_ref_all"
+        ).fetchall()
+    finally:
+        con.close()
+    result: dict[str, list[Plan]] = {}
+    for code in codes:
+        matched = [r for r in rows if _normalized_code(r["清单编码"]).startswith(code)]
+        result[code] = _plans_from_rows(matched, bases, limit_sources)
+    return result
 
 
 def summarize(plans: list[Plan]) -> dict:

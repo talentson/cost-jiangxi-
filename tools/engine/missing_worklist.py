@@ -37,7 +37,7 @@ def main() -> int:
     REAL_WORDS = ("签证", "暂估", "认价", "索赔", "零星")
     gaps = []
     for code, name in bills:
-        if str(code).startswith("0413"):
+        if str(code).startswith(("0413", "0411")):
             continue
         if any(w in (name or "") for w in FEE_WORDS) or any(w in (name or "") for w in REAL_WORDS):
             continue

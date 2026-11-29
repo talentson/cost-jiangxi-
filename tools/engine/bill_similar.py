@@ -5,10 +5,12 @@
 """
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
-DB = r"D:/dsh/计价软件/out/sjms_quota.sqlite"
+from tools.engine.quota_db import open_quota_ro, quota_db_path
+
+DB = str(Path(__file__).resolve().parents[2] / "out" / "sjms_quota.sqlite")
 
 try:
     from rapidfuzz import fuzz as _fuzz
@@ -47,8 +49,9 @@ def clear_cache() -> None:
 
 def _load() -> list[tuple]:
     global _CACHE
+    path = quota_db_path()
     if _CACHE is None:
-        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        con = open_quota_ro(path)
         try:
             _CACHE = _rows(con)
         finally:

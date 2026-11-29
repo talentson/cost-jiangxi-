@@ -15,6 +15,7 @@ import re
 import sqlite3
 from typing import Iterable
 
+from tools.engine.quota_db import open_quota_ro, quota_db_path
 from tools.model.project import BillItem
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,12 +49,8 @@ _QUOTAS: list[dict] | None = None
 _STD13: dict[str, str] | None = None
 
 
-def _db() -> sqlite3.Connection | None:
-    if not os.path.exists(DB_PATH):
-        return None
-    uri = "file:%s?mode=ro" % DB_PATH.replace("\\", "/")
-    con = sqlite3.connect(uri, uri=True)
-    return con
+def _db(path: str | None = None) -> sqlite3.Connection:
+    return open_quota_ro(quota_db_path(path))
 
 
 def _norm(text: str) -> str:
@@ -134,37 +131,37 @@ def _prefix6_9(code: str) -> tuple[str, str]:
 
 def _load_quotas() -> list[dict]:
     global _QUOTAS
+    path = quota_db_path()
     if _QUOTAS is not None:
         return _QUOTAS
     merged: dict[str, dict] = {}
-    con = _db()
-    if con is not None:
-        try:
-            rows = con.execute(
-                "SELECT 库, 编号, 名称, 工作内容, 单位 FROM quota "
-                "WHERE 编号 IS NOT NULL AND TRIM(编号) != ''"
-            ).fetchall()
-        finally:
-            con.close()
-        for lib, no, name, work, unit in rows:
-            no = str(no).strip()
-            name = name or ""
-            work = work or ""
-            rec = merged.get(no)
-            if rec is None:
-                merged[no] = {
-                    "no": no,
-                    "names": [name] if name else [],
-                    "work": work, "unit": (unit or ""),
-                    "libs": [lib] if lib else [],
-                }
-            else:
-                if name and name not in rec["names"]:
-                    rec["names"].append(name)
-                if work:
-                    rec["work"] = (rec["work"] + "\n" + work) if rec["work"] else work
-                if lib and lib not in rec["libs"]:
-                    rec["libs"].append(lib)
+    con = _db(path)
+    try:
+        rows = con.execute(
+            "SELECT 库, 编号, 名称, 工作内容, 单位 FROM quota "
+            "WHERE 编号 IS NOT NULL AND TRIM(编号) != ''"
+        ).fetchall()
+    finally:
+        con.close()
+    for lib, no, name, work, unit in rows:
+        no = str(no).strip()
+        name = name or ""
+        work = work or ""
+        rec = merged.get(no)
+        if rec is None:
+            merged[no] = {
+                "no": no,
+                "names": [name] if name else [],
+                "work": work, "unit": (unit or ""),
+                "libs": [lib] if lib else [],
+            }
+        else:
+            if name and name not in rec["names"]:
+                rec["names"].append(name)
+            if work:
+                rec["work"] = (rec["work"] + "\n" + work) if rec["work"] else work
+            if lib and lib not in rec["libs"]:
+                rec["libs"].append(lib)
     _QUOTAS = list(merged.values())
     return _QUOTAS
 
@@ -191,12 +188,11 @@ def _chapter_candidates(chapter: str | None) -> list[dict]:
 def _load_std13() -> dict[str, str]:
     """用 13 清单官方条目（按前 9 位编码）补充特征/工作内容，只读。"""
     global _STD13
+    path = quota_db_path()
     if _STD13 is not None:
         return _STD13
     _STD13 = {}
-    con = _db()
-    if con is None:
-        return _STD13
+    con = _db(path)
     try:
         tables = {
             r[0] for r in con.execute(

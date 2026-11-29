@@ -66,6 +66,9 @@ FILES = [
     ("tools\\web\\static\\index.html", "tools\\web\\static\\index.html"),
     ("tools\\web\\selftest_ui.py", "tools\\web\\selftest_ui.py"),
     ("tools\\web\\export_diag.py", "tools\\web\\export_diag.py"),
+    ("out\\sjms_quota.sqlite", "out\\sjms_quota.sqlite"),
+    ("samples\\导出\\gbq_all\\19#楼室外钢梯\\19#楼室外钢梯.xls",
+     "out\\samples\\v1_import_sample.xls"),
     ("quickstart.md", "quickstart.md"),
     ("out\\projects\\real\\白改黑-合盛路\\project.db",
      "out\\projects\\real\\白改黑-合盛路\\project.db"),
@@ -95,6 +98,7 @@ PKG_DIRS = [
     "tools\\libreoffice",
     "tools\\reports",
     "tools\\web",
+    "tools\\model",
     "tools\\import_",
 ]
 # 只排除备份与临时件：产品文件一律带走
@@ -102,6 +106,15 @@ PKG_SKIP_RE = re.compile(r"(_bak_|_bak\.|_bak$|\.bak$|^_bak|^backup_pre|_old\.|_
 # 产品目录里的开发期脚本不是产品路径（probe_/selftest_/check_/fix_/diag_/gate_/matrix_/demo_run）
 PKG_DEV_RE = re.compile(r"^(selftest_|check_|probe_|fix_|diag_|gate_|matrix_|demo_run|g9_min_)")
 PKG_DEV_DIRS = {"tools\\engine"}          # web\selftest_ui.py 是随包件，不在此规则内
+
+# 四项发布契约资产：包内相对路径 → 构建源路径。v1/模型来自整目录复制，也必须先验源。
+REQUIRED_ASSET_SOURCES = {
+    "tools/web/v1_workbench.py": r"tools\web\v1_workbench.py",
+    "tools/model/project.py": r"tools\model\project.py",
+    "out/sjms_quota.sqlite": r"out\sjms_quota.sqlite",
+    "out/samples/v1_import_sample.xls":
+        r"samples\导出\gbq_all\19#楼室外钢梯\19#楼室外钢梯.xls",
+}
 
 
 def build_slim_gld(dst):
@@ -142,61 +155,25 @@ def build_slim_index(dst):
     return dst
 
 
+def _write_bat_template(dst, name):
+    """Copy the versioned BAT through an explicit GBK+CRLF byte boundary."""
+    template = os.path.join(os.path.dirname(os.path.abspath(__file__)), "release", name)
+    with io.open(template, encoding="gbk", newline=None) as f:
+        text = f.read()
+    raw = text.replace("\r\n", "\n").replace("\r", "\n").encode("gbk")
+    raw = raw.replace(b"\n", b"\r\n")
+    with open(dst, "wb") as f:
+        f.write(raw)
+
+
 def write_bat(dst):
-    lines = [
-        "@echo off",
-        "chcp 936 >nul",
-        "title 江西计价引擎 MVP - Web 最小界面（只读 + 点选）",
-        "setlocal",
-        "set \"HERE=%~dp0\"",
-        "set \"HERE=%HERE:~0,-1%\"",
-        "set PYTHONUTF8=1",
-        "set PYTHONDONTWRITEBYTECODE=1",
-        "set PYTHONIOENCODING=gbk:replace",
-        "set JXJIA_WS=%HERE%",
-        "set TEMP=%HERE%\\_tmp",
-        "set TMP=%TEMP%",
-        "if not exist \"%TEMP%\" mkdir \"%TEMP%\"",
-        "if \"%JXJIA_PY%\"==\"\" set \"JXJIA_PY=D:\\工作\\audit\\.venv\\Scripts\\python.exe\"",
-        "set PORT=8765",
-        'if not "%~1"=="" set PORT=%~1',
-        "",
-        "taskkill /F /IM soffice.bin >nul 2>nul",
-        'start "" powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process \'http://127.0.0.1:%PORT%/\'"',
-        "\"%JXJIA_PY%\" -m uvicorn app:app --app-dir \"%HERE%\\tools\\web\" --host 127.0.0.1 --port %PORT% --log-level warning",
-        "",
-        "echo.",
-        "echo 服务已停止。按任意键关闭。",
-        "pause >nul",
-    ]
-    io.open(dst, "w", encoding="gbk", newline="\r\n").write("\n".join(lines))
+    _write_bat_template(dst, "start_web.bat")
     print("  start_web.bat（相对路径，GBK+CRLF）")
 
 
 def write_diag_bat(dst):
     """一键导出诊断包（不需服务在跑）：给用户反馈问题用。"""
-    lines = [
-        "@echo off",
-        "chcp 936 >nul",
-        "title 江西计价引擎 MVP - 导出诊断包",
-        "setlocal",
-        "set \"HERE=%~dp0\"",
-        "set \"HERE=%HERE:~0,-1%\"",
-        "set PYTHONUTF8=1",
-        "set PYTHONDONTWRITEBYTECODE=1",
-        "set PYTHONIOENCODING=gbk:replace",
-        "set JXJIA_WS=%HERE%",
-        "set TEMP=%HERE%\\_tmp",
-        "set TMP=%TEMP%",
-        "if not exist \"%TEMP%\" mkdir \"%TEMP%\"",
-        "if \"%JXJIA_PY%\"==\"\" set \"JXJIA_PY=D:\\工作\\audit\\.venv\\Scripts\\python.exe\"",
-        "\"%JXJIA_PY%\" \"%HERE%\\tools\\web\\export_diag.py\"",
-        "",
-        "echo.",
-        "echo 诊断包在 %HERE%\\out\\diagnostics\\ 下（不含定额库/工程库原件）。按任意键关闭。",
-        "pause >nul",
-    ]
-    io.open(dst, "w", encoding="gbk", newline="\r\n").write("\n".join(lines))
+    _write_bat_template(dst, "diag.bat")
     print("  诊断包.bat（离线导出，GBK+CRLF）")
 
 
@@ -208,13 +185,13 @@ MANUAL = """# 使用说明（MVP · 江西 2013 清单 / 2004·2017 定额）
 ## 1. 启动
 
 双击 `start_web.bat`（或命令行 `start_web.bat 8766` 换端口）。它会：
-1) 设 `JXJIA_WS` 指向本目录、`TEMP`=本目录 `_tmp`；
-2) 清 soffice 残留；
-3) 3 秒后自动打开 http://127.0.0.1:8765/ ；
+1) 设 `JXJIA_WS` 指向本目录、`TEMP`=本目录 `_tmp`，启用 Python UTF-8 模式并禁写字节码；
+2) 先预检 Python、fastapi/uvicorn/openpyxl/xlrd 与 v1/模型导入；`start_web.bat --check` 到此退出，不开浏览器、不起服务；
+3) 预检通过后才清 soffice 残留、3 秒后自动打开 http://127.0.0.1:8765/ ；
 4) 前台启动 uvicorn（关窗口即停）。
 
-Python 默认用 `D:\\工作\\audit\\.venv\\Scripts\\python.exe`；换解释器：先 `set JXJIA_PY=<python.exe>` 再启动。
-依赖：Python 3.12 + fastapi/uvicorn/openpyxl/pymupdf（venv 已装）；出 PDF 需 LibreOffice 26.2。
+解释器依次选：已设置的 `JXJIA_PY` → 本目录 `.venv\\Scripts\\python.exe` → `where python.exe` 的首个结果。无可用解释器退出码 3；依赖或模块导入失败退出码 4。
+依赖：Python 3.12 + fastapi/uvicorn/openpyxl/xlrd/pymupdf（venv 已装）；出 PDF 需 LibreOffice 26.2。
 
 ## 2. 示例工程
 
@@ -279,8 +256,10 @@ Python 默认用 `D:\\工作\\audit\\.venv\\Scripts\\python.exe`；换解释器�
 ## 4. 出一条 PDF（命令行）
 
 ```powershell
-$py='D:\\工作\\audit\\.venv\\Scripts\\python.exe'
-& $py '本目录\\tools\\reports\\gen_real_audit.py' --dir '本目录\\out\\projects\\real\\白改黑-合盛路'
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+$py = Join-Path $root '.venv\\Scripts\\python.exe'
+if (-not (Test-Path $py)) { $py = (Get-Command python.exe).Source }
+& $py (Join-Path $root 'tools\\reports\\gen_real_audit.py') --dir (Join-Path $root 'out\\projects\\real\\白改黑-合盛路')
 # → out\\reports\\real_audit\\合盛路\\审减对比表_合盛路.pdf / 竣工结算审核报告_合盛路.pdf
 ```
 
@@ -318,7 +297,7 @@ $py='D:\\工作\\audit\\.venv\\Scripts\\python.exe'
 
 ### 5.2 控制台中文（2026-11-11 修）
 
-`start_web.bat` / `诊断包.bat` 都设了 `PYTHONDONTWRITEBYTECODE=1`（包里不留 `__pycache__`）与 `PYTHONIOENCODING=gbk:replace`——cmd 窗口是 cp936，Python 若按 UTF-8 输出会整屏乱码；`:replace` 保证个别 GBK 没有的符号变成 `?` 而不是抛 `UnicodeEncodeError` 中断脚本。行尾是单一 CRLF（早先写成 CRCRLF，cmd 里每行之间会多一个空行）。
+`start_web.bat` / `诊断包.bat` 都设了 `PYTHONUTF8=1`、`PYTHONDONTWRITEBYTECODE=1`（包里不留 `__pycache__`）与 `PYTHONIOENCODING=gbk:replace`。BAT 模板本身是 GBK+CRLF，cmd 窗口保持 cp936，Python 控制台输出按 GBK 适配；`:replace` 保证个别 GBK 没有的符号变成 `?` 而不是抛 `UnicodeEncodeError` 中断脚本。行尾是单一 CRLF（早先写成 CRCRLF，cmd 里每行之间会多一个空行）。
 
 ## 6. 边界（硬约束）
 
@@ -381,7 +360,7 @@ def write_manual(dst):
 SELFTEST = r'''# -*- coding: utf-8 -*-
 r"""release 验收自测：干净目录（中文+空格）→ 启动 Web → 开示例工程 → 出 1 份 PDF。
 
-用法：& 'D:\工作\audit\.venv\Scripts\python.exe' <release>\release_selftest.py
+用法：& $py '<release>\release_selftest.py'
 退出码 0 = PASS。
 """
 import io
@@ -399,6 +378,40 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 PY = sys.executable
 OK, BAD, SKIPPED = [], [], []
+REQUIRED_ASSETS = (
+    "tools/web/v1_workbench.py",
+    "tools/model/project.py",
+    "out/sjms_quota.sqlite",
+    "out/samples/v1_import_sample.xls",
+)
+PACKAGE_MANIFEST = "PACKAGE_MANIFEST.json"
+
+
+def check_v1_assets(dst):
+    """启动 Web 前检查四件必需资产；缺件必须带包内绝对路径。"""
+    errors = []
+    for rel in REQUIRED_ASSETS:
+        path = os.path.join(dst, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            errors.append("缺 v1 必需资产：%s（%s）" % (rel, path))
+    return errors
+
+
+def check_quota_database(dst):
+    """完整定额库必须存在且 quota 表可读；不以 SKIP 代替缺库。"""
+    path = os.path.join(dst, "out", "sjms_quota.sqlite")
+    if not os.path.isfile(path):
+        return False, "完整定额库不存在：%s" % path
+    try:
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" % path.replace("\\", "/"), uri=True)
+        try:
+            rows = con.execute("select count(*) from quota").fetchone()[0]
+        finally:
+            con.close()
+        return rows > 0, "quota 表 %d 行：%s" % (rows, path)
+    except Exception as exc:
+        return False, "完整定额库 quota 表不可读：%s：%s" % (path, exc)
 
 
 def chk(name, cond, detail=""):
@@ -437,6 +450,182 @@ def post(url, obj, timeout=30):
         return e.code, e.read().decode("utf-8", "replace")
 
 
+def put(url, obj, timeout=30):
+    data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="PUT",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
+
+
+def v1_api_smoke(base_url, dst, raw, get, post, put):
+    """真实样本 → 清空 → 真实候选 → 确认 → 组价；返回 (名称, 通过, 详情)。"""
+    checks = []
+    bill_code = "011503001001"
+    system_id = "jx-2013-2004"
+
+    def result(name, ok, detail=""):
+        checks.append((name, bool(ok), detail))
+        return ok
+
+    def decode(name, text):
+        try:
+            value = json.loads(text)
+        except Exception as exc:
+            result(name, False, "响应不是 JSON：%s：%s" % (exc, text[:160]))
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    status, text = raw(base_url + "/api/v1/systems")
+    systems = decode("v1 体系登记 /api/v1/systems 200", text)
+    if not result("v1 体系登记 /api/v1/systems 200 且含 jx-2013-2004",
+                  status == 200 and any(x.get("system_id") == system_id
+                                       for x in systems.get("systems") or []),
+                  "status=%s body=%s" % (status, text[:200])):
+        return checks
+
+    sample = os.path.join(dst, "out", "samples", "v1_import_sample.xls")
+    status, text = post(base_url + "/api/v1/import",
+                        {"path": sample, "system_id": system_id}, timeout=180)
+    imported = decode("v1 真实样本导入 200", text)
+    project_id = imported.get("project_id")
+    if not result("v1 真实样本导入 200 且返回 project_id",
+                  status == 200 and bool(project_id),
+                  "status=%s body=%s" % (status, text[:240])):
+        return checks
+    project_path = "/api/v1/projects/%s" % urllib.request.quote(str(project_id), safe="")
+    bill_path = project_path + "/bills/" + bill_code
+
+    status, text = put(base_url + bill_path + "/quotas", {"quotas": []})
+    if not result("v1 清空目标清单套法 200", status == 200,
+                  "status=%s body=%s" % (status, text[:200])):
+        return checks
+    try:
+        suggested = get(base_url + bill_path + "/suggest", timeout=180)
+    except Exception as exc:
+        return checks + [("v1 目标清单候选非空", False, "suggest 失败：%s" % exc)]
+    candidates = suggested.get("candidates") if isinstance(suggested, dict) else None
+    if not result("v1 目标清单候选非空", isinstance(candidates, list) and bool(candidates),
+                  "候选为空：%s" % str(suggested)[:240]):
+        return checks
+    first = candidates[0]
+    if not isinstance(first, dict) or not first.get("no"):
+        return checks + [("v1 目标清单候选非空", False, "首个候选缺 no：%s" % first)]
+    qty = first["qty"] if "qty" in first else "1"
+    status, text = post(base_url + bill_path + "/confirm",
+                        {"quotas": [{"no": first["no"], "qty": qty}]}, timeout=180)
+    if not result("v1 确认首个真实候选 200", status == 200,
+                  "status=%s body=%s" % (status, text[:200])):
+        return checks
+
+    status, text = post(base_url + project_path + "/price",
+                        {"system_id": system_id, "profession": "金属结构制作安装工程"},
+                        timeout=300)
+    priced = decode("v1 确认后组价 200", text)
+    missing = priced.get("missing")
+    result("v1 确认后组价 200 且目标不在 missing",
+           status == 200 and isinstance(missing, list) and bill_code not in missing,
+           "status=%s missing=%s body=%s" % (status, missing, text[:240]))
+    return checks
+
+
+def quota_fee_smoke(dst, work, env):
+    """在 _tmp 工程副本上跑真实 quota CLI，并按工程源值复算 fee_result。"""
+    checks = []
+    source = os.path.join(dst, "out", "projects", "real", "白改黑-合盛路")
+    probe = os.path.join(work, "quota_probe")
+    shutil.rmtree(probe, ignore_errors=True)
+    try:
+        shutil.copytree(source, probe)
+        run_env = dict(env)
+        run_env["JXJIA_WS"] = dst
+        run_env["TEMP"] = run_env["TMP"] = work
+        proc = subprocess.run([PY, os.path.join(dst, "tools", "cli.py"), "fee",
+                               "--dir", probe, "--mode", "quota", "--regime", "2013"],
+                              capture_output=True, timeout=900, env=run_env, cwd=dst)
+        output = ((proc.stdout or b"").decode("utf-8", "replace")
+                  + (proc.stderr or b"").decode("utf-8", "replace"))
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" %
+                              os.path.join(probe, "project.db").replace("\\", "/"), uri=True)
+        try:
+            last = con.execute("select total, payload from fee_result where regime='2013' "
+                               "order by id desc limit 1").fetchone()
+            src = {}
+            for label, seq, src_row, amount in con.execute(
+                    "select label, seq, src_row, amount from project_summary where label like "
+                    "'%其他项目清单计价合计%' or label like '%单价措施项目清单计价合计%'"):
+                src[label] = {"seq": seq, "src_row": src_row, "amount": amount}
+        finally:
+            con.close()
+    except Exception as exc:
+        return [("quota 模式 CLI 与 fee_result 可读", False, str(exc))]
+    finally:
+        shutil.rmtree(probe, ignore_errors=True)
+
+    if last is None:
+        checks.append(("quota 模式产生可读 fee_result", False, "fee_result 无 2013 结果行"))
+        return checks
+    payload = json.loads(last[1] or "{}")
+    rows = payload.get("rows") or []
+    by = {x[1]: x[2] for x in rows if isinstance(x, list) and len(x) >= 3}
+    noneish = lambda value: value is None or value == "None" or value == ""
+    no_total = noneish(last[0]) or not by or any(noneish(v) for v in by.values())
+    explicit = "TOTAL_UNVERIFIED" in output or "FEE_RESULT=SKIP" in output
+    cli_ok = proc.returncode == 0 if not no_total else proc.returncode in (1, 2) and explicit
+    if not cli_ok:
+        checks.append(("quota 模式 CLI 退出码与结果契约",
+                         False, "rc=%s no_total=%s marker=%s tail=%s" %
+                         (proc.returncode, no_total, explicit, output[-240:].replace("\n", " "))))
+    else:
+        checks.append(("quota 模式 CLI 退出码与结果契约", True,
+                       "rc=%s no_total=%s marker=%s" % (proc.returncode, no_total, explicit)))
+    if no_total:
+        if not explicit:
+            checks.append(("fee_result 不出数必须带明确原因", False,
+                             "既无 TOTAL_UNVERIFIED 也无 FEE_RESULT=SKIP"))
+        else:
+            checks.append(("fee_result 不出数必须带明确原因", True,
+                           "total=%r 且已带 TOTAL_UNVERIFIED/FEE_RESULT=SKIP 标记" % (last[0],)))
+        return checks
+
+    other_key = next((k for k in src if "其他项目清单" in k), None)
+    measure_key = next((k for k in src if "单价措施项目" in k), None)
+    other_got = next((v for k, v in by.items() if k.startswith("其他项目费")), None)
+    measure_got = next((v for k, v in by.items() if k.startswith("单价措施费")), None)
+    other_src = (src.get(other_key) or {}).get("amount")
+    measure_src = (src.get(measure_key) or {}).get("amount")
+    if other_got != "%.2f" % float(other_src or 0):
+        checks.append(("quota 其他项目费对齐 project_summary 源值", False,
+                         "费用行=%s 源值=%s label=%s" % (other_got, other_src, other_key)))
+    else:
+        checks.append(("quota 其他项目费对齐 project_summary 源值", True,
+                       "费用行=%s 源值=%s" % (other_got, other_src)))
+    if measure_got != "%.2f" % float(measure_src or 0):
+        checks.append(("quota 单价措施费对齐 project_summary 源值", False,
+                         "费用行=%s 源值=%s label=%s" % (measure_got, measure_src, measure_key)))
+    else:
+        checks.append(("quota 单价措施费对齐 project_summary 源值", True,
+                       "费用行=%s 源值=%s" % (measure_got, measure_src)))
+    try:
+        parts = [float(v) for k, v in by.items()
+                 if not k.startswith("工程总造价") and not noneish(v)]
+        total = next(float(v) for k, v in by.items()
+                     if k.startswith("工程总造价") and not noneish(v))
+        if not parts or abs(sum(parts) - total) > 0.01:
+            checks.append(("fee_result 总造价等于各费用行之和", False,
+                             "Σ=%s total=%s" % (round(sum(parts), 2), total)))
+        else:
+            checks.append(("fee_result 总造价等于各费用行之和", True,
+                           "Σ=%s total=%s" % (round(sum(parts), 2), total)))
+    except Exception as exc:
+        checks.append(("fee_result 总造价等于各费用行之和", False, str(exc)))
+    return checks
+
+
 def main():
     # 工作目录默认保留（验收现场就是证据，删了出问题没法复核）；要清理请显式 --clean
     _CLEAN = "--clean" in sys.argv[1:]
@@ -449,7 +638,20 @@ def main():
     print("COPY ->", dst)
     os.environ["JXJIA_WS"] = dst
     os.environ["JXJIA_TEMP"] = os.path.join(dst, "_tmp")
+    os.environ["JX_V1_PROJECT_ROOT"] = os.path.join(dst, "_tmp", "v1_projects")
     os.makedirs(os.environ["JXJIA_TEMP"], exist_ok=True)
+
+    asset_errors = check_v1_assets(dst)
+    for error in asset_errors:
+        chk("v1 入口/模型/完整定额库/样本随包", False, error)
+    quota_ok, quota_detail = check_quota_database(dst)
+    chk("完整定额库 quota 表可读", quota_ok, quota_detail)
+    if asset_errors or not quota_ok:
+        print("RELEASE_SELFTEST=FAIL pass=%d fail=%d skip=0（na 0 / unknown 0）"
+              % (len(OK), len(BAD) + 1))
+        print("FAILED: v1/模型/完整定额库/样本前置门禁")
+        print("工作目录保留：" + work)
+        return 1
 
     example = os.path.join(dst, "out", "projects", "real", "白改黑-合盛路", "project.db")
     chk("示例工程随包（合盛路 project.db）", os.path.exists(example))
@@ -553,10 +755,7 @@ def main():
         dj = json.loads(txt) if txt.strip().startswith("{") else {}
         chk("诊断包可导出（HTTP）", code == 200 and dj.get("ok") is True
             and os.path.exists(dj.get("path") or ""), txt[:120])
-        # ---- 打开广联达工程文件（原 OPEN_SELFTEST 并入，2026-11-16）----
-        # 一个包两套绿＝假绿：这条以前只在 tools\web\selftest_open.py 里跑，发布包自测看不见。
-        # 复用一个已起的临时包服务验两件：① 坏输入必须走信封（任何机器都能跑）；
-        # ② 真实件只在源码树有 out\gbq4_export\*.xls 时验；发布包不带用户真实件 → 判「不适用」(na)，不借此判红。
+        # ---- 打开广联达件：包内可复现的坏输入契约 ----
         import base64 as _b64
 
         def _post_json(_path, _obj, _timeout=120):
@@ -583,41 +782,10 @@ def main():
         chk("打开广联达件：不支持的类型 → 400 + 信封（E_BAD_EXT）",
             _st == 400 and _er.get("code") == "E_BAD_EXT", str(_d)[:200])
 
-        _xlsroot = os.path.join(os.path.dirname(HERE), "out", "gbq4_export")
-        _xls = []
-        for _b, _ds, _fs in os.walk(_xlsroot):
-            for _f in _fs:
-                if _f.lower().endswith(".xls"):
-                    _xls.append(os.path.join(_b, _f))
-        if not _xls:
-            skip("打开广联达件：真实 GBQ4 .xls 骨架（编码/名称/单位/工程量）",
-                 "源码树 out\\gbq4_export 下无 .xls：发布包不带用户的真实导出件 —— 本场景不适用",
-                 kind="na")
-        else:
-            _ok_shape, _ok_noamt, _detail = True, True, []
-            for _p in sorted(_xls)[:2]:
-                _raw = open(_p, "rb").read()
-                _st, _d = _post_json("/api/open/gbq", {"name": os.path.basename(_p),
-                                                       "data_b64": _b64.b64encode(_raw).decode()})
-                _items = (_d or {}).get("items") or []
-                _t = (_d or {}).get("totals") or {}
-                _sheets = (_d or {}).get("sheets") or []
-                _good = (_st == 200 and (_d or {}).get("ok") is True and bool(_items)
-                         and any(s.get("type") == "清单表" for s in _sheets)
-                         and all(len(str(x.get("code") or "")) >= 6 and x.get("name")
-                                 and x.get("unit") and isinstance(x.get("qty"), (int, float))
-                                 for x in _items))
-                _ok_shape = _ok_shape and _good
-                # Chief 2026-11-16 ③：源件无金额列时，任何「Σ合价=xx」都是未验·缺源，不许 0.00 冒充 PASS
-                _noamt = (_t.get("amount_missing") == len(_items) and _t.get("sum_amount") is None)
-                _ok_noamt = _ok_noamt and _noamt
-                _detail.append("%s: 条=%d 未填=%s Σ=%s"
-                               % (os.path.basename(_p), len(_items),
-                                  _t.get("amount_missing"), _t.get("sum_amount")))
-            chk("打开广联达件：真实 .xls 出工程骨架（每条有编码/名称/单位/工程量）",
-                _ok_shape, "；".join(_detail)[:240])
-            chk("打开广联达件：源件无金额列 → 合价记「未填」，不许 Σ=0.00 冒充",
-                _ok_noamt, "；".join(_detail)[:240])
+        # ---- 包内 v1 真实链路：样本导入 → 候选 → 确认 → 组价 ----
+        # 外部用户真实 GBQ4 不属于包内可验证能力；坏 xls/不支持类型仍必须在包内验。
+        for name, ok, detail in v1_api_smoke(base_url, dst, raw, get, post, put):
+            chk(name, ok, detail)
     p.terminate()
     try:
         p.wait(timeout=10)
@@ -829,42 +997,9 @@ sys.exit(1 if bad else 0)
         r.returncode == 0 and "FEE_MODE=direct(auto" in o6 and "total=9699371.21" in o6,
         o6[-300:])
 
-    # ---- total 不得含常量：包内验"不出数就不写库"，完整判据在打包时跑 ----
-    # 包内没有 out\sjms_quota.sqlite（162.7 MB 定额库，按设计不入包），quota 模式必然"全部清单未组价"。
-    # 这里验它的正确反应：FEE_RESULT=SKIP、rc=2、且**不往 fee_result 写任何行**——
-    # 编造出来的 total 正是在这一步落库的，所以"写没写"是包内能验的那半截。
-    # 完整三条（其他项目费/单价措施费 == 工程源值、总造价 == Σ 各费用行）在 make_release.main() 打包时判。
-    import sqlite3 as _sq
-    _hex = os.path.join(dst, "out", "projects", "real", "白改黑-合盛路")
-    _probe = os.path.join(work, "quota_probe")
-    try:
-        shutil.copytree(_hex, _probe)
-        _db = os.path.join(_probe, "project.db")
-        _c1 = _sq.connect(_db)
-        _n0 = _c1.execute("select count(*) from fee_result").fetchone()[0]
-        _c1.close()
-        _rq = subprocess.run([PY, os.path.join(dst, "tools", "cli.py"), "fee", "--dir", _probe,
-                              "--mode", "quota", "--regime", "2013"],
-                             capture_output=True, timeout=900, env=env, cwd=dst)
-        _oq = ((_rq.stdout or b"").decode("utf-8", "replace")
-               + (_rq.stderr or b"").decode("utf-8", "replace"))
-        _c2 = _sq.connect(_db)
-        _n1 = _c2.execute("select count(*) from fee_result").fetchone()[0]
-        _c2.close()
-        chk("包内 quota 无定额库 → FEE_RESULT=SKIP、rc=2（输入不满足）、不写 fee_result",
-            # 退出码契约（Chief 2026-11-16 18:05，引擎 18:29 落地后的定版）：
-            #   0=成功 ｜ 1=业务拒出（有清单但缺源/总造价不可出/计税未确认/源漂移）
-            #   2=用法或输入错误（缺 project.db/清单数为 0/**没有可算的东西**/argparse）
-            # 「包内无定额库 → 全部清单未组价」属后者（cli.py:1018 `if not r["has_priced"]: return 2`）：
-            # 它不是"有清单但缺源"，而是根本无可算项。判 2 才与契约一致；判 1 会把两类失败混成一个码。
-            _rq.returncode == 2 and "FEE_RESULT=SKIP" in _oq and _n1 == _n0,
-            "rc=%s 行数 %s→%s %s" % (_rq.returncode, _n0, _n1, _oq[-160:].replace("\n", " ")))
-    except Exception as _e:
-        skip("包内 quota 无定额库 → 不出数、不写库", "跑不起来：%s" % _e)
-    skip("quota 模式：各费用行等于工程源值、总造价可复算",
-         "包内不含 out\\sjms_quota.sqlite（162.7 MB 定额库，按设计不入包）；"
-         "该判据在 make_release 打包时执行——出现 2000/40000 这类常量即 MAKE_RELEASE=FAIL",
-         kind="na")
+    # ---- 完整库 quota 模式：包内工程副本真跑，并按源值复算；不出数也必须带明确原因 ----
+    for name, ok, detail in quota_fee_smoke(dst, os.path.join(dst, "_tmp"), env):
+        chk(name, ok, detail)
 
     # 开发期工具不进包（FILES 是白名单；这里把「有人把自测脚本登记进来」变成红灯）
     dev_tools = ("selftest_fee_mode_dispatch.py", "selftest_quota_miss.py",
@@ -873,43 +1008,10 @@ sys.exit(1 if bad else 0)
              if any(f == fn for _r, _d, fs in os.walk(dst) for f in fs)]
     chk("开发期自测工具不进包（%d 个抽查）" % len(dev_tools), not found, str(found))
 
-    # 作废口径残留（Chief 2026-11-13，2026-11-16 改）：对外件里不得把旧值当「当前值」挂着。
-    # 判据一律**引用**权威扫描器 tools\real\check_deprecated_values.py，不在本文件里抄词表。
-    # 旧版这里写死 bad_tokens=("13/74","17.6%","124,785.20")、放行词含 "9/74"/"12.162"——
-    # 后两个在 11-16 自己也成了作废值，于是「9/74 = 12.162%」被当合规放行：
-    # **上一轮的合规标记变成下一轮的豁免**，本门禁因此漏报 14 行（文书模板两份）。
-    # 替代值不抄写、要引用；规则源找不到就是判不了（unknown → INCOMPLETE），不给 PASS。
-    import importlib.util as _ilu
-    _cands = [os.path.join(os.path.dirname(HERE), "tools", "real", "check_deprecated_values.py"),
-              os.path.join(os.environ.get("JXJIA_WS") or "", "tools", "real",
-                           "check_deprecated_values.py")]
-    _scanner = next((p for p in _cands if p and os.path.isfile(p)), None)
-    if not _scanner:
-        # 包内本来就不带规则源（tools\real 是开发期工具）。这条判据在 make_release 打包时已执行过一次：
-        # 有残留即 MAKE_RELEASE=FAIL，包根本生不出来。所以包内属「不适用」(na)，不是「判不了」(unknown)。
-        skip("包内作废口径残留 0",
-             "包内不含规则源 tools\\real\\check_deprecated_values.py；该判据在打包时已判（残留>0 则 MAKE_RELEASE=FAIL）",
-             kind="na")
-    else:
-        try:
-            _spec = _ilu.spec_from_file_location("depscan_pkg", _scanner)
-            _mod = _ilu.module_from_spec(_spec)
-            _spec.loader.exec_module(_mod)
-            _cur, _miss, _doc = _mod.load_current()
-            _hits, _arch, _dated, _drop = _mod.scan([dst], _cur, ws=dst)
-        except Exception as e:                       # 解析不出规则也算判不了
-            _mod = None
-            skip("包内作废口径残留 0", "规则源载入失败：%s —— 判不了，不给 PASS" % e)
-        if _mod is not None:
-            _where = {}
-            for _h in _hits:
-                _where[_h["文件"]] = _where.get(_h["文件"], 0) + 1
-            chk("包内作废口径残留 0（归档放行 %d / 带日期历史件 %d / 锚点缺 %s）"
-                % (len(_arch), len(_dated), ",".join(_miss) or "无"),
-                not _hits,
-                "残留 %d 行：%s" % (len(_hits),
-                                  ", ".join("%s×%d" % (k, v) for k, v in
-                                            sorted(_where.items(), key=lambda kv: -kv[1])[:5])))
+    # 开发期规则源不进包；作废值残留（打包时判）仍是 make_release 的硬门禁。
+    # 包内只核验这条边界，不把无法重跑的构建期扫描冒充成包内 PASS。
+    chk("作废值残留（打包时判）：开发期规则源不进包",
+        not os.path.exists(os.path.join(dst, "tools", "real", "check_deprecated_values.py")))
 
     print("")
     _unk = [s for s in SKIPPED if s[2] == "unknown"]
@@ -918,8 +1020,6 @@ sys.exit(1 if bad else 0)
         status, rc = "FAIL", 1
     elif _unk:
         status, rc = "INCOMPLETE", 3     # 有判不了的：不知道就不许 exit 0
-    elif _na:
-        status, rc = "PASS_WITH_SKIP_NA", 0
     else:
         status, rc = "PASS", 0
     print("RELEASE_SELFTEST=%s pass=%d fail=%d skip=%d（na %d / unknown %d）"
@@ -990,6 +1090,7 @@ r"""随包完整性核验（不依赖 release_selftest.py，可单独发给任�
 """
 import hashlib
 import io
+import json
 import os
 import sys
 
@@ -997,6 +1098,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CODE_MAN = "SHA256SUMS.txt"
 DATA_MAN = "DATA_SHA256SUMS.txt"
 SELF = "verify_package.py"
+PACKAGE_MANIFEST = "PACKAGE_MANIFEST.json"
+REQUIRED_ASSETS = (
+    "tools/web/v1_workbench.py",
+    "tools/model/project.py",
+    "out/sjms_quota.sqlite",
+    "out/samples/v1_import_sample.xls",
+)
 
 # 运行期产物：跑过界面/出件/自测后才出现，不属于随包内容
 RUNTIME_SEG = ("_tmp", "_lo_batch")
@@ -1025,8 +1133,56 @@ def is_runtime(rel):
     return rel.startswith(RUNTIME_OUT)
 
 
+def check_v1_assets(pkg):
+    """独立核验 v1 四件资产与 PACKAGE_MANIFEST 必需字段；缺件不降级为 NA。"""
+    errors = []
+    for rel in REQUIRED_ASSETS:
+        path = os.path.join(pkg, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            errors.append("缺 v1 必需资产：%s（%s）" % (rel, path))
+    manifest = os.path.join(pkg, PACKAGE_MANIFEST)
+    if not os.path.isfile(manifest):
+        return errors + ["缺包状态清单：%s" % manifest]
+    try:
+        with io.open(manifest, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except Exception as exc:
+        return errors + ["%s 不可读：%s" % (manifest, exc)]
+    if not isinstance(doc, dict):
+        return errors + ["%s 顶层必须是对象" % manifest]
+    for field in ("required_assets", "assets", "v1", "quota_db"):
+        if field not in doc:
+            errors.append("%s 缺必需字段 %s" % (PACKAGE_MANIFEST, field))
+    declared = doc.get("required_assets")
+    if not isinstance(declared, list) or any(rel not in declared for rel in REQUIRED_ASSETS):
+        errors.append("%s.required_assets 未声明全部 v1 资产" % PACKAGE_MANIFEST)
+    assets = doc.get("assets")
+    if not isinstance(assets, dict):
+        errors.append("%s.assets 必须是对象" % PACKAGE_MANIFEST)
+    else:
+        for rel in REQUIRED_ASSETS:
+            record = assets.get(rel)
+            if not isinstance(record, dict) or record.get("path") != rel:
+                errors.append("%s.assets 缺或路径不符：%s" % (PACKAGE_MANIFEST, rel))
+    v1 = doc.get("v1")
+    if not isinstance(v1, dict) or any(v1.get(k) != rel for k, rel in (
+            ("entry", REQUIRED_ASSETS[0]), ("model", REQUIRED_ASSETS[1]),
+            ("sample", REQUIRED_ASSETS[3]))):
+        errors.append("%s.v1 entry/model/sample 路径不符" % PACKAGE_MANIFEST)
+    quota = doc.get("quota_db")
+    if not isinstance(quota, dict) or quota.get("path") != REQUIRED_ASSETS[2]:
+        errors.append("%s.quota_db.path 必须为 %s" % (PACKAGE_MANIFEST, REQUIRED_ASSETS[2]))
+    return errors
+
+
 def main(argv):
     quiet = "--quiet" in argv
+    asset_errors = check_v1_assets(HERE)
+    if asset_errors:
+        for error in asset_errors:
+            print("FAIL " + error)
+        print("VERIFY_PACKAGE=FAIL fail=%d" % len(asset_errors))
+        return 1
     for p in (CODE_MAN, DATA_MAN):
         if not os.path.exists(os.path.join(HERE, p)):
             print("MISSING %s（这份包没带清单，无法核验）" % p)
@@ -1119,6 +1275,17 @@ def write_manifest(dst):
     return n1, n2
 
 
+def _required_asset_record(dst, rel):
+    p = os.path.join(dst, rel.replace("/", os.sep))
+    if not os.path.isfile(p):
+        raise SystemExit("缺必需资产：%s" % rel)
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return {"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()}
+
+
 def write_package_manifest(dst):
     """包内状态清单（Chief 2026-11-19 第 1 条）。
 
@@ -1149,6 +1316,17 @@ def write_package_manifest(dst):
                 for chunk in iter(lambda: f.read(1 << 20), b""):
                     h.update(chunk)
             tools_py[rel] = h.hexdigest()[:8]
+    required_assets = tuple(REQUIRED_ASSET_SOURCES)
+    assets = {rel: _required_asset_record(dst, rel) for rel in required_assets}
+    quota_path = os.path.join(dst, "out", "sjms_quota.sqlite")
+    con = sqlite3.connect("file:%s?mode=ro" % quota_path.replace("\\", "/"), uri=True)
+    try:
+        quota_rows = con.execute("select count(*) from quota").fetchone()[0]
+        ref_rows = con.execute("select count(*) from bill_quota_ref_all").fetchone()[0]
+    finally:
+        con.close()
+    quota_db = dict(assets["out/sjms_quota.sqlite"])
+    quota_db.update({"quota_rows": quota_rows, "bill_quota_ref_all_rows": ref_rows})
     doc = {
         "generated_at": stamp,
         "git_head": head or "unknown",
@@ -1157,6 +1335,15 @@ def write_package_manifest(dst):
                      "包内结论只对这份快照成立；包内自测绿只证明包自洽，不证明 git 里的状态"),
         "tools_py_count": len(tools_py),
         "tools_py_sha8": tools_py,
+        "required_assets": list(required_assets),
+        "assets": assets,
+        "data_asset_count": sum(rel.startswith("out/") for rel in required_assets),
+        "quota_db": quota_db,
+        "v1": {
+            "entry": "tools/web/v1_workbench.py",
+            "model": "tools/model/project.py",
+            "sample": "out/samples/v1_import_sample.xls",
+        },
     }
     io.open(os.path.join(dst, "PACKAGE_MANIFEST.json"), "w", encoding="utf-8").write(
         json.dumps(doc, ensure_ascii=False, indent=2))
@@ -1165,10 +1352,11 @@ def write_package_manifest(dst):
     return doc
 
 
-def sweep_bytecode():
-    """删掉 release 内的 __pycache__ 与 .pyc/.pyo（入口脚本会在这里落缓存）。"""
+def sweep_bytecode(dst=None):
+    """删掉指定发布目录内的 __pycache__ 与 .pyc/.pyo；默认 REL 仅为兼容旧调用。"""
+    dst = dst or REL
     n_pyc = n_dir = 0
-    for root, dirs, fs in os.walk(REL):
+    for root, dirs, fs in os.walk(dst):
         for d in list(dirs):
             if d == "__pycache__":
                 shutil.rmtree(os.path.join(root, d), ignore_errors=True)
@@ -1184,8 +1372,9 @@ def sweep_bytecode():
     return n_pyc, n_dir
 
 
-def copy_pkg_dir(rel_dir):
+def copy_pkg_dir(rel_dir, dst=None):
     """把一个产品代码目录整带走（只排除备份/临时/字节码/开发期脚本），返回文件数。"""
+    dst = dst or REL
     s = os.path.join(ROOT, rel_dir)
     if not os.path.isdir(s):
         raise SystemExit("缺目录：%s" % rel_dir)
@@ -1201,19 +1390,20 @@ def copy_pkg_dir(rel_dir):
             if rel_dir in PKG_DEV_DIRS and fn.endswith(".py") and PKG_DEV_RE.match(fn):
                 continue
             sd = os.path.join(root, fn)
-            dd = os.path.join(REL, r, fn)
+            dd = os.path.join(dst, r, fn)
             os.makedirs(os.path.dirname(dd), exist_ok=True)
             shutil.copy2(sd, dd)
             n += 1
     return n
 
 
-def check_import_closure():
+def check_import_closure(dst=None):
     """机械判据：包内每个 .py 的 import 若指向工作区 tools 下的模块，则该模块必须在包里。
 
     这是「逐个白名单」的替代：不靠记得改名单，靠算。
     只看顶层 import 名（按名匹配 tools\\**\\<name>.py）；找不到来源的不算缺（标准库/第三方/内置）。
     """
+    dst = dst or REL
     ws_mod = {}
     for root, dirs, fs in os.walk(os.path.join(ROOT, "tools")):
         dirs[:] = [x for x in dirs if x not in ("__pycache__", "real", "qa", "info_price",
@@ -1223,7 +1413,7 @@ def check_import_closure():
                 ws_mod.setdefault(fn[:-3], set()).add(os.path.join(root, fn))
     pkg_mod = set()
     pkg_py = []
-    for root, dirs, fs in os.walk(REL):
+    for root, dirs, fs in os.walk(dst):
         dirs[:] = [x for x in dirs if x != "__pycache__"]
         for fn in fs:
             if fn.endswith(".py"):
@@ -1248,23 +1438,22 @@ def check_import_closure():
         for nm in names:
             if nm in pkg_mod or nm not in ws_mod:
                 continue
-            missing.setdefault(nm, []).append(os.path.relpath(p, REL).replace("\\", "/"))
+            missing.setdefault(nm, []).append(os.path.relpath(p, dst).replace("\\", "/"))
     return missing, len(pkg_py)
 
 
-def main():
-    if os.path.isdir(REL):
-        shutil.rmtree(REL)
-    os.makedirs(REL)
-    for src, dst in FILES:
+def build_package(dst):
+    """把发布包组装到独立 stage；此函数不触碰正式 release 目录。"""
+    os.makedirs(dst, exist_ok=True)
+    for src, dst_rel in FILES:
         s = os.path.join(ROOT, src)
-        d = os.path.join(REL, dst)
+        d = os.path.join(dst, dst_rel)
         os.makedirs(os.path.dirname(d), exist_ok=True)
         shutil.copy2(s, d)
-        print("  copy %s (%.1f KB)" % (dst, os.path.getsize(d) / 1024))
-    for src, dst in TREES:
+        print("  copy %s (%.1f KB)" % (dst_rel, os.path.getsize(d) / 1024))
+    for src, dst_rel in TREES:
         s = os.path.join(ROOT, src)
-        d = os.path.join(REL, dst)
+        d = os.path.join(dst, dst_rel)
         if not os.path.isdir(s):
             raise SystemExit("缺目录：%s" % src)
         n = 0
@@ -1279,50 +1468,50 @@ def main():
                 os.makedirs(os.path.dirname(dd), exist_ok=True)
                 shutil.copy2(sd, dd)
                 n += 1
-        print("  tree %s (%d 文件)" % (dst, n))
+        print("  tree %s (%d 文件)" % (dst_rel, n))
     # 产品代码整目录带走（依赖闭包；逐个白名单是 2026-11-16 那个「包内点报表 No module named」的根因）
     for d in PKG_DIRS:
-        n = copy_pkg_dir(d)
-        py = len([f for _r, _d, fs in os.walk(os.path.join(REL, d)) for f in fs if f.endswith(".py")])
+        n = copy_pkg_dir(d, dst)
+        py = len([f for _r, _d, fs in os.walk(os.path.join(dst, d)) for f in fs if f.endswith(".py")])
         print("  pkgdir %-22s %3d 文件（其中 .py %d）" % (d, n, py))
-    _miss, _npkg = check_import_closure()
+    _miss, _npkg = check_import_closure(dst)
     print("  依赖闭包：包内 .py %d 个，指向工作区 tools 却不在包里的模块 %d 个 %s"
           % (_npkg, len(_miss), sorted(_miss)[:5] if _miss else ""))
     if _miss:
         for _m, _who in sorted(_miss.items()):
             print("    MISSING %-24s ← %s" % (_m, ", ".join(sorted(set(_who))[:3])))
         raise SystemExit("MAKE_RELEASE=FAIL 依赖闭包不全：包内代码 import 的模块没打进包")
-    build_slim_gld(os.path.join(REL, "out", "gld.sqlite"))
-    build_slim_index(os.path.join(REL, "out", "gld_子目索引.csv"))
-    write_bat(os.path.join(REL, "start_web.bat"))
-    write_diag_bat(os.path.join(REL, "诊断包.bat"))
-    write_manual(os.path.join(REL, "使用说明.md"))
-    io.open(os.path.join(REL, "release_selftest.py"), "w", encoding="utf-8").write(SELFTEST)
+    build_slim_gld(os.path.join(dst, "out", "gld.sqlite"))
+    build_slim_index(os.path.join(dst, "out", "gld_子目索引.csv"))
+    write_bat(os.path.join(dst, "start_web.bat"))
+    write_diag_bat(os.path.join(dst, "诊断包.bat"))
+    write_manual(os.path.join(dst, "使用说明.md"))
+    io.open(os.path.join(dst, "release_selftest.py"), "w", encoding="utf-8").write(SELFTEST)
     print("  release_selftest.py")
-    io.open(os.path.join(REL, "verify_package.py"), "w", encoding="utf-8").write(VERIFY_PKG)
+    io.open(os.path.join(dst, "verify_package.py"), "w", encoding="utf-8").write(VERIFY_PKG)
     print("  verify_package.py（独立核验两份清单，可单独发人）")
-    os.makedirs(os.path.join(REL, "_tmp"), exist_ok=True)
-    n_pyc, n_dir = sweep_bytecode()
+    os.makedirs(os.path.join(dst, "_tmp"), exist_ok=True)
+    n_pyc, n_dir = sweep_bytecode(dst)
     # 清单要在 PACKAGE_MANIFEST.json 之前写，否则 verify_package 会把新件当「清单外多余文件」
-    pkg = write_package_manifest(REL)
-    n_code, n_data = write_manifest(REL)
+    pkg = write_package_manifest(dst)
+    n_code, n_data = write_manifest(dst)
     total = sum(os.path.getsize(os.path.join(r, f))
-                for r, _, fs in os.walk(REL) for f in fs)
+                for r, _, fs in os.walk(dst) for f in fs)
     print("")
-    print("  重建后清扫：__pycache__ %d 个 / 字节码 %d 个（整目录先删除再重建，正常应为 0；"
+    print("  重建后清扫：__pycache__ %d 个 / 字节码 %d 个（独立 stage 重建，正常应为 0；"
           "非 0 说明有进程正在往里写）" % (n_dir, n_pyc))
     print("  清单分工：代码与配置 %d 条 / 数据底座 %d 条" % (n_code, n_data))
     print("RELEASE=%s 文件=%d 体积=%.1f MB" % (
-        REL, sum(len(fs) for _, _, fs in os.walk(REL)), total / 1024 / 1024))
-    left = [os.path.join(r, f) for r, _, fs in os.walk(REL) for f in fs
+        dst, sum(len(fs) for _, _, fs in os.walk(dst)), total / 1024 / 1024))
+    left = [os.path.join(r, f) for r, _, fs in os.walk(dst) for f in fs
             if f.endswith((".pyc", ".pyo"))]
     if left:
         print("MAKE_RELEASE=FAIL 仍含字节码：%s" % left[:5])
         return 1
-    need = [os.path.join(REL, "out", "gld.sqlite"),
-            os.path.join(REL, "out", "projects", "real", "白改黑-合盛路", "project.db")]
-    missing = [p for p in need if p not in [os.path.join(REL, r.replace("/", os.sep))
-                                            for r, _h, _n in _sha_rows(REL, only_out=True)]]
+    need = [os.path.join(dst, "out", "gld.sqlite"),
+            os.path.join(dst, "out", "projects", "real", "白改黑-合盛路", "project.db")]
+    missing = [p for p in need if p not in [os.path.join(dst, r.replace("/", os.sep))
+                                            for r, _h, _n in _sha_rows(dst, only_out=True)]]
     if n_data < 9 or missing:
         print("MAKE_RELEASE=FAIL 数据底座清单不完整（%d 条，缺 %s）" % (n_data, missing))
         return 1
@@ -1452,7 +1641,7 @@ def main():
     _mod = _ilu.module_from_spec(_spec)
     _spec.loader.exec_module(_mod)
     _cur, _miss, _doc = _mod.load_current()
-    _hits, _arch, _dated, _drop = _mod.scan([REL], _cur, ws=ROOT)
+    _hits, _arch, _dated, _drop = _mod.scan([dst], _cur, ws=ROOT)
     print("  作废值残留（打包时判）：残留 %d 行 / 归档放行 %d / 带日期 %d / 锚点缺 %s"
           % (len(_hits), len(_arch), len(_dated), ",".join(_miss) or "无"))
     if _hits:
@@ -1470,7 +1659,7 @@ def main():
     # 为什么要有②：报表门禁 176/143/18 全绿而编造值在件里，因为它们判结构不判**来源**。
     _BANNED_TOTALS = ("140092.10", "140054.42", "62399.63")  # 作废值·编造 total 反例，包内出现即 FAIL
     _val_hits = []
-    for _r, _ds, _fs in os.walk(REL):
+    for _r, _ds, _fs in os.walk(dst):
         for _f in _fs:
             if _f.lower().endswith((".pyc", ".pyo", ".db", ".sqlite", ".zip", ".png",
                                     ".pdf", ".ods", ".odt", ".fodt", ".xlsx")):
@@ -1485,13 +1674,13 @@ def main():
                 continue
             for _v in _BANNED_TOTALS:
                 if _v in _txt:
-                    _val_hits.append("%s:%s" % (os.path.relpath(_p, REL), _v))
+                    _val_hits.append("%s:%s" % (os.path.relpath(_p, dst), _v))
     print("  编造 total 字面量（包内）：%d 处 %s"
           % (len(_val_hits), ("；".join(_val_hits[:5])) if _val_hits else "（无）"))
 
     # 结构判据：总造价必须有 project_summary 支撑
     _struct_bad, _struct_ok = [], 0
-    for _r, _ds, _fs in os.walk(REL):
+    for _r, _ds, _fs in os.walk(dst):
         for _f in _fs:
             if _f != "project.db":
                 continue
@@ -1520,17 +1709,17 @@ def main():
                         "select count(*) from fee_result where payload like '%\"None\"%'").fetchone()[0]
                 _c.close()
             except Exception as _e:
-                _struct_bad.append("%s 读不了：%s" % (os.path.relpath(_p, REL), _e))
+                _struct_bad.append("%s 读不了：%s" % (os.path.relpath(_p, dst), _e))
                 continue
             if _has_total and not _n_sum:
                 _struct_bad.append("%s 有 fee_result.total 但 project_summary %s"
-                                   % (os.path.relpath(_p, REL),
+                                   % (os.path.relpath(_p, dst),
                                       "缺表" if "project_summary" not in _tabs else "为空"))
             else:
                 _struct_ok += 1
             if _n_none_total or _n_none_payload:
                 _struct_bad.append("%s 出现 None 字样：total 为 text 的 %d 行 / payload 含 \"None\" 的 %d 行"
-                                   % (os.path.relpath(_p, REL), _n_none_total, _n_none_payload))
+                                   % (os.path.relpath(_p, dst), _n_none_total, _n_none_payload))
     print("  总造价来源自证（包内 project.db）：合格 %d 个 / 无源 %d 个 %s"
           % (_struct_ok, len(_struct_bad), ("；".join(_struct_bad[:3])) if _struct_bad else ""))
     if _val_hits or _struct_bad:
@@ -1548,7 +1737,7 @@ def main():
     _cs_spec = _ilu.spec_from_file_location("const_source_gate_pack", _cs_path)
     _cs = _ilu.module_from_spec(_cs_spec)
     _cs_spec.loader.exec_module(_cs)
-    _cs_hits, _cs_ok, _cs_n = _cs.scan([REL])
+    _cs_hits, _cs_ok, _cs_n = _cs.scan([dst])
     print("  活代码引用演示常量（复用 qa/const_source_gate）：命中 %d 处 / 允许位 %d 处 / 扫描 %d 个 .py"
           % (len(_cs_hits), len(_cs_ok), _cs_n))
     if _cs_n == 0:
@@ -1562,7 +1751,137 @@ def main():
         return 1
 
     print("MAKE_RELEASE=PASS")
+    return 0
+
+
+def verify_staged_package(dst, skip_import_gate=False):
+    """在切换前依次核验包内清单与导入闭包；预检不得改写已生成清单的 stage。
+
+    `skip_import_gate=True` 只给「字节不变」类用例用：那类用例构造的是最小 stage 树，
+    本来就没有 v1 必需资产，跑导入门禁必然 rc=1，会掩盖它真正要验的东西（预检是否改写 stage）。
+    正式构建一律走默认值，不跳过。
+    """
+    commands = [
+        [sys.executable, os.path.join(dst, "verify_package.py")],
+    ]
+    if not skip_import_gate:
+        commands.append(
+            [sys.executable, os.path.join(ROOT, "tools", "qa", "package_import_gate.py"),
+             "--pkg", dst])
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    for command in commands:
+        result = subprocess.run(command, capture_output=True, timeout=900, env=env)
+        output = ((result.stdout or b"").decode("utf-8", "replace")
+                  + (result.stderr or b"").decode("utf-8", "replace"))
+        if output:
+            print(output, end="" if output.endswith("\n") else "\n")
+        if result.returncode:
+            print("MAKE_RELEASE=FAIL stage 预检失败（rc=%d）：%s"
+                  % (result.returncode, " ".join(command)))
+            return result.returncode
+    print("  stage 预检：verify_package + package_import_gate 均通过")
+    return 0
+
+
+def _transaction_path(target, kind):
+    """stage/backup 必须是 target 的同级同盘路径，名字带 pid 与单调时间戳。"""
+    return os.path.join(
+        os.path.dirname(target),
+        "%s.%s.%d.%d" % (os.path.basename(target), kind, os.getpid(), time.time_ns()),
+    )
+
+
+def activate_package(stage, target):
+    """同盘 rename 激活；第二步失败时恢复旧包，恢复失败则保留并报告 backup。"""
+    backup = None
+    try:
+        if os.path.exists(target):
+            backup = _transaction_path(target, "backup")
+            os.replace(target, backup)
+    except (Exception, SystemExit) as exc:
+        print("MAKE_RELEASE=FAIL activate 备份旧 release 失败：%s: %s"
+              % (type(exc).__name__, exc))
+        if backup and os.path.exists(backup) and not os.path.exists(target):
+            try:
+                os.replace(backup, target)
+            except (Exception, SystemExit) as restore_exc:
+                print("MAKE_RELEASE=FAIL activate 恢复旧 release 也失败：%s: %s"
+                      % (type(restore_exc).__name__, restore_exc))
+                print("BACKUP=%s" % backup)
+        return 1
+
+    try:
+        os.replace(stage, target)
+    except (Exception, SystemExit) as exc:
+        print("MAKE_RELEASE=FAIL activate stage → target 失败：%s: %s"
+              % (type(exc).__name__, exc))
+        if backup:
+            try:
+                os.replace(backup, target)
+            except (Exception, SystemExit) as restore_exc:
+                print("MAKE_RELEASE=FAIL activate 恢复旧 release 也失败：%s: %s"
+                      % (type(restore_exc).__name__, restore_exc))
+                print("BACKUP=%s（恢复失败，必须保留并由控制器处理）" % backup)
+        return 1
+
+    print("RELEASE_ACTIVATED=%s" % target)
+    if backup:
+        print("BACKUP=%s（本轮验收完成前不得删除）" % backup)
+    return 0
+
+
+def main():
+    """源预检 → 同盘 stage 构建/预检 → 原子切换；失败不删除旧 release。"""
+    # Task 2 契约：缺源仍以 SystemExit 拒绝，且发生在创建 stage 之前。
+    required_sources = list(REQUIRED_ASSET_SOURCES.values())
+    sources = list(dict.fromkeys([src for src, _dst in FILES] + required_sources))
+    missing_sources = [src for src in sources if not os.path.isfile(os.path.join(ROOT, src))]
+    if missing_sources:
+        raise SystemExit("缺源文件，拒绝构建缺资产发布包：%s" % "、".join(missing_sources))
+
+    target = os.path.abspath(REL)
+    stage = _transaction_path(target, "staging")
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.makedirs(stage)
+    except (Exception, SystemExit) as exc:
+        print("MAKE_RELEASE=FAIL 创建 stage 失败：%s: %s" % (type(exc).__name__, exc))
+        return 1
+
+    try:
+        try:
+            rc = build_package(stage)
+        except (Exception, SystemExit) as exc:
+            print("MAKE_RELEASE=FAIL build 异常：%s: %s" % (type(exc).__name__, exc))
+            return 1
+        if rc:
+            print("MAKE_RELEASE=FAIL build rc=%d；旧 release 未改动" % rc)
+            return 1
+
+        try:
+            rc = verify_staged_package(stage)
+        except (Exception, SystemExit) as exc:
+            print("MAKE_RELEASE=FAIL verify 异常：%s: %s" % (type(exc).__name__, exc))
+            return 1
+        if rc:
+            print("MAKE_RELEASE=FAIL verify rc=%d；旧 release 未改动" % rc)
+            return 1
+
+        try:
+            rc = activate_package(stage, target)
+        except (Exception, SystemExit) as exc:
+            print("MAKE_RELEASE=FAIL activate 异常：%s: %s" % (type(exc).__name__, exc))
+            return 1
+        if rc:
+            print("MAKE_RELEASE=FAIL activate rc=%d；请检查旧 release 与上方 BACKUP 路径" % rc)
+            return 1
+        return 0
+    finally:
+        # 只清理本次 stage：成功后它已 rename 为 target；失败时旧 release/backup 不动。
+        if os.path.isdir(stage):
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

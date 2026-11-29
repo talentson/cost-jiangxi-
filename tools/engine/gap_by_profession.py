@@ -36,7 +36,7 @@ def main() -> int:
     gaps, unpriced = [], []
     fee_rows, real_rows = [], []
     for code, name, proj in rows:
-        if str(code).startswith("0413"):        # 措施项目单列
+        if str(code).startswith(("0413", "0411")):        # 措施项目单列
             continue
         if any(w in (name or "") for w in FEE_WORDS):
             fee_rows.append((code, name, proj))
