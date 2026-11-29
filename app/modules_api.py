@@ -318,6 +318,28 @@ def mod_info_search(name: str = "", spec: str = "", city: str = "", period: str 
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/info/series")
+def mod_info_series(name: str, spec: str = "", unit: str = "", city: str = "",
+                    limit: int = 60):
+    """材料价格时序与指数（首期=100）。"""
+    try:
+        from tools.engine import info_price as ip
+        return ip.series(name, spec, unit, city, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/info/movers")
+def mod_info_movers(city: str = "", period_from: str = "", period_to: str = "",
+                    limit: int = 15):
+    """涨跌幅榜（同材料首末期对比，剔除极端错配）。"""
+    try:
+        from tools.engine import info_price as ip
+        return ip.movers(city, period_from, period_to, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/info-compare")
 def mod_info_compare(pid: str, city: str = "", limit: int = 100):
     """工程人材机 ↔ 信息价对照（仅本系统工程库）。"""

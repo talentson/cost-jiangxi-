@@ -307,6 +307,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <button class="gh" id="mi-adj-x">导出调价表</button>
       <button class="gh" id="mi-apply">确认落地</button>
       <button class="gh" id="mi-log">调价记录</button>
+      <button class="gh" id="mi-trend">价格走势</button>
+      <button class="gh" id="mi-movers">涨跌幅榜</button>
       <span class="small" id="mi-note"></span>
     </div>
     <table class="tbl" id="mi-tbl"><thead><tr><th>期数</th><th>城市</th><th>名称</th><th>规格</th>
@@ -594,6 +596,32 @@ $("#mi-log").onclick=async()=>{
     b.textContent = r.ok ? "已撤销" : "失败"; if(r.ok) $("#mi-log").click();
   });
 };
+$("#mi-trend").onclick=async()=>{
+  const nm=$("#mi-q").value.trim(); if(!nm){ $("#mi-note").textContent="先填材料名称"; return; }
+  const p=new URLSearchParams({name:nm, spec:$("#mi-spec").value.trim(),
+    city:$("#mi-city").value, limit:"60"});
+  $("#mi-note").textContent="取时序…";
+  const d=await (await fetch("/mod/info/series?"+p)).json();
+  if(d.detail){ $("#mi-note").textContent="取序列失败："+d.detail; return; }
+  $("#mi-note").textContent=`${nm}：${d.items.length} 期，首期 ${fmt(d.base_price)}，累计 ${d.total_pct}%（首期=100）`;
+  $("#mi-tbl tbody").innerHTML=d.items.map(x=>`<tr><td>${x.period}</td><td>${x.city}</td>
+    <td>${x.name}</td><td class="small">${x.spec||""}</td><td>${x.unit||""}</td>
+    <td style="text-align:right">${fmt(x.price)}</td><td style="text-align:right">${x.index??""}</td>
+    <td style="text-align:right">${x.mom_pct??""}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">无时序数据</td></tr>';
+};
+$("#mi-movers").onclick=async()=>{
+  const p=new URLSearchParams({city:$("#mi-city").value, limit:"15"});
+  $("#mi-note").textContent="统计中…";
+  const d=await (await fetch("/mod/info/movers?"+p)).json();
+  if(d.detail){ $("#mi-note").textContent="统计失败："+d.detail; return; }
+  $("#mi-note").textContent=`可比材料 ${d.total} 种；下表为涨幅前 15（同材料首末期对比）`;
+  $("#mi-tbl tbody").innerHTML=(d.up||[]).map(x=>`<tr><td>${x.from_period}→${x.to_period}</td>
+    <td>${x.city}</td><td>${x.name}</td><td class="small">${x.spec||""}</td><td>${x.unit||""}</td>
+    <td style="text-align:right">${fmt(x.from_price)} → ${fmt(x.to_price)}</td>
+    <td style="text-align:right">${x.pct}%</td><td>${x.samples}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">样本不足</td></tr>';
+};
 $("#mi-go").onclick=async()=>{
   const p=new URLSearchParams({name:$("#mi-q").value.trim(), spec:$("#mi-spec").value.trim(),
     city:$("#mi-city").value, period:$("#mi-period").value, limit:"60"});
@@ -795,6 +823,32 @@ $("#mi-log").onclick=async()=>{
     const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/log/${b.dataset.pa}`,{method:"DELETE"});
     b.textContent = r.ok ? "已撤销" : "失败"; if(r.ok) $("#mi-log").click();
   });
+};
+$("#mi-trend").onclick=async()=>{
+  const nm=$("#mi-q").value.trim(); if(!nm){ $("#mi-note").textContent="先填材料名称"; return; }
+  const p=new URLSearchParams({name:nm, spec:$("#mi-spec").value.trim(),
+    city:$("#mi-city").value, limit:"60"});
+  $("#mi-note").textContent="取时序…";
+  const d=await (await fetch("/mod/info/series?"+p)).json();
+  if(d.detail){ $("#mi-note").textContent="取序列失败："+d.detail; return; }
+  $("#mi-note").textContent=`${nm}：${d.items.length} 期，首期 ${fmt(d.base_price)}，累计 ${d.total_pct}%（首期=100）`;
+  $("#mi-tbl tbody").innerHTML=d.items.map(x=>`<tr><td>${x.period}</td><td>${x.city}</td>
+    <td>${x.name}</td><td class="small">${x.spec||""}</td><td>${x.unit||""}</td>
+    <td style="text-align:right">${fmt(x.price)}</td><td style="text-align:right">${x.index??""}</td>
+    <td style="text-align:right">${x.mom_pct??""}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">无时序数据</td></tr>';
+};
+$("#mi-movers").onclick=async()=>{
+  const p=new URLSearchParams({city:$("#mi-city").value, limit:"15"});
+  $("#mi-note").textContent="统计中…";
+  const d=await (await fetch("/mod/info/movers?"+p)).json();
+  if(d.detail){ $("#mi-note").textContent="统计失败："+d.detail; return; }
+  $("#mi-note").textContent=`可比材料 ${d.total} 种；下表为涨幅前 15（同材料首末期对比）`;
+  $("#mi-tbl tbody").innerHTML=(d.up||[]).map(x=>`<tr><td>${x.from_period}→${x.to_period}</td>
+    <td>${x.city}</td><td>${x.name}</td><td class="small">${x.spec||""}</td><td>${x.unit||""}</td>
+    <td style="text-align:right">${fmt(x.from_price)} → ${fmt(x.to_price)}</td>
+    <td style="text-align:right">${x.pct}%</td><td>${x.samples}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">样本不足</td></tr>';
 };
 $("#mi-go").onclick=async()=>{
   const pid=$("#mi-dir").value, area=parseFloat($("#mi-area").value||"0");

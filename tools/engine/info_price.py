@@ -137,3 +137,82 @@ def suggest_for_materials(items: list[dict], city: str = "", limit: int = 200) -
                     "diff": diff, "pct": pct, "note": "已匹配"})
     return {"items": out, "count": len(out),
             "matched": sum(1 for x in out if x["note"] == "已匹配")}
+
+
+def series(name: str, spec: str = "", unit: str = "", city: str = "",
+           limit: int = 60) -> dict:
+    """单一材料的期数价格序列 + 指数（首期=100）。"""
+    con = _con()
+    sql = ("SELECT period, city, name, spec, unit, price FROM info_price "
+           "WHERE ifnull(usable,0)=1 AND name LIKE ?")
+    args: list = ["%" + name + "%"]
+    if spec:
+        sql += " AND ifnull(spec,'') LIKE ?"
+        args.append("%" + spec + "%")
+    if unit:
+        sql += " AND ifnull(unit,'')=?"
+        args.append(unit)
+    if city:
+        sql += " AND city=?"
+        args.append(city)
+    sql += " ORDER BY period LIMIT ?"
+    args.append(int(limit))
+    try:
+        rows = [dict(r) for r in con.execute(sql, args)]
+    finally:
+        con.close()
+    base = next((r["price"] for r in rows if r["price"]), None)
+    out = []
+    prev = None
+    for r in rows:
+        p = float(r["price"] or 0)
+        idx = round(p / base * 100, 2) if base else None
+        mom = round((p - prev) / prev * 100, 2) if prev else None
+        out.append({**r, "index": idx, "mom_pct": mom})
+        prev = p or prev
+    total = round((out[-1]["index"] - 100), 2) if out and out[-1].get("index") is not None else None
+    return {"items": out, "base_price": base, "total_pct": total,
+            "note": "首期=100；环比为相邻期涨跌；仅 usable=1"}
+
+
+def movers(city: str = "", period_from: str = "", period_to: str = "",
+           limit: int = 20, min_samples: int = 6) -> dict:
+    """涨跌幅榜：同一材料（名称+规格+单位）在首末期之间的价格变化。"""
+    con = _con()
+    sql = ("SELECT name, ifnull(spec,'') AS spec, ifnull(unit,'') AS unit, city, period, price "
+           "FROM info_price WHERE ifnull(usable,0)=1 AND price>0")
+    args: list = []
+    if city:
+        sql += " AND city=?"
+        args.append(city)
+    if period_from:
+        sql += " AND period>=?"
+        args.append(period_from)
+    if period_to:
+        sql += " AND period<=?"
+        args.append(period_to)
+    try:
+        rows = con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+    buckets: dict[tuple, list] = {}
+    for r in rows:
+        k = (r["name"], r["spec"], r["unit"], r["city"])
+        buckets.setdefault(k, []).append((r["period"], float(r["price"])))
+    out = []
+    for k, vals in buckets.items():
+        if len(vals) < min_samples:
+            continue
+        vals.sort()
+        first, last = vals[0], vals[-1]
+        if first[1] <= 0:
+            continue
+        pct = round((last[1] - first[1]) / first[1] * 100, 2)
+        if pct > 100 or pct < -90:      # 单位/口径错配的极端值，不入榜
+            continue
+        out.append({"name": k[0], "spec": k[1], "unit": k[2], "city": k[3],
+                    "from_period": first[0], "from_price": first[1],
+                    "to_period": last[0], "to_price": last[1],
+                    "pct": pct, "samples": len(vals)})
+    out.sort(key=lambda x: -x["pct"])
+    return {"up": out[:limit], "down": out[-limit:][::-1], "total": len(out)}

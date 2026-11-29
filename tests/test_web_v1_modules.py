@@ -236,3 +236,21 @@ def test_shell_has_price_adjust_buttons():
     html = c.get("/").text
     for kw in ("mi-apply", "mi-log", "确认落地"):
         assert kw in html
+
+
+def test_info_series_and_index():
+    d = c.get("/mod/info/series", params={"name": "水泥", "spec": "32.5",
+                                          "unit": "t", "city": "景德镇"}).json()
+    items = d["items"]
+    assert len(items) >= 3
+    assert items[0]["index"] == 100.0                      # 首期指数 100
+    assert all(i["index"] is not None for i in items)
+    assert d["total_pct"] == round(items[-1]["index"] - 100, 2)
+
+
+def test_info_movers_guards_extremes():
+    d = c.get("/mod/info/movers", params={"city": "景德镇", "limit": 10}).json()
+    assert "up" in d and "down" in d
+    for row in d["up"] + d["down"]:
+        assert -90 <= row["pct"] <= 100
+        assert row["samples"] >= 6            # 样本门槛
