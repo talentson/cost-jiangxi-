@@ -296,6 +296,59 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/editions")
+def mod_editions(pid: str):
+    """工程所用定额版次构成（用于标注 2017/2023「仅总价参考」）。"""
+    import collections
+    import json as _json
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+        con.row_factory = _sq.Row
+        codes = []
+        try:
+            codes = [r["quota_code"] for r in con.execute("SELECT quota_code FROM boq_subitem")]
+        except _sq.OperationalError:
+            try:
+                row = con.execute("SELECT payload FROM fee_result ORDER BY id DESC LIMIT 1").fetchone()
+                if row:
+                    payload = _json.loads(row[0])
+                    for it in payload.get("items") or []:
+                        for sb in it.get("subs") or []:
+                            codes.append(sb.get("quota"))
+            except Exception:
+                pass
+        con.close()
+
+        def edition_of(code: str) -> str:
+            c = str(code or "")
+            if c.startswith("17") or "-2017-" in c:
+                return "2017"
+            if c.startswith("23") or "-2023-" in c:
+                return "2023"
+            if c[:2] in ("tj", "zs", "az", "sz", "yl"):
+                return "2000-2006"
+            if "2004" in c or "2001" in c or "2002" in c or "2006" in c:
+                return "2000-2006"
+            if c.startswith("C") or c[:1].isdigit():
+                return "2000-2006"
+            return "未识别"
+
+        cnt = collections.Counter(edition_of(c) for c in codes if c)
+        risky = cnt.get("2017", 0) + cnt.get("2023", 0)
+        unknown = cnt.get("未识别", 0)
+        if risky:
+            note = "含 2017/2023 定额 %d 条：仅供总价参考，不作审定依据" % risky
+        elif unknown:
+            note = "含未识别版次 %d 条，需人工确认后方可出数" % unknown
+        else:
+            note = "全部为 2000–2006 序列定额，可按基价法出数"
+        return {"counts": dict(cnt), "total": sum(cnt.values()),
+                "risk": bool(risky), "unknown": unknown, "note": note}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/cost-summary")
 def mod_cost_summary(pid: str):
     """统一造价口径：分部分项+措施+其他+材料价差+规费+税金，含状态标注。"""
@@ -681,13 +734,19 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
         con = _sq.connect(f"file:{os.path.join(root, 'sjms_quota.sqlite')}?mode=ro", uri=True)
         try:
             key = (code or "")[:9]
-            sql = ("SELECT r.清单编码, ifnull(r.折算含量, r.含量) AS k, q.基价, r.来源文件 AS src "
-                   "FROM bill_quota_ref_all r LEFT JOIN quota q ON q.编号=r.定额编号")
+            sql = ("SELECT r.清单编码, ifnull(r.折算含量, r.含量) AS k, q.基价, r.来源文件 AS src, "
+                   "r.定额编号 AS no FROM bill_quota_ref_all r LEFT JOIN quota q ON q.编号=r.定额编号")
             args: list = []
             if key:
                 sql += " WHERE r.清单编码 LIKE ?"
                 args.append(key + "%")
             rows = con.execute(sql, args).fetchall()
+            flagged = set()
+            try:
+                flagged = {(r[0], r[1]) for r in con.execute(
+                    "SELECT code, quota FROM ref_pair_flags")}
+            except _sq.OperationalError:
+                flagged = set()
         finally:
             con.close()
 
@@ -695,9 +754,13 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
         unit: dict[str, float] = {}
         proj_unit: dict[tuple[str, str], float] = {}
         skipped_fixture = 0
-        for c_, k, base, src in rows:
+        skipped_flag = 0
+        for c_, k, base, src, no in rows:
             if any(f in str(src or "").lower() for f in fixture):
                 skipped_fixture += 1
+                continue
+            if (str(c_), str(no)) in flagged:      # 口径核对标记的可疑配对不进指标
+                skipped_flag += 1
                 continue
             try:
                 kk = float(k or 0)
@@ -731,6 +794,7 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
         by_project.sort(key=lambda x: (x["code"], x["project"]))
         return {"items": items[:limit], "by_project": by_project[:limit * 5],
                 "dropped_outliers": dropped, "skipped_fixture": skipped_fixture,
+                "skipped_flagged": skipped_flag,
                 "trimmed_samples": trimmed,
                 "source": "bill_quota_ref_all × quota.基价（历史套法反算综合单价）",
                 "note": "已剔除夹具来源与 >10 万离群值；仅作分布参考，不作审定依据"}

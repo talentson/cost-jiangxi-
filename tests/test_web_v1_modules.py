@@ -314,3 +314,27 @@ def test_cost_summary_includes_price_adjust():
         assert k in d
     assert d["price_adjust"] > 0
     assert d["subtotal_no_fee"] >= d["price_adjust"]
+
+
+def test_editions_endpoint_and_flag():
+    d = c.get("/mod/demo_project/editions").json()
+    assert "counts" in d and "note" in d
+    assert d["total"] >= 1
+    # 规模型工程（若含 2017 编码）必须给「仅总价参考」
+    if d["counts"].get("2017") or d["counts"].get("2023"):
+        assert "仅总价参考" in d["note"]
+
+
+def test_ref_pair_flags_table_exists():
+    import sqlite3
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db = os.path.join(root, "out", "sjms_quota.sqlite")
+    if not os.path.isfile(db):
+        pytest.skip("缺库")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        n = con.execute("SELECT COUNT(*) FROM ref_pair_flags").fetchone()[0]
+    finally:
+        con.close()
+    assert n >= 0            # 表存在即可（可能为 0 条）

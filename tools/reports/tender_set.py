@@ -119,7 +119,39 @@ def collect(project_dir: str) -> dict:
             row["ref_price"] = hit.get("unit_price")
             row["ref_amount"] = hit.get("amount")
         merged.append(row)
-    return {"name": name, "bills": merged,
+    import collections as _co
+    codes: list[str] = []
+    try:
+        _c2 = sqlite3.connect(f"file:{os.path.join(project_dir, 'project.db')}?mode=ro", uri=True)
+        try:
+            codes = [r[0] for r in _c2.execute("SELECT quota_code FROM boq_subitem")]
+        except sqlite3.OperationalError:
+            codes = []
+        finally:
+            _c2.close()
+    except Exception:
+        codes = []
+
+    def _edition(c: str) -> str:
+        c = str(c or "")
+        if c.startswith("17") or "-2017-" in c:
+            return "2017"
+        if c.startswith("23") or "-2023-" in c:
+            return "2023"
+        if any(k in c for k in ("2001", "2002", "2004", "2006")) or c[:2] in (
+                "tj", "zs", "az", "sz", "yl") or c.startswith("C") or c[:1].isdigit():
+            return "2000-2006"
+        return "未识别"
+
+    cnt = _co.Counter(_edition(c) for c in codes if c)
+    editions = {"counts": dict(cnt), "total": sum(cnt.values()),
+                "note": ("含 2017/2023 定额 %d 条：仅供总价参考，不作审定依据"
+                         % (cnt.get("2017", 0) + cnt.get("2023", 0)))
+                        if (cnt.get("2017", 0) + cnt.get("2023", 0))
+                        else ("含未识别版次 %d 条，需人工确认" % cnt.get("未识别", 0)
+                              if cnt.get("未识别", 0) else
+                              "全部为 2000–2006 序列定额，可按基价法出数")}
+    return {"name": name, "bills": merged, "editions": editions,
             "measures": [dict(m) for m in measures], "others": [dict(o) for o in others],
             "fee": fee, "scalars": scalars, "fee_items": fee_items, "adjust": adjust}
 
@@ -190,10 +222,16 @@ def build(project_dir: str, out_path: str, *, file_no: str = "") -> str:
     # 表-02 总说明
     ws = wb.create_sheet("表-02 总说明")
     ws["A1"] = "总说明"
+    editions = d.get("editions") or {}
+    ed_note = editions.get("note") or ""
     notes = ["1. 本报价书依据招标文件、施工图纸、工程量清单及现行计价依据编制。",
              "2. 定额依据：江西省序列定额库（版次见综合单价分析表来源列），2017 定额仅作参考。",
              "3. 无定额基价的清单未计入报价，缺口清单见附件《缺口说明》。",
              "4. 金额单位：元，保留两位小数。"]
+    if ed_note:
+        notes.append("5. 定额版次：%s。" % ed_note)
+    if (editions.get("counts") or {}).get("2017") or (editions.get("counts") or {}).get("2023"):
+        notes.append("6. 本件含 2017/2023 定额条目，仅供总价参考，不得作为审定依据。")
     for i, t in enumerate(notes, start=3):
         ws.cell(row=i, column=1, value=t)
     apply_sheet_layout(ws, title="总说明", header_row=2, footer=footer, freeze=False)
