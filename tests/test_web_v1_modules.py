@@ -157,3 +157,13 @@ def test_undo_reverts_attach(tmp_path, monkeypatch):
     assert c.get(f"/mod/{pid}/tree").json()["counts"]["subitems"] == 0
     # 再撤一次应 400（没有可撤的定额）
     assert c.post(f"/mod/ops-log/{log['id']}/undo").status_code in (400, 500)
+
+
+def test_export_tender_endpoint():
+    r = c.post("/mod/demo_project/export-tender", params={"file_no": "测〔2026〕009号"})
+    if r.status_code == 400:
+        pytest.skip("该工程不是清单库工程")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["path"].endswith(".xlsx") and "表-06" in d["sheets"]
+    assert "btn-gen-tender" in c.get("/").text

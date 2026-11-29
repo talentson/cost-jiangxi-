@@ -374,6 +374,9 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <div class="row">
         <button class="act" id="btn-gen-audit" title="真实源表工程：审减对比表 + 竣工结算审核报告">生成真实审核报告</button>
         <button class="act" id="btn-gen-report" title="按当前工程口径走 CLI report；计税未确认会被硬门禁拦住">按口径出件（CLI report）</button>
+        <button class="act" id="btn-gen-tender" title="生成成套投标报价报表（表-01/02/05/06/08/09/15，A4 排版）">成套报表（表-01…15）</button>
+        <input id="tender-no" placeholder="文号（如 景审价〔2026〕001号）" style="width:220px"/>
+        <span class="small" id="gen-hint2"></span>
         <span class="small" id="gen-hint">真实工程用左边；演示/新建工程用右边。2024 口径不出审定件。</span>
       </div>
       <div id="gen-box" style="display:none;margin-top:8px">
@@ -1766,6 +1769,16 @@ async function resumeGen(){
     }
   }catch(e){ /* 没有任务就当没事 */ }
 }
+$("#btn-gen-tender").onclick=async()=>{
+  const pid=(typeof v1Pid!=="undefined"&&v1Pid)?v1Pid:localStorage.getItem("jx_mod_pid")||"";
+  if(!pid){ $("#gen-hint2").textContent="先在「编制」页导入或打开一个工程"; return; }
+  $("#gen-hint2").textContent="生成中…";
+  try{
+    const r=await fetch(`/mod/${encodeURIComponent(pid)}/export-tender?file_no=${encodeURIComponent($("#tender-no").value||"")}`,{method:"POST"});
+    const d=await r.json();
+    $("#gen-hint2").textContent = r.ok ? `已生成：${d.path}` : ("生成失败："+(d.detail||""));
+  }catch(e){ $("#gen-hint2").textContent="生成失败"; }
+};
 $("#btn-gen-audit").onclick = ()=> startGen("audit", $("#btn-gen-audit"));
 $("#btn-gen-report").onclick = ()=> startGen("report", $("#btn-gen-report"));
 
