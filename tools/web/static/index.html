@@ -24,6 +24,12 @@ nav button{border:1px solid var(--line);border-bottom:none;background:#eef2f8;co
 nav button.on{background:var(--bg);color:var(--ink);font-weight:600}
 main{padding:12px 16px}
 .pane{display:none}.pane.on{display:block}
+.tbl{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}
+.tbl th,.tbl td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+.tbl th{background:#f8fafc;position:sticky;top:0}
+.kpi{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+.kpi div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px}
+.kpi b{display:block;font-size:16px}
 .grid{display:grid;grid-template-columns:260px minmax(0,1fr) 320px;gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0}
 .card h2{font-size:13px;margin:0 0 8px;color:var(--ink2);font-weight:600}
@@ -112,6 +118,10 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="unit24">2024 单位（待核实）</button>
   <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
+  <button data-tab="modquota">定额库推荐</button>
+  <button data-tab="modres">人材机汇总</button>
+  <button data-tab="modind">造价指标</button>
+  <button data-tab="modq">数据质量</button>
 </nav>
 <main>
   <section class="pane on" id="pane-v1">
@@ -283,6 +293,38 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="warnbox" id="ip-caliber" style="margin-top:12px">口径：不可用行按无价处理，不参与任何价差与 A10 计算；usable=1 才进池</div>
   </section>
   <!-- 健康 -->
+  <section class="pane" id="pane-modquota">
+    <div class="row">
+      <label class="small">工程</label><select id="mq-dir" style="min-width:260px"></select>
+      <input id="mq-code" placeholder="清单编码" style="width:140px"/>
+      <button class="act" id="mq-go">按编码推荐定额</button>
+      <span class="small" id="mq-note"></span>
+    </div>
+    <div id="mq-list" class="small"></div>
+  </section>
+  <section class="pane" id="pane-modres">
+    <div class="row">
+      <label class="small">工程</label><select id="mr-dir" style="min-width:260px"></select>
+      <button class="act" id="mr-go">汇总人材机</button>
+      <span class="small" id="mr-note"></span>
+    </div>
+    <table class="tbl" id="mr-tbl"><thead><tr><th>名称</th><th>单位</th><th>数量</th><th>单价</th><th>合价</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section class="pane" id="pane-modind">
+    <div class="row">
+      <label class="small">工程</label><select id="mi-dir" style="min-width:260px"></select>
+      <input id="mi-area" placeholder="建筑面积（㎡）" style="width:150px"/>
+      <button class="act" id="mi-go">计算指标</button>
+      <span class="small" id="mi-note"></span>
+    </div>
+    <table class="tbl" id="mi-tbl"><thead><tr><th>分部</th><th>清单数</th><th>合价</th><th>占比</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section class="pane" id="pane-modq">
+    <div class="row"><button class="act" id="mq2-go">刷新数据质量</button><span class="small" id="mq2-note"></span></div>
+    <div id="mq2-kpi" class="small"></div>
+    <table class="tbl" id="mq2-tbl"><thead><tr><th>库/版次</th><th>可用</th><th>隔离</th></tr></thead><tbody></tbody></table>
+  </section>
+
   <section class="pane" id="pane-health">
     <div class="row"><button class="act" id="btn-health">刷新健康检查</button>
       <span class="small">只读探测：换算直连、材料价、项目、报表产物、LibreOffice</span></div>
@@ -411,8 +453,73 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="unit24") loadUnit24();
      if(b.dataset.tab==="defects") loadDefects();
   if(b.dataset.tab==="iprice") loadInfoPrice();
+  if(b.dataset.tab==="modquota") loadModProjects("mq-dir");
+  if(b.dataset.tab==="modres") loadModProjects("mr-dir");
+  if(b.dataset.tab==="modind") loadModProjects("mi-dir");
+  if(b.dataset.tab==="modq") loadModQuality();
   if(b.dataset.tab==="mat") { if(!$("#m-stat").textContent) loadMaterials($("#m-q").value||"商品砼"); loadCovSplit(); }
 });
+
+/* ---------- 模块：定额库推荐 / 人材机 / 造价指标 / 数据质量 ---------- */
+async function loadModProjects(selId){
+  const sel=$("#"+selId); if(sel.dataset.filled) return;
+  try{
+    const r=await fetch("/mod/projects"); const d=await r.json();
+    const items=(d.items||[]);
+    sel.innerHTML=items.map(p=>`<option value="${p.id}">${p.name||p.id}（${p.bills||0} 条）</option>`).join("")||"";
+    sel.dataset.filled="1";
+  }catch(e){ sel.innerHTML="<option value=\"\">（工程列表不可用）</option>"; }
+}
+$("#mq-go").onclick=async()=>{
+  const pid=$("#mq-dir").value, code=$("#mq-code").value.trim();
+  if(!pid||!code){ $("#mq-note").textContent="先选工程并填清单编码"; return; }
+  $("#mq-note").textContent="查询中…";
+  try{
+    const r=await fetch(`/mod/${encodeURIComponent(pid)}/suggest?code=${encodeURIComponent(code)}&k=5`);
+    const d=await r.json(); const items=d.items||[];
+    $("#mq-note").textContent=d.note||`候选 ${items.length} 条`;
+    $("#mq-list").innerHTML=items.map(x=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
+      <b>${x.name}</b> ${x.priceable?'<span style="color:#15803d">可计价</span>':'<span style="color:#b91c1c">不可计价</span>'}
+      ${x.reference?'<span style="color:#6b7280">[异版参照]</span>':''}
+      <div class="small">${x.src||""}｜单位 ${x.unit||"—"}｜基价 ${x.base}｜匹配度 ${x.score}</div></div>`).join("")
+      || `<div class="small">无候选</div>`;
+  }catch(e){ $("#mq-note").textContent="查询失败"; }
+};
+$("#mr-go").onclick=async()=>{
+  const pid=$("#mr-dir").value; if(!pid) return;
+  $("#mr-note").textContent="汇总中…";
+  try{
+    const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/resources`)).json();
+    $("#mr-note").textContent=d.note||"";
+    $("#mr-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.name}</td><td>${x.unit||""}</td>
+      <td>${x.qty}</td><td>${x.price}</td><td>${fmt(x.amount)}</td></tr>`).join("")
+      || `<tr><td colspan="5" class="small">暂无（所采用定额无消耗量明细）</td></tr>`;
+  }catch(e){ $("#mr-note").textContent="汇总失败"; }
+};
+$("#mi-go").onclick=async()=>{
+  const pid=$("#mi-dir").value, area=parseFloat($("#mi-area").value||"0");
+  if(!pid) return;
+  try{
+    const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/indicators?area=${area||0}`)).json();
+    $("#mi-note").textContent=`合计 ${fmt(d.total)} 元`+(d.unit_cost?`｜单方 ${d.unit_cost} 元/㎡`:"");
+    $("#mi-tbl tbody").innerHTML=(d.rows||[]).map(x=>`<tr><td>${x.chapter}</td><td>${x.bills}</td>
+      <td>${fmt(x.amount)}</td><td>${(x.ratio*100).toFixed(1)}%</td></tr>`).join("");
+  }catch(e){ $("#mi-note").textContent="计算失败"; }
+};
+async function loadModQuality(){
+  $("#mq2-note").textContent="读取中…";
+  try{
+    const h=await (await fetch("/mod/health")).json();
+    $("#mq2-note").textContent="";
+    $("#mq2-kpi").innerHTML=[["生产层",h.production],["有真实基价",h.priced],
+      ["有价率",(h.price_ratio*100).toFixed(1)+"%"],["候选层",h.candidates],["隔离层",h.quarantined]]
+      .map(([k,v])=>`<div><span class="small">${k}</span><b>${v}</b></div>`).join("");
+    const q=await (await fetch("/mod/quota-quality")).json();
+    $("#mq2-tbl tbody").innerHTML=(q.books||[]).map(b=>`<tr><td>${b.book}</td><td>${b.ok}</td>
+      <td>${b.quarantined}</td></tr>`).join("");
+  }catch(e){ $("#mq2-note").textContent="读取失败"; }
+}
+$("#mq2-go").onclick=loadModQuality;
 
 /* ---------- 可读错误：不把 Python 栈/HTML 丢给用户 ---------- */
 const HINTS = {400:"检查输入格式（编码/名称/数量）",403:"该路径或文件类型不在允许范围（只允许 out 下 pdf/ods/odt/xlsx/png）",

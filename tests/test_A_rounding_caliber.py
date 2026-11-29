@@ -3,13 +3,13 @@
 
 现象（董钢结构 6 条，数量按定额单位系数折算）：
     库内逐行精确积合计 = 2,526.26504
-      · q2(精确合计)          = 2,526.27      ← 2008 路径的口径（pricing.py:757 先加后舍）
+      · q2(精确合计)          = 2,526.27      ← 2008 路径的口径（pricing.py:758 先加后舍）
       · Σ q2(基价×数量)       = 2,526.27      ← GB50500「合价保留两位、合计为合价之和」
       · Σ(q2 人工 + q2 材料 + q2 机械) = 2,526.26   ← 2017 现在实际得到的 A
 位置：
-    tools/engine/pricing.py:934  三费各自 q2 后存字段（报告行，这是对的）
-    tools/engine/pricing.py:935  program_2017 拿**已舍入**的三费去求和 → 分部分项也带上这个偏离
-    tools/web/v1_workbench.py:730-732  fee 里没有 "A" 键时用 labor+material+machine 兜底
+    tools/engine/pricing.py:935  三费各自 q2 后存字段（报告行，这是对的）
+    tools/engine/pricing.py:936  program_2017 拿**已舍入**的三费去求和 → 分部分项也带上这个偏离
+    tools/web/v1_workbench.py:784-791  fee 里没有 "A" 键时用 labor+material+machine 兜底
                                        （2017 是中文字费键）→ 三个两位小数相加 = 2,526.26
 
 本用例是**绊线**，不是判据：它把现状钉住。谁把口径改成子目级舍入，

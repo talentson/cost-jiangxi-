@@ -19,9 +19,11 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 
 from tools.engine import pricing as _pricing
 from tools.engine.errors import PricingError
+from tools.engine.quota_db import QuotaDbError
 from tools.engine.system_registry import (
     MixedSystemError,
     UnknownSystemError,
@@ -529,8 +531,10 @@ def suggest_candidates(bill: BillItem) -> list[dict]:
     try:
         from tools.engine.plan_price import plans_for
         plans = plans_for(bill.code)
-    except Exception:
-        plans = []
+    except QuotaDbError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(503, f"候选数据读取失败：{exc}") from exc
     for plan in plans:
         for row in plan.rows:
             _add(
@@ -546,14 +550,18 @@ def suggest_candidates(bill: BillItem) -> list[dict]:
         try:
             from tools.engine.bill_similar import similar_bills
             sims = similar_bills(bill.code, bill.name or "", bill.feature or "", k=5)
-        except Exception:
-            sims = []
+        except QuotaDbError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(503, f"候选数据读取失败：{exc}") from exc
         for sim in sims:
             try:
                 from tools.engine.plan_price import plans_for
                 splans = plans_for(sim.code)
-            except Exception:
-                splans = []
+            except QuotaDbError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(503, f"候选数据读取失败：{exc}") from exc
             for plan in splans:
                 for row in plan.rows:
                     _add(
@@ -577,8 +585,10 @@ def suggest_candidates(bill: BillItem) -> list[dict]:
                     score,
                     "quota_match",
                 )
-        except Exception:
-            pass
+        except QuotaDbError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(503, f"候选数据读取失败：{exc}") from exc
     return out
 
 
@@ -615,7 +625,16 @@ def suggest_bill(project_id: str, bill_code: str):
     """返回候选套法。推荐本身不写入工程，确认前不能用于组价。"""
     project = _load(project_id)
     unit, section, bill = _find_bill(project, bill_code)
-    candidates = suggest_candidates(bill)
+    try:
+        candidates = suggest_candidates(bill)
+    except HTTPException as exc:
+        # 应用级处理器只输出 error.message；候选接口同时给出 FastAPI 兼容的 detail，
+        # 现有前端两种错误信封都能读取，缺库文案不会在适配层丢失。
+        return JSONResponse(status_code=exc.status_code, content={
+            "detail": exc.detail,
+            "ok": False,
+            "error": {"code": f"E_HTTP_{exc.status_code}", "message": str(exc.detail)},
+        })
     note = (
         "参考不足"
         if not candidates
@@ -869,7 +888,10 @@ def export_pack_route(project_id: str, body: dict):
     except UnknownSystemError as exc:
         raise HTTPException(400, "未知计价体系：%s" % exc) from exc
     except PricingError as exc:
-        raise HTTPException(422, "组价被拒：%s" % exc) from exc
+        # 与 /price 同构：专业无映射属「输入不成立」→ 400；费率缺源等 → 422。
+        # 两个路由给同一个异常两个码，前端就会把「专业没配」误判成「费率缺源」。
+        code = 400 if type(exc).__name__ == "UnmappedProfessionError" else 422
+        raise HTTPException(code, "组价被拒：%s" % exc) from exc
 
     out_dir = _project_dir(project_id) / "export"
     out_path = out_dir / ("%s_%s.xlsx" % (system_id, time.strftime("%Y%m%d_%H%M%S")))

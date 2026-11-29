@@ -2493,6 +2493,11 @@ app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="
 if WS not in sys.path:
     sys.path.insert(0, WS)
 from tools.web.v1_workbench import router as v1_router
+try:                                    # 模块 API（定额推荐/人材机/造价指标/数据质量）
+    from app.modules_api import router as mod_router
+    app.include_router(mod_router)
+except Exception:                       # 模块不可用不影响编制台
+    pass
 app.include_router(v1_router)
 
 

@@ -154,3 +154,18 @@ def test_confirm_then_price_uses_only_confirmed_quotas(tmp_path, monkeypatch):
         others = {c["no"] for c in sug.json()["candidates"][1:] if c["no"] != chosen["no"]}
         saved_nos = {q["no"] for q in again.json()["quotas"]}
         assert not (others & saved_nos)
+
+
+def test_suggest_reports_missing_quota_db(tmp_path, monkeypatch):
+    from tools.engine import plan_price, quota_db
+
+    client = _client(tmp_path, monkeypatch)
+    pid = _import(client)
+
+    def missing(db=None, required=True):
+        raise quota_db.QuotaDbError("定额库不可用：测试缺库")
+
+    monkeypatch.setattr(plan_price, "quota_db_path", missing)
+    r = client.get("/api/v1/projects/%s/bills/%s/suggest" % (pid, PIPE))
+    assert r.status_code == 503, r.text
+    assert "定额库不可用" in r.json()["detail"]
