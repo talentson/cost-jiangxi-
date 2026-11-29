@@ -305,6 +305,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <button class="act" id="mi-go">检索信息价</button>
       <button class="gh" id="mi-adj">本工程调价建议</button>
       <button class="gh" id="mi-adj-x">导出调价表</button>
+      <button class="gh" id="mi-apply">确认落地</button>
+      <button class="gh" id="mi-log">调价记录</button>
       <span class="small" id="mi-note"></span>
     </div>
     <table class="tbl" id="mi-tbl"><thead><tr><th>期数</th><th>城市</th><th>名称</th><th>规格</th>
@@ -551,6 +553,7 @@ $("#mi-adj").onclick=async()=>{
   $("#mi-note").textContent="比对中…";
   const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust?`+p)).json();
   if(d.detail){ $("#mi-note").textContent="比对失败："+d.detail; return; }
+  MI_ROWS=d.rows||[];
   $("#mi-note").textContent=`匹配 ${d.matched}/${d.total}，差额合计 ${fmt(d.delta_amount)} 元（未匹配不进合计）`;
   $("#mi-tbl tbody").innerHTML=(d.rows||[]).map(x=>`<tr><td>${x.period||"—"}</td><td>${x.city||"—"}</td>
     <td>${x.name}</td><td class="small">${x.unit||""}</td><td>${x.qty||""}</td>
@@ -564,6 +567,32 @@ $("#mi-adj-x").onclick=async()=>{
   const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust.xlsx?`+p,{method:"POST"});
   const d=await r.json().catch(()=>({}));
   $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
+};
+let MI_ROWS=[];
+$("#mi-apply").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  if(!MI_ROWS.length){ $("#mi-note").textContent="先点「本工程调价建议」再落地"; return; }
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/apply?`+p,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(MI_ROWS)});
+  const d=await r.json().catch(()=>({}));
+  $("#mi-note").textContent = r.ok ? `已落地 ${d.applied} 条，差额合计 ${fmt(d.delta_amount)} 元（可在调价记录里撤销）`
+                                   : ("落地失败："+(d.detail||""));
+};
+$("#mi-log").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/log`)).json();
+  $("#mi-note").textContent=`调价记录 ${d.count} 条，差额合计 ${fmt(d.delta_total)} 元`;
+  $("#mi-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.ts}</td><td>${x.city||""}</td>
+    <td>${x.name}</td><td>${x.unit||""}</td><td>${x.qty||""}</td>
+    <td style="text-align:right">${x.old_price} → ${x.new_price}</td>
+    <td style="text-align:right">${x.diff_amount}</td>
+    <td><button type="button" class="gh" data-pa="${x.id}">撤销</button></td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">暂无调价记录</td></tr>';
+  $("#mi-tbl").querySelectorAll("button[data-pa]").forEach(b=>b.onclick=async()=>{
+    const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/log/${b.dataset.pa}`,{method:"DELETE"});
+    b.textContent = r.ok ? "已撤销" : "失败"; if(r.ok) $("#mi-log").click();
+  });
 };
 $("#mi-go").onclick=async()=>{
   const p=new URLSearchParams({name:$("#mi-q").value.trim(), spec:$("#mi-spec").value.trim(),
@@ -726,6 +755,7 @@ $("#mi-adj").onclick=async()=>{
   $("#mi-note").textContent="比对中…";
   const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust?`+p)).json();
   if(d.detail){ $("#mi-note").textContent="比对失败："+d.detail; return; }
+  MI_ROWS=d.rows||[];
   $("#mi-note").textContent=`匹配 ${d.matched}/${d.total}，差额合计 ${fmt(d.delta_amount)} 元（未匹配不进合计）`;
   $("#mi-tbl tbody").innerHTML=(d.rows||[]).map(x=>`<tr><td>${x.period||"—"}</td><td>${x.city||"—"}</td>
     <td>${x.name}</td><td class="small">${x.unit||""}</td><td>${x.qty||""}</td>
@@ -739,6 +769,32 @@ $("#mi-adj-x").onclick=async()=>{
   const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust.xlsx?`+p,{method:"POST"});
   const d=await r.json().catch(()=>({}));
   $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
+};
+let MI_ROWS=[];
+$("#mi-apply").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  if(!MI_ROWS.length){ $("#mi-note").textContent="先点「本工程调价建议」再落地"; return; }
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/apply?`+p,{method:"POST",
+    headers:{"Content-Type":"application/json"},body:JSON.stringify(MI_ROWS)});
+  const d=await r.json().catch(()=>({}));
+  $("#mi-note").textContent = r.ok ? `已落地 ${d.applied} 条，差额合计 ${fmt(d.delta_amount)} 元（可在调价记录里撤销）`
+                                   : ("落地失败："+(d.detail||""));
+};
+$("#mi-log").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/log`)).json();
+  $("#mi-note").textContent=`调价记录 ${d.count} 条，差额合计 ${fmt(d.delta_total)} 元`;
+  $("#mi-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.ts}</td><td>${x.city||""}</td>
+    <td>${x.name}</td><td>${x.unit||""}</td><td>${x.qty||""}</td>
+    <td style="text-align:right">${x.old_price} → ${x.new_price}</td>
+    <td style="text-align:right">${x.diff_amount}</td>
+    <td><button type="button" class="gh" data-pa="${x.id}">撤销</button></td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">暂无调价记录</td></tr>';
+  $("#mi-tbl").querySelectorAll("button[data-pa]").forEach(b=>b.onclick=async()=>{
+    const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust/log/${b.dataset.pa}`,{method:"DELETE"});
+    b.textContent = r.ok ? "已撤销" : "失败"; if(r.ok) $("#mi-log").click();
+  });
 };
 $("#mi-go").onclick=async()=>{
   const pid=$("#mi-dir").value, area=parseFloat($("#mi-area").value||"0");

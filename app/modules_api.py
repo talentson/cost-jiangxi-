@@ -365,6 +365,88 @@ def mod_price_adjust_xlsx(pid: str, period: str = "", city: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.post("/{pid}/price-adjust/apply")
+def mod_price_adjust_apply(pid: str, rows: list[dict], period: str = "", city: str = ""):
+    """把调价建议落地到工程（写 price_adjust_log，可撤销；不改定额库）。"""
+    import sqlite3 as _sq
+    import datetime as _dt
+    try:
+        con = _sq.connect(service._db(pid))
+        try:
+            con.execute("""CREATE TABLE IF NOT EXISTS price_adjust_log(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, period TEXT, city TEXT,
+                name TEXT, unit TEXT, qty REAL, old_price REAL, new_price REAL,
+                diff_amount REAL, note TEXT)""")
+            ts = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            n, delta = 0, 0.0
+            for r in rows or []:
+                try:
+                    old = float(r.get("old") or 0)
+                    new = float(r.get("new") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if new <= 0:
+                    continue                      # 未匹配/无价不落地
+                qty = float(r.get("qty") or 0)
+                d = round((new - old) * qty, 2)
+                con.execute("INSERT INTO price_adjust_log(ts, period, city, name, unit, qty, "
+                            "old_price, new_price, diff_amount, note) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                            (ts, period, city, r.get("name"), r.get("unit"), qty, old, new, d,
+                             r.get("note") or ""))
+                n += 1
+                delta += d
+            con.commit()
+        finally:
+            con.close()
+        try:
+            from app import audit_log
+            audit_log.write(pid, "price-adjust", "", "", "材料调价 %d 条" % n, round(delta, 2),
+                            "%s %s" % (period or "最新", city or "全省"))
+        except Exception:
+            pass
+        return {"applied": n, "delta_amount": round(delta, 2)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/{pid}/price-adjust/log")
+def mod_price_adjust_log(pid: str, limit: int = 200):
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+        con.row_factory = _sq.Row
+        try:
+            rows = [dict(r) for r in con.execute(
+                "SELECT * FROM price_adjust_log ORDER BY id DESC LIMIT ?", (int(limit),))]
+        except _sq.OperationalError:
+            rows = []
+        finally:
+            con.close()
+        return {"items": rows, "count": len(rows),
+                "delta_total": round(sum(r["diff_amount"] or 0 for r in rows), 2)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.delete("/{pid}/price-adjust/log/{log_id}")
+def mod_price_adjust_undo(pid: str, log_id: int):
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(service._db(pid))
+        try:
+            cur = con.execute("DELETE FROM price_adjust_log WHERE id=?", (int(log_id),))
+            con.commit()
+        finally:
+            con.close()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="记录不存在")
+        return {"undone": log_id}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/indicator-lib")
 def mod_indicator_lib(code: str = "", limit: int = 20):
     """造价指标库：按清单编码前 9 位统计「综合单价」区间（Σ 基价×折算含量）。

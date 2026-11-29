@@ -218,3 +218,21 @@ def test_price_adjust_endpoints():
     d = r.json()
     assert "rows" in d and "matched" in d and "delta_amount" in d
     assert "mi-adj" in c.get("/").text
+
+
+def test_price_adjust_apply_and_undo():
+    body = [{"name": "水泥", "unit": "t", "qty": 10, "old": 400, "new": 420, "note": "已匹配"},
+            {"name": "无价材料", "unit": "t", "qty": 1, "old": 1, "new": None, "note": "未匹配"}]
+    r = c.post("/mod/demo_project/price-adjust/apply", json=body)
+    d = r.json()
+    assert d["applied"] == 1 and abs(d["delta_amount"] - 200) < 0.01     # 无价不落地
+    log = c.get("/mod/demo_project/price-adjust/log").json()
+    assert log["count"] >= 1
+    first = log["items"][0]
+    assert c.delete(f"/mod/demo_project/price-adjust/log/{first['id']}").status_code == 200
+
+
+def test_shell_has_price_adjust_buttons():
+    html = c.get("/").text
+    for kw in ("mi-apply", "mi-log", "确认落地"):
+        assert kw in html
