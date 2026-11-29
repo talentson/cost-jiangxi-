@@ -367,7 +367,10 @@ def mod_price_adjust_xlsx(pid: str, period: str = "", city: str = ""):
 
 @router.get("/indicator-lib")
 def mod_indicator_lib(code: str = "", limit: int = 20):
-    """造价指标库：按清单编码前 9 位统计「综合单价」区间（Σ 基价×折算含量）。"""
+    """造价指标库：按清单编码前 9 位统计「综合单价」区间（Σ 基价×折算含量）。
+
+    剔除：夹具来源（test/demo/fixture）、单位折算离群值（>10 万）。
+    """
     try:
         import sqlite3 as _sq
         import statistics as _st
@@ -377,7 +380,7 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
         con = _sq.connect(f"file:{os.path.join(root, 'sjms_quota.sqlite')}?mode=ro", uri=True)
         try:
             key = (code or "")[:9]
-            sql = ("SELECT r.清单编码, r.定额编号, ifnull(r.折算含量, r.含量) AS k, q.基价 "
+            sql = ("SELECT r.清单编码, ifnull(r.折算含量, r.含量) AS k, q.基价, r.来源文件 AS src "
                    "FROM bill_quota_ref_all r LEFT JOIN quota q ON q.编号=r.定额编号")
             args: list = []
             if key:
@@ -386,8 +389,15 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
             rows = con.execute(sql, args).fetchall()
         finally:
             con.close()
+
+        fixture = ("test", "demo", "fixture")
         unit: dict[str, float] = {}
-        for c_, no, k, base in rows:
+        proj_unit: dict[tuple[str, str], float] = {}
+        skipped_fixture = 0
+        for c_, k, base, src in rows:
+            if any(f in str(src or "").lower() for f in fixture):
+                skipped_fixture += 1
+                continue
             try:
                 kk = float(k or 0)
                 bb = float(base or 0)
@@ -396,18 +406,33 @@ def mod_indicator_lib(code: str = "", limit: int = 20):
             if kk <= 0 or bb <= 0:
                 continue
             unit[str(c_)] = unit.get(str(c_), 0.0) + kk * bb
-        dropped = sum(1 for v in unit.values() if v > 100000)   # 单位折算异常的离群值
-        unit = {k: v for k, v in unit.items() if 0 < v <= 100000}
+            proj_unit[(str(c_), str(src or ""))] = proj_unit.get((str(c_), str(src or "")), 0.0) + kk * bb
+
+        dropped = sum(1 for v in unit.values() if v > 100000)
+        unit = {k2: v for k2, v in unit.items() if 0 < v <= 100000}
         buckets: dict[str, list] = {}
         for c_, v in unit.items():
             buckets.setdefault(c_[:9], []).append(v)
-        items = [{"code": k, "count": len(v), "min": round(min(v), 2),
+        # 稳健修剪：先取中位数，再剔除超出 [中位/5, 中位×5] 的样本（历史套法里含少量口径错配）
+        trimmed = 0
+        for k2, vals in list(buckets.items()):
+            if len(vals) >= 5:
+                med = _st.median(vals)
+                keep = [v for v in vals if med / 5 <= v <= med * 5]
+                trimmed += len(vals) - len(keep)
+                buckets[k2] = keep
+        items = [{"code": k2, "count": len(v), "min": round(min(v), 2),
                   "max": round(max(v), 2), "median": round(_st.median(v), 2)}
-                 for k, v in buckets.items()]
+                 for k2, v in buckets.items()]
         items.sort(key=lambda x: -x["count"])
-        return {"items": items[:limit], "dropped_outliers": dropped,
+        by_project = [{"code": k2[0][:9], "project": k2[1][:40], "value": round(v, 2)}
+                      for k2, v in proj_unit.items() if 0 < v <= 100000]
+        by_project.sort(key=lambda x: (x["code"], x["project"]))
+        return {"items": items[:limit], "by_project": by_project[:limit * 5],
+                "dropped_outliers": dropped, "skipped_fixture": skipped_fixture,
+                "trimmed_samples": trimmed,
                 "source": "bill_quota_ref_all × quota.基价（历史套法反算综合单价）",
-                "note": "已剔除 >10 万的单位折算离群值；仅作分布参考，不作审定依据"}
+                "note": "已剔除夹具来源与 >10 万离群值；仅作分布参考，不作审定依据"}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

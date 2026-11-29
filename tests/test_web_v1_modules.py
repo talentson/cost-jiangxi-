@@ -183,6 +183,8 @@ def test_info_price_endpoints():
 def test_indicator_lib_ranges():
     d = c.get("/mod/indicator-lib", params={"limit": 10}).json()
     assert "items" in d and "note" in d
+    assert "trimmed_samples" in d and "skipped_fixture" in d
+    assert all(i["project"] is not None for i in d.get("by_project", [])[:3]) if d.get("by_project") else True
     for it in d["items"]:
         assert it["count"] >= 1 and it["min"] <= it["median"] <= it["max"]
 
