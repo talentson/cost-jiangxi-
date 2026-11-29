@@ -281,3 +281,13 @@ def test_timeshift_reference_prices():
             assert it["ref_price"] > 0
             assert it["match"] >= 72
     assert "pane-modts" in c.get("/").text
+
+
+def test_regs_for_quota_and_trend_export():
+    d = c.get("/mod/regs/for-quota", params={"name": "安全文明施工费", "limit": 2}).json()
+    assert "items" in d and "words" in d
+    if d["items"]:
+        assert d["items"][0]["doc"]
+    r = c.post("/mod/info/trend.xlsx", params={"name": "水泥", "spec": "32.5",
+                                               "unit": "t", "city": "景德镇"})
+    assert r.status_code == 200 and r.json()["path"].endswith(".xlsx")

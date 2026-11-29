@@ -2506,8 +2506,19 @@ async function loadV1ModuleReco(code){
         <span style="flex:1">${x.name} <span class="small">${x.src||""} · 基价 ${x.base} · ${x.score}</span></span>
         ${x.priceable?'<span class="small" style="color:#15803d">可计价</span>':'<span class="small" style="color:#b91c1c">不可计价</span>'}
         ${x.reference?'<span class="small" style="color:#6b7280">异版</span>':''}
-        <button type="button" class="act" data-q="${encodeURIComponent(x.quota)}" data-n="${encodeURIComponent(x.name||"")}"
+        <button type="button" class="gh" data-rg="${encodeURIComponent(x.name||"")}">条文</button>
+      <button type="button" class="act" data-q="${encodeURIComponent(x.quota)}" data-n="${encodeURIComponent(x.name||"")}"
           data-u="${encodeURIComponent(x.unit||"")}" data-p="${x.base||0}">采用</button></div>`).join("");
+    box.querySelectorAll("button[data-rg]").forEach(b=>b.onclick=async()=>{
+      const nm=decodeURIComponent(b.dataset.rg);
+      const r=await fetch(`/mod/regs/for-quota?name=${encodeURIComponent(nm)}&limit=3`);
+      const d=await r.json();
+      const box2=document.getElementById("v1-mod-reco");
+      box2.insertAdjacentHTML("beforeend", `<div class="small" style="margin-top:6px;border-top:1px dotted #cbd5e1;padding-top:4px">
+        <b>相关条文（${nm}）</b>` + ((d.items||[]).map(x=>`<div style="margin-top:3px">
+        ${x.doc}　第 ${x.page ? x.page : "—"} 页${x.clause?"　"+x.clause:""}　<span style="color:#64748b">${(x.body||"").slice(0,80)}</span></div>`).join("")
+        || '<div>未命中条文</div>') + `</div>`);
+    });
     box.querySelectorAll("button[data-q]").forEach(b=>b.onclick=async()=>{
       const q=decodeURIComponent(b.dataset.q), nm=decodeURIComponent(b.dataset.n), u=decodeURIComponent(b.dataset.u);
       b.disabled=true;

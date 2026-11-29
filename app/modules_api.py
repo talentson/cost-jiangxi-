@@ -316,6 +316,37 @@ def mod_regs_docs():
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/regs/for-quota")
+def mod_regs_for_quota(name: str, limit: int = 3):
+    """给定定额/清单名称，回推相关规范条文（用于组价依据留痕）。"""
+    try:
+        import re as _re
+        from tools.engine import regs
+        words = [w for w in _re.split(r"[\s,，、()（）]+", name or "")
+                 if len(w) >= 3 and not _re.search(r"\d", w)][:3]
+        hits, seen = [], set()
+        for w in words:
+            for it in regs.search(w, limit=limit)["items"]:
+                key = (it["doc"], it["page"], it["body"][:30])
+                if key in seen:
+                    continue
+                seen.add(key)
+                hits.append({**it, "matched_word": w})
+                if len(hits) >= limit:
+                    break
+            if len(hits) >= limit:
+                break
+        if not hits and words:                 # 兜底：用前两个汉字再搜一次
+            short = words[0][:2]
+            for it in regs.search(short, limit=limit)["items"]:
+                hits.append({**it, "matched_word": short})
+        # 计价规范优先（2024/2013 清单计价标准），其余按文档名排序
+        hits.sort(key=lambda x: (0 if "清单计价" in x["doc"] else 1, x["doc"]))
+        return {"items": hits[:limit], "words": words}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/regs/search")
 def mod_regs_search(q: str, doc: str = "", clause: str = "", limit: int = 30):
     """条文检索：返回文档/页码/条号/正文（可直接引用为计价依据）。"""
@@ -355,6 +386,25 @@ def mod_info_series(name: str, spec: str = "", unit: str = "", city: str = "",
     try:
         from tools.engine import info_price as ip
         return ip.series(name, spec, unit, city, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/info/trend.xlsx")
+def mod_info_trend_xlsx(name: str, spec: str = "", unit: str = "", city: str = "",
+                        movers_city: str = ""):
+    """导出材料价格走势与涨跌幅榜（xlsx，A4 横向）。"""
+    try:
+        import datetime as _dt
+        from tools.reports.price_trend import build as _build
+        root = os.environ.get(
+            "PRICING_ROOT",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out"))
+        out = os.path.join(root, "reports",
+                           "材料价格走势_%s_%s.xlsx"
+                           % (name, _dt.date.today().strftime("%Y%m%d")))
+        return {"path": _build(out, name=name, spec=spec, unit=unit, city=city,
+                               movers_city=movers_city)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
