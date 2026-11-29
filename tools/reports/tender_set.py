@@ -23,6 +23,9 @@ TITLES = {
     "t08": "表-08 总价措施项目清单与计价表",
     "t09": "表-09 其他项目清单与计价汇总表",
     "t15": "表-15 规费、税金项目计价表",
+    "t03": "表-03 建设项目投标报价汇总表",
+    "t04": "表-04 单项工程投标报价汇总表",
+    "t07": "表-07 综合单价分析表",
 }
 
 
@@ -30,6 +33,29 @@ def _con(project_dir: str) -> sqlite3.Connection:
     con = sqlite3.connect(f"file:{os.path.join(project_dir, 'project.db')}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     return con
+
+
+def _quota_name(code: str) -> str:
+    """按定额编号回查名称（只读，查不到返回空）。"""
+    if not code:
+        return ""
+    db = os.environ.get("PRICING_ROOT", os.path.join(os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__)))), "out"))
+    path = os.path.join(db, "sjms_quota.sqlite")
+    if not os.path.isfile(path):
+        return ""
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT 名称 FROM quota WHERE 编号=? LIMIT 1", (code,)).fetchone()
+            if not row:
+                row = con.execute("SELECT 名称 FROM quota_book WHERE 编号=? LIMIT 1",
+                                  (code,)).fetchone()
+        finally:
+            con.close()
+        return (row[0] or "") if row else ""
+    except Exception:
+        return ""
 
 
 def _money(v) -> float:
@@ -87,7 +113,7 @@ def collect(project_dir: str) -> dict:
         merged.append(row)
     return {"name": name, "bills": merged,
             "measures": [dict(m) for m in measures], "others": [dict(o) for o in others],
-            "fee": fee, "scalars": scalars}
+            "fee": fee, "scalars": scalars, "fee_items": fee_items}
 
 
 def _sheet(wb, key: str, header: list[str], rows: list[list], *, landscape=None,
@@ -164,6 +190,18 @@ def build(project_dir: str, out_path: str, *, file_no: str = "") -> str:
     apply_sheet_layout(ws, title="总说明", header_row=2, footer=footer, freeze=False)
     ws.column_dimensions["A"].width = 96
 
+    # 表-03 / 表-04（本项目按单位工程上卷；多单位工程时按单位分组）
+    unit_rows = []
+    for u in (d.get("units") or []):
+        amt = sum(_money(b["ref_amount"]) for b in u.get("bills", []))
+        unit_rows.append([u.get("name") or "单位工程", "%.2f" % amt])
+    if not unit_rows:
+        unit_rows = [[name, "%.2f" % (bill_only + total_measure_all + total_other)]]
+    _sheet(wb, "t03", ["序号", "单项/单位工程名称", "金额（元）"],
+           [[str(i), r[0], r[1]] for i, r in enumerate(unit_rows, start=1)], footer=footer)
+    _sheet(wb, "t04", ["序号", "单位工程名称", "金额（元）"],
+           [[str(i), r[0], r[1]] for i, r in enumerate(unit_rows, start=1)], footer=footer)
+
     # 表-05 汇总：单价/总价措施分列；合计与封面同一口径
     rows = [["1", "分部分项工程费", "%.2f" % bill_only],
             ["2", "措施项目费", "%.2f" % total_measure_all],
@@ -185,6 +223,32 @@ def build(project_dir: str, out_path: str, *, file_no: str = "") -> str:
                      _money(b["qty"]), _money(b["ref_price"]), _money(b["ref_amount"])])
     _sheet(wb, "t06", ["序号", "项目编码", "项目名称", "计量单位", "工程量", "综合单价（元）", "合价（元）"],
            rows, landscape=True, footer=footer)
+
+    # 表-07 综合单价分析表（清单 → 定额子目 → 基价×含量）
+    rows07 = []
+    idx = 0
+    for it in (d.get("fee_items") or []):
+        subs = it.get("subs") or []
+        if not subs:
+            continue
+        idx += 1
+        rows07.append([str(idx), it.get("code", ""), it.get("name", ""), it.get("unit", ""),
+                       _money(it.get("qty")), _money(it.get("unit_price")), _money(it.get("amount"))])
+        for sb in subs:
+            tname = ""
+            for tr in (sb.get("traces") or []):
+                if tr.get("定额名称"):
+                    tname = tr["定额名称"]
+                    break
+            if not tname:
+                tname = _quota_name(str(sb.get("quota", "")))
+            rows07.append(["", "　定额 " + str(sb.get("quota", "")), tname or "（定额）",
+                           str(sb.get("content") or "1"), "", _money(sb.get("unit_price")),
+                           _money(sb.get("amount"))])
+    if rows07:
+        _sheet(wb, "t07", ["序号", "项目编码/定额", "名称", "单位/含量", "工程量/—",
+                           "综合单价/基价（元）", "合价（元）"], rows07,
+               landscape=True, footer=footer)
 
     # 表-08 总价措施
     rows = [[str(i), m["name"], m["base"] or "—", m["rate"] if m["rate"] not in (None, "") else "—",

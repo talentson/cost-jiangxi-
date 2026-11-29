@@ -17,7 +17,7 @@ def test_tender_set_sheets_and_layout(tmp_path):
     build(DEMO, str(out), file_no="测〔2026〕001号")
     wb = openpyxl.load_workbook(str(out))
     names = wb.sheetnames
-    for key in ("表-01", "表-02", "表-05", "表-06", "表-08", "表-09", "表-15"):
+    for key in ("表-01", "表-02", "表-03", "表-04", "表-05", "表-06", "表-08", "表-09", "表-15"):
         assert any(n.startswith(key) for n in names), key
 
     t06 = next(wb[n] for n in names if n.startswith("表-06"))
@@ -26,6 +26,12 @@ def test_tender_set_sheets_and_layout(tmp_path):
     # 金额列两位小数
     money_cell = t06.cell(row=3, column=7)
     assert money_cell.number_format == "#,##0.00"
+    # 表-07 若生成，应有清单行与其下定额行
+    t07 = [wb[n] for n in names if n.startswith("表-07")]
+    if t07:
+        ws = t07[0]
+        assert ws.max_row >= 3
+        assert ws.cell(row=3, column=2).value
 
 
 @pytest.mark.skipif(not os.path.isdir(DEMO), reason="缺演示工程")
