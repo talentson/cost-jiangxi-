@@ -299,6 +299,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <label class="small">工程</label><select id="mq-dir" style="min-width:260px"></select>
       <button class="gh" id="mq-follow" title="选中编制台当前工程">跟随编制工程</button>
       <button class="act" id="mq-name-go">按名称查定额</button>
+      <button class="gh" id="mq-batch">批量出建议（缺套法清单）</button>
       <input id="mq-code" placeholder="清单编码" style="width:120px"/>
       <input id="mq-name" placeholder="或直接输入清单名称" style="width:200px"/>
       <button class="act" id="mq-go">按编码推荐定额</button>
@@ -547,6 +548,26 @@ async function modSearchByName(){
   }catch(e){ $("#mq-note").textContent="检索失败"; }
 }
 $("#mq-name-go").onclick=modSearchByName;
+$("#mq-batch").onclick=async()=>{
+  const pid=$("#mq-dir").value; if(!pid){ $("#mq-note").textContent="先选工程"; return; }
+  $("#mq-note").textContent="批量检索中…";
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/suggest-all?limit=40`)).json();
+  const items=d.items||[];
+  $("#mq-note").textContent=`缺套法清单 ${items.length} 条（逐条确认后采用）`;
+  $("#mq-list").innerHTML=items.map(it=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
+    <div><b class="mono">${it.code}</b> ${it.name} <span class="small">${it.unit||""}</span></div>
+    ${(it.candidates||[]).map(x=>`<div class="small" style="display:flex;gap:8px;align-items:center;margin-top:4px">
+      <span style="flex:1">${x.name} · ${x.src||""} · 基价 ${x.base} · ${x.score}</span>
+      ${x.priceable?'<span style="color:#15803d">可计价</span>':'<span style="color:#b91c1c">不可计价</span>'}
+      <button type="button" class="act" data-c="${it.code}" data-q="${encodeURIComponent(x.quota)}"
+        data-n="${encodeURIComponent(x.name||"")}" data-u="${encodeURIComponent(it.unit||"")}" data-p="${x.base||0}">采用</button>
+    </div>`).join("") || '<div class="small">无候选</div>'}</div>`).join("")
+    || '<div class="small">没有缺套法清单</div>';
+  $("#mq-list").querySelectorAll("button[data-q]").forEach(b=>b.onclick=async()=>{
+    const rr=await fetch(`/mod/${encodeURIComponent(pid)}/attach?code=${encodeURIComponent(b.dataset.c)}&quota=${b.dataset.q}&name=${b.dataset.n}&unit=${b.dataset.u}&price=${b.dataset.p}`,{method:"POST"});
+    b.textContent = rr.ok ? "已采用" : "失败"; if(rr.ok){ b.disabled=true; if(typeof refreshV1Bills==="function" && v1Pid===pid) refreshV1Bills(); }
+  });
+};
 $("#mh-go").onclick=async()=>{
   const pid=$("#mq-dir").value, code=$("#mh-code").value.trim(), quota=$("#mh-quota").value.trim();
   if(!pid||!code||!quota){ $("#mh-note").textContent="工程/清单编码/定额编号必填"; return; }

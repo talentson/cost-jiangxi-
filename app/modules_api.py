@@ -178,6 +178,42 @@ def mod_measure_check(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/suggest-all")
+def mod_suggest_all(pid: str, limit: int = 50, only_missing: bool = True, k: int = 2):
+    """批量建议：逐条清单给 Top-N 候选，供人工逐条确认（不自动写入）。"""
+    try:
+        from tools.engine.quota_suggest import suggest as _sug
+        from app import v1_bridge
+        tree = None
+        try:
+            tree = v1_bridge.tree(pid)
+        except Exception:
+            tree = None
+        if tree is None:
+            tree = service.project_tree(pid)
+        out = []
+        for ch in (tree or {}).get("chapters", []):
+            for b in ch.get("items", []):
+                code, name = str(b.get("code")), b.get("name") or ""
+                if str(code).startswith(("0411", "0413")):
+                    continue
+                if only_missing and b.get("subitems"):
+                    continue
+                rows = _sug(code, name, k=k, unit_hint=b.get("unit") or "")
+                out.append({"code": code, "name": name, "unit": b.get("unit") or "",
+                            "candidates": [{"quota": r.quota, "name": r.name, "base": r.base,
+                                            "score": r.score, "src": getattr(r, "src", ""),
+                                            "priceable": bool(r.base and r.base > 0)}
+                                           for r in rows]})
+                if len(out) >= limit:
+                    break
+            if len(out) >= limit:
+                break
+        return {"items": out, "count": len(out)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/ops-log")
 def mod_ops_log(pid: str = "", limit: int = 100):
     """操作留痕：定额采用/手录记录。"""

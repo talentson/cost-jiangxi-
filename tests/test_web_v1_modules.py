@@ -134,3 +134,15 @@ def test_ops_log_records_attach(tmp_path, monkeypatch):
                                          "name": "留痕", "price": 5})
     items = c.get("/mod/ops-log", params={"pid": pid, "limit": 10}).json()["items"]
     assert items and items[0]["quota"] == "AUD-1" and items[0]["action"] == "attach-v1"
+
+
+def test_suggest_all_returns_candidates_for_missing_bills():
+    items = c.get("/mod/projects").json()["items"]
+    if not items:
+        pytest.skip("无工程")
+    pid = next((x["id"] for x in items if x.get("store") == "db"), items[0]["id"])
+    d = c.get(f"/mod/{pid}/suggest-all", params={"limit": 5}).json()
+    assert "items" in d and isinstance(d["items"], list)
+    for it in d["items"]:
+        assert "code" in it and "candidates" in it
+    assert "mq-batch" in c.get("/").text
