@@ -270,3 +270,14 @@ def test_shell_has_regs_pane():
     html = c.get("/").text
     for kw in ("pane-modregs", "规范条文", "rg-go"):
         assert kw in html
+
+
+def test_timeshift_reference_prices():
+    d = c.get("/mod/timeshift/search", params={"q": "挖掘机", "limit": 5}).json()
+    assert d["count"] >= 1
+    assert d["matched"] >= 1, "挖掘机应有可匹配的台班参考价"
+    for it in d["items"]:
+        if it.get("ref_price") is not None:
+            assert it["ref_price"] > 0
+            assert it["match"] >= 72
+    assert "pane-modts" in c.get("/").text

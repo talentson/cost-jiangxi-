@@ -296,6 +296,16 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/timeshift/search")
+def mod_timeshift_search(q: str = "", limit: int = 50):
+    """台班参考价：机械/仪表台班条目 + 材料价库可匹配的租赁参考价（不进合计）。"""
+    try:
+        from tools.engine import timeshift as ts
+        return ts.search(q, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/regs/docs")
 def mod_regs_docs():
     """规范/费用定额条文库文档清单（来源：本地 OCR 与网页正文）。"""

@@ -118,6 +118,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="unit24">2024 单位（待核实）</button>
   <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
+  <button data-tab="modts">台班参考价</button>
   <button data-tab="modregs">规范条文</button>
   <button data-tab="modinfo">材料信息价</button>
   <button data-tab="modindlib">造价指标库</button>
@@ -297,6 +298,16 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="warnbox" id="ip-caliber" style="margin-top:12px">口径：不可用行按无价处理，不参与任何价差与 A10 计算；usable=1 才进池</div>
   </section>
   <!-- 健康 -->
+  <section class="pane" id="pane-modts">
+    <div class="row">
+      <input id="ts-q" placeholder="机械/仪表名称（如 挖掘机 / 塔式起重机）" style="width:280px"/>
+      <button class="act" id="ts-go">查台班参考价</button>
+      <span class="small" id="ts-note"></span>
+    </div>
+    <table class="tbl" id="ts-tbl"><thead><tr><th>书</th><th>名称</th><th>单位</th>
+      <th>定额基价</th><th>参考租赁价</th><th>匹配来源</th><th>匹配度</th></tr></thead><tbody></tbody></table>
+  </section>
+
   <section class="pane" id="pane-modregs">
     <div class="row">
       <input id="rg-q" placeholder="关键词（如 暂列金额 / 安全文明施工）" style="width:280px"/>
@@ -531,6 +542,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="unit24") loadUnit24();
      if(b.dataset.tab==="defects") loadDefects();
   if(b.dataset.tab==="iprice") loadInfoPrice();
+  if(b.dataset.tab==="modts") $("#ts-q").focus();
   if(b.dataset.tab==="modregs") loadRegs();
   if(b.dataset.tab==="modinfo") loadInfoFilters();
   if(b.dataset.tab==="modindlib") loadIndicatorLib();
@@ -541,6 +553,20 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="modq") loadModQuality();
   if(b.dataset.tab==="mat") { if(!$("#m-stat").textContent) loadMaterials($("#m-q").value||"商品砼"); loadCovSplit(); }
 });
+
+/* ---------- 台班参考价（机械/仪表 OCR 结果） ---------- */
+$("#ts-go").onclick=async()=>{
+  const q=$("#ts-q").value.trim();
+  $("#ts-note").textContent="查询中…";
+  const d=await (await fetch(`/mod/timeshift/search?q=${encodeURIComponent(q)}&limit=60`)).json();
+  if(d.detail){ $("#ts-note").textContent="查询失败："+d.detail; return; }
+  $("#ts-note").textContent=`${d.count} 条，匹配到参考价 ${d.matched} 条（${d.note||""}）`;
+  $("#ts-tbl tbody").innerHTML=(d.items||[]).map(x=>`<tr><td>${x.书}</td><td>${x.名称}</td>
+    <td>${x.单位||""}</td><td style="text-align:right">${x.基价||"—"}</td>
+    <td style="text-align:right">${x.ref_price!=null?fmt(x.ref_price):"—"}</td>
+    <td class="small">${(x.ref_name||"—").slice(0,26)}</td><td>${Math.round(x.match||0)}</td></tr>`).join("")
+    ||'<tr><td colspan="7" class="small">无匹配条目</td></tr>';
+};
 
 /* ---------- 规范条文（本地 OCR 索引） ---------- */
 async function loadRegs(){
