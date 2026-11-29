@@ -39,3 +39,17 @@ def test_mod_project_scoped_endpoints():
         assert c.get(ep).status_code == 200, ep
     d = c.get(f"/mod/{pid}/indicators?area=100").json()
     assert "total" in d and "rows" in d
+
+
+def test_v1_projects_visible_to_modules():
+    items = c.get("/mod/projects").json()["items"]
+    v1 = [x for x in items if x.get("store") == "v1"]
+    if not v1:
+        pytest.skip("无 v1 工程")
+    pid = v1[0]["id"]
+    t = c.get(f"/mod/{pid}/tree").json()
+    assert t["store"] == "v1" and t["counts"]["bills"] >= 1
+    ind = c.get(f"/mod/{pid}/indicators?area=100").json()
+    assert ind["store"] == "v1" and "total" in ind
+    res = c.get(f"/mod/{pid}/resources").json()
+    assert res["store"] == "v1" and "items" in res

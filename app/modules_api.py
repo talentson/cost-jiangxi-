@@ -15,9 +15,15 @@ router = APIRouter(prefix="/mod", tags=["modules"])
 
 @router.get("/projects")
 def mod_projects():
-    """本模块可选的工程（app.service 的工程库，与编制台 v1 库分开）。"""
+    """可选工程：app 工程库（project.db）+ 编制台 v1 工程（project.json）。"""
     try:
-        return {"items": service.list_projects()}
+        items = [dict(x, store="db") for x in service.list_projects()]
+        try:
+            from app import v1_bridge
+            items += v1_bridge.list_v1()
+        except Exception:
+            pass
+        return {"items": items}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -49,6 +55,10 @@ def mod_coverage(pid: str):
 @router.get("/{pid}/tree")
 def mod_tree(pid: str):
     try:
+        from app import v1_bridge
+        v1 = v1_bridge.tree(pid)
+        if v1 is not None:
+            return v1
         return service.project_tree(pid)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -57,6 +67,10 @@ def mod_tree(pid: str):
 @router.get("/{pid}/indicators")
 def mod_indicators(pid: str, area: float = 0.0):
     try:
+        from app import v1_bridge
+        v1 = v1_bridge.indicators(pid, area)
+        if v1 is not None:
+            return v1
         return service.indicators(pid, area)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -65,6 +79,10 @@ def mod_indicators(pid: str, area: float = 0.0):
 @router.get("/{pid}/resources")
 def mod_resources(pid: str):
     try:
+        from app import v1_bridge
+        v1 = v1_bridge.resources(pid)
+        if v1 is not None:
+            return v1
         return service.project_resources(pid)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
