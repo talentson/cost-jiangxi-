@@ -84,6 +84,14 @@ def collect(project_dir: str) -> dict:
         fee = {}
         fee_items = []
         scalars = {}
+        adjust = {"count": 0, "amount": 0.0}
+        try:
+            row = con.execute(
+                "SELECT COUNT(*), IFNULL(SUM(diff_amount),0) FROM price_adjust_log").fetchone()
+            if row:
+                adjust = {"count": int(row[0] or 0), "amount": round(float(row[1] or 0), 2)}
+        except sqlite3.OperationalError:
+            pass
         try:
             payload = {}
             for row in con.execute("SELECT payload FROM fee_result ORDER BY id DESC"):
@@ -113,7 +121,7 @@ def collect(project_dir: str) -> dict:
         merged.append(row)
     return {"name": name, "bills": merged,
             "measures": [dict(m) for m in measures], "others": [dict(o) for o in others],
-            "fee": fee, "scalars": scalars, "fee_items": fee_items}
+            "fee": fee, "scalars": scalars, "fee_items": fee_items, "adjust": adjust}
 
 
 def _sheet(wb, key: str, header: list[str], rows: list[list], *, landscape=None,
@@ -151,7 +159,8 @@ def build(project_dir: str, out_path: str, *, file_no: str = "") -> str:
     guifei = _money(_g)
     shuijin = _money(_s)
     fee_missing = (_g is None) or (_s is None)          # 取费未算规费/税金时如实标缺源
-    total_calc = (round(bill_only + total_measure_all + total_other + guifei + shuijin, 2)
+    total_calc = (round(bill_only + total_measure_all + total_other + adjust_amt
+                        + guifei + shuijin, 2)
                   if (base_ok and not fee_missing) else None)
     footer = "%s  %s" % (name, file_no or "")
 
@@ -203,17 +212,22 @@ def build(project_dir: str, out_path: str, *, file_no: str = "") -> str:
            [[str(i), r[0], r[1]] for i, r in enumerate(unit_rows, start=1)], footer=footer)
 
     # 表-05 汇总：单价/总价措施分列；合计与封面同一口径
+    adjust_amt = float((d.get("adjust") or {}).get("amount") or 0)
     rows = [["1", "分部分项工程费", "%.2f" % bill_only],
             ["2", "措施项目费", "%.2f" % total_measure_all],
             ["2.1", "其中：单价措施项目费", "%.2f" % unit_measure],
             ["2.2", "其中：总价措施项目费", "%.2f" % total_measure],
             ["3", "其他项目费", "%.2f" % total_other],
-            ["4", "规费", ("%.2f" % guifei) if (base_ok and not fee_missing) else "缺源·不出数"],
-            ["5", "税金", ("%.2f" % shuijin) if (base_ok and not fee_missing) else "缺源·不出数"],
-            ["6", "投标报价合计",
+            ["4", "材料价差调整（信息价−定额价，可撤销）", "%.2f" % adjust_amt],
+            ["5", "规费", ("%.2f" % guifei) if (base_ok and not fee_missing) else "缺源·不出数"],
+            ["6", "税金", ("%.2f" % shuijin) if (base_ok and not fee_missing) else "缺源·不出数"],
+            ["7", "投标报价合计",
              ("%.2f" % total_calc) if total_calc is not None else "缺源·不出数"]]
+    if total_calc is None:
+        subtotal = round(bill_only + total_measure_all + total_other + adjust_amt, 2)
+        rows.append(["7.1", "小计（分部分项+措施+其他+价差，未含规费税金）", "%.2f" % subtotal])
     if total_fee and (total_calc is None or abs(total_fee - total_calc) > 0.01):
-        rows.append(["7", "取费结果总造价（对照，口径可能不同）", "%.2f" % total_fee])
+        rows.append(["8", "取费结果总造价（对照，口径可能不同）", "%.2f" % total_fee])
     _sheet(wb, "t05", ["序号", "汇总内容", "金额（元）"], rows, footer=footer)
 
     # 表-06 分部分项与单价措施
