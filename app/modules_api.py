@@ -296,6 +296,26 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/regs/docs")
+def mod_regs_docs():
+    """规范/费用定额条文库文档清单（来源：本地 OCR 与网页正文）。"""
+    try:
+        from tools.engine import regs
+        return {"items": regs.docs()}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/regs/search")
+def mod_regs_search(q: str, doc: str = "", clause: str = "", limit: int = 30):
+    """条文检索：返回文档/页码/条号/正文（可直接引用为计价依据）。"""
+    try:
+        from tools.engine import regs
+        return regs.search(q, doc, clause, limit)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/info/issues")
 def mod_info_issues():
     """材料信息价期数与可靠性（全省，2021-04 起）。"""

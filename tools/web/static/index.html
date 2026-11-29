@@ -118,6 +118,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <button data-tab="unit24">2024 单位（待核实）</button>
   <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
   <button data-tab="iprice">信息价库（只读）</button>
+  <button data-tab="modregs">规范条文</button>
   <button data-tab="modinfo">材料信息价</button>
   <button data-tab="modindlib">造价指标库</button>
   <button data-tab="modquota">定额库推荐</button>
@@ -296,6 +297,16 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="warnbox" id="ip-caliber" style="margin-top:12px">口径：不可用行按无价处理，不参与任何价差与 A10 计算；usable=1 才进池</div>
   </section>
   <!-- 健康 -->
+  <section class="pane" id="pane-modregs">
+    <div class="row">
+      <input id="rg-q" placeholder="关键词（如 暂列金额 / 安全文明施工）" style="width:280px"/>
+      <select id="rg-doc" class="btn"><option value="">全部文档</option></select>
+      <button class="act" id="rg-go">检索条文</button>
+      <span class="small" id="rg-note"></span>
+    </div>
+    <div id="rg-list" class="small"></div>
+  </section>
+
   <section class="pane" id="pane-modinfo">
     <div class="row">
       <input id="mi-q" placeholder="材料名称（如 水泥 / 螺纹钢）" style="width:220px"/>
@@ -520,6 +531,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="unit24") loadUnit24();
      if(b.dataset.tab==="defects") loadDefects();
   if(b.dataset.tab==="iprice") loadInfoPrice();
+  if(b.dataset.tab==="modregs") loadRegs();
   if(b.dataset.tab==="modinfo") loadInfoFilters();
   if(b.dataset.tab==="modindlib") loadIndicatorLib();
   if(b.dataset.tab==="modquota") loadModProjects("mq-dir");
@@ -529,6 +541,31 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   if(b.dataset.tab==="modq") loadModQuality();
   if(b.dataset.tab==="mat") { if(!$("#m-stat").textContent) loadMaterials($("#m-q").value||"商品砼"); loadCovSplit(); }
 });
+
+/* ---------- 规范条文（本地 OCR 索引） ---------- */
+async function loadRegs(){
+  const sel=$("#rg-doc"); if(sel.dataset.filled) return;
+  try{
+    const d=await (await fetch("/mod/regs/docs")).json();
+    const items=(d.items||[]).filter(x=>x.chunks>0);
+    sel.innerHTML='<option value="">全部文档</option>'+
+      items.map(x=>`<option value="${x.name}">${x.name}（${x.chunks}）</option>`).join("");
+    sel.dataset.filled="1";
+    $("#rg-note").textContent=`已索引 ${items.length} 个文档`;
+  }catch(e){}
+}
+$("#rg-go").onclick=async()=>{
+  const q=$("#rg-q").value.trim(); if(!q){ $("#rg-note").textContent="请输入关键词"; return; }
+  const p=new URLSearchParams({q, doc:$("#rg-doc").value, limit:"20"});
+  $("#rg-note").textContent="检索中…";
+  const d=await (await fetch("/mod/regs/search?"+p)).json();
+  const items=d.items||[];
+  $("#rg-note").textContent=`命中 ${items.length} 段`;
+  $("#rg-list").innerHTML=items.map(x=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
+    <div class="small" style="color:#475569">${x.doc}　第 ${x.page} 页${x.clause?"　条号 "+x.clause:""}</div>
+    <div style="white-space:pre-wrap;margin-top:4px">${(x.body||"").slice(0,360)}</div></div>`).join("")
+    ||'<div class="small">无命中（换关键词或换文档）</div>';
+};
 
 /* ---------- 材料信息价 / 造价指标库 ---------- */
 async function loadInfoFilters(){

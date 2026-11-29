@@ -254,3 +254,19 @@ def test_info_movers_guards_extremes():
     for row in d["up"] + d["down"]:
         assert -90 <= row["pct"] <= 100
         assert row["samples"] >= 6            # 样本门槛
+
+
+def test_regs_index_and_search():
+    d = c.get("/mod/regs/docs").json()
+    items = [x for x in d["items"] if x["chunks"] > 0]
+    assert items, "规范条文库应有可检索文档"
+    r = c.get("/mod/regs/search", params={"q": "暂列", "limit": 5}).json()
+    assert r["count"] >= 1
+    for hit in r["items"]:
+        assert hit["doc"] and hit["page"] is not None and hit["body"]
+
+
+def test_shell_has_regs_pane():
+    html = c.get("/").text
+    for kw in ("pane-modregs", "规范条文", "rg-go"):
+        assert kw in html
