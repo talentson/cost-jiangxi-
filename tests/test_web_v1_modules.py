@@ -194,3 +194,25 @@ def test_shell_has_info_panes():
     html = c.get("/").text
     for kw in ("pane-modinfo", "pane-modindlib", "材料信息价", "造价指标库"):
         assert kw in html
+
+
+def test_price_adjust_plan_logic():
+    from tools.engine import price_adjust as pa
+    demo = [{"name": "水泥", "unit": "t", "qty": 10, "price": 400},
+            {"name": "不存在材料XYZ", "unit": "t", "qty": 1, "price": 1}]
+    r = pa.plan(demo, city="景德镇")
+    assert r["total"] == 2 and r["matched"] >= 1
+    matched = [x for x in r["rows"] if x["note"] == "已匹配"]
+    assert matched and matched[0]["new"] and matched[0]["diff"] is not None
+    unmatched = [x for x in r["rows"] if x["note"] != "已匹配"]
+    assert unmatched and unmatched[0]["new"] is None      # 未匹配不进合计
+    assert r["delta_amount"] == round(sum(x["diff"] or 0 for x in matched), 2)
+
+
+def test_price_adjust_endpoints():
+    r = c.get("/mod/demo_project/price-adjust")
+    if r.status_code != 200:
+        pytest.skip("无工程库")
+    d = r.json()
+    assert "rows" in d and "matched" in d and "delta_amount" in d
+    assert "mi-adj" in c.get("/").text

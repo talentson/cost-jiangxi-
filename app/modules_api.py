@@ -331,6 +331,40 @@ def mod_info_compare(pid: str, city: str = "", limit: int = 100):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/price-adjust")
+def mod_price_adjust(pid: str, period: str = "", city: str = "", limit: int = 300):
+    """信息价调价建议：工程人材机 ↔ 指定期数/城市信息价（只读建议）。"""
+    try:
+        from tools.engine import price_adjust as pa
+        res = service.project_resources(pid)
+        got = pa.plan(res.get("items") or [], period=period, city=city, limit=limit)
+        got["project_note"] = res.get("note")
+        return got
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/{pid}/price-adjust.xlsx")
+def mod_price_adjust_xlsx(pid: str, period: str = "", city: str = ""):
+    """导出调价建议表（xlsx，A4 横向排版）。"""
+    try:
+        import datetime as _dt
+        from tools.engine import price_adjust as pa
+        res = service.project_resources(pid)
+        got = pa.plan(res.get("items") or [], period=period, city=city)
+        root = os.environ.get(
+            "PRICING_ROOT",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out"))
+        out = os.path.join(root, pid, "out",
+                           "调价建议表_%s.xlsx" % _dt.date.today().strftime("%Y%m%d"))
+        pa.write_xlsx(pid, got["rows"], out,
+                      title_note="%s 信息价 %s %s" % (pid, period or "最新", city or "全省"))
+        return {"path": out, "matched": got["matched"], "total": got["total"],
+                "delta_amount": got["delta_amount"]}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/indicator-lib")
 def mod_indicator_lib(code: str = "", limit: int = 20):
     """造价指标库：按清单编码前 9 位统计「综合单价」区间（Σ 基价×折算含量）。"""

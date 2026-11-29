@@ -303,6 +303,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <select id="mi-city" class="btn"><option value="">全部城市</option></select>
       <select id="mi-period" class="btn"><option value="">最新期</option></select>
       <button class="act" id="mi-go">检索信息价</button>
+      <button class="gh" id="mi-adj">本工程调价建议</button>
+      <button class="gh" id="mi-adj-x">导出调价表</button>
       <span class="small" id="mi-note"></span>
     </div>
     <table class="tbl" id="mi-tbl"><thead><tr><th>期数</th><th>城市</th><th>名称</th><th>规格</th>
@@ -538,6 +540,31 @@ async function loadInfoFilters(){
     selC.dataset.filled="1";
   }catch(e){}
 }
+function adjPid(){
+  const p=(typeof v1Pid!=="undefined"&&v1Pid)?v1Pid:localStorage.getItem("jx_mod_pid")||"";
+  if(!p) $("#mi-note").textContent="先在「编制」页选中工程或到「定额库推荐」选工程";
+  return p;
+}
+$("#mi-adj").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  $("#mi-note").textContent="比对中…";
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust?`+p)).json();
+  if(d.detail){ $("#mi-note").textContent="比对失败："+d.detail; return; }
+  $("#mi-note").textContent=`匹配 ${d.matched}/${d.total}，差额合计 ${fmt(d.delta_amount)} 元（未匹配不进合计）`;
+  $("#mi-tbl tbody").innerHTML=(d.rows||[]).map(x=>`<tr><td>${x.period||"—"}</td><td>${x.city||"—"}</td>
+    <td>${x.name}</td><td class="small">${x.unit||""}</td><td>${x.qty||""}</td>
+    <td style="text-align:right">${x.old??"—"} → ${x.new??"—"}</td>
+    <td style="text-align:right">${x.diff??"—"}</td><td class="small">${x.note}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">本工程无可汇总的人材机（需先套定额且有消耗量明细）</td></tr>';
+};
+$("#mi-adj-x").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust.xlsx?`+p,{method:"POST"});
+  const d=await r.json().catch(()=>({}));
+  $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
+};
 $("#mi-go").onclick=async()=>{
   const p=new URLSearchParams({name:$("#mi-q").value.trim(), spec:$("#mi-spec").value.trim(),
     city:$("#mi-city").value, period:$("#mi-period").value, limit:"60"});
@@ -687,6 +714,31 @@ $("#mr-go").onclick=async()=>{
       <td>${x.qty}</td><td>${x.price}</td><td>${fmt(x.amount)}</td></tr>`).join("")
       || `<tr><td colspan="5" class="small">暂无（所采用定额无消耗量明细）</td></tr>`;
   }catch(e){ $("#mr-note").textContent="汇总失败"; }
+};
+function adjPid(){
+  const p=(typeof v1Pid!=="undefined"&&v1Pid)?v1Pid:localStorage.getItem("jx_mod_pid")||"";
+  if(!p) $("#mi-note").textContent="先在「编制」页选中工程或到「定额库推荐」选工程";
+  return p;
+}
+$("#mi-adj").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  $("#mi-note").textContent="比对中…";
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust?`+p)).json();
+  if(d.detail){ $("#mi-note").textContent="比对失败："+d.detail; return; }
+  $("#mi-note").textContent=`匹配 ${d.matched}/${d.total}，差额合计 ${fmt(d.delta_amount)} 元（未匹配不进合计）`;
+  $("#mi-tbl tbody").innerHTML=(d.rows||[]).map(x=>`<tr><td>${x.period||"—"}</td><td>${x.city||"—"}</td>
+    <td>${x.name}</td><td class="small">${x.unit||""}</td><td>${x.qty||""}</td>
+    <td style="text-align:right">${x.old??"—"} → ${x.new??"—"}</td>
+    <td style="text-align:right">${x.diff??"—"}</td><td class="small">${x.note}</td></tr>`).join("")
+    ||'<tr><td colspan="8" class="small">本工程无可汇总的人材机（需先套定额且有消耗量明细）</td></tr>';
+};
+$("#mi-adj-x").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const p=new URLSearchParams({period:$("#mi-period").value, city:$("#mi-city").value});
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/price-adjust.xlsx?`+p,{method:"POST"});
+  const d=await r.json().catch(()=>({}));
+  $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
 };
 $("#mi-go").onclick=async()=>{
   const pid=$("#mi-dir").value, area=parseFloat($("#mi-area").value||"0");
