@@ -282,6 +282,20 @@ def health() -> dict:
         q17 = con.execute(
             "SELECT COUNT(*), SUM(ifnull(基价,0)>0), SUM(ifnull(人工费,0)>0) FROM std17_item_v2"
         ).fetchone()
+        # 2017 三费：以文本层直取结果（quota_book_fee, OK）按编号串拆分后计覆盖
+        fee_codes = set()
+        try:
+            fee_codes = {r[0] for r in con.execute(
+                "SELECT 编号 FROM quota_book_fee WHERE 状态='OK'")}
+        except sqlite3.OperationalError:
+            fee_codes = set()
+        import re as _re
+        std_rows = con.execute("SELECT 定额编号 FROM std17_item_v2").fetchall()
+        covered = 0
+        for (code,) in std_rows:
+            codes = [x.strip() for x in _re.split(r"[、,，;；\s]+", str(code or "")) if x.strip()]
+            if any(c in fee_codes for c in codes):
+                covered += 1
     finally:
         con.close()
     return {"production": prod, "priced": priced, "price_ratio": round(priced / max(prod, 1), 3),
@@ -289,7 +303,11 @@ def health() -> dict:
             "consumption": consum, "priceable": priceable,
             "quota2017": {"items": q17[0], "with_price": q17[1] or 0,
                           "with_labor": q17[2] or 0,
-                          "usable": bool((q17[2] or 0) / max(q17[0], 1) > 0.5)}}
+                          "fee_covered": covered,
+                          "fee_coverage": round(covered / max(q17[0], 1), 3),
+                          "fee_verified_rows": len(fee_codes),
+                          "usable": bool(covered / max(q17[0], 1) > 0.5),
+                          "note": "人工费覆盖以文本层直取+自校验结果为口径（原库内人工费仅 6%）"}}
 
 
 def project_profile(pid: str) -> dict:

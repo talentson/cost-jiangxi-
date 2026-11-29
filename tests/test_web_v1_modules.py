@@ -338,3 +338,25 @@ def test_ref_pair_flags_table_exists():
     finally:
         con.close()
     assert n >= 0            # 表存在即可（可能为 0 条）
+
+
+def test_2017_fee_parsing_tables_and_report():
+    import sqlite3
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db = os.path.join(root, "out", "sjms_quota.sqlite")
+    if not os.path.isfile(db):
+        pytest.skip("缺库")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        n_ok = con.execute("SELECT COUNT(*) FROM quota_book_fee WHERE 状态='OK'").fetchone()[0]
+        sample = con.execute(
+            "SELECT 基价,人工费,材料费,机械费 FROM quota_book_fee WHERE 状态='OK' LIMIT 1").fetchone()
+    finally:
+        con.close()
+    assert n_ok > 1000, "文本层直取应至少几千条通过自校验"
+    base, lab, mat, mech = sample
+    assert abs((lab + mat + mech) - base) <= 0.06      # 自校验口径
+    h = c.get("/mod/health").json()
+    q = h["quota2017"]
+    assert q["fee_coverage"] > 0.2, "2017 人工费覆盖应显著高于原 6%"
