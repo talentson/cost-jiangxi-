@@ -329,6 +329,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <button class="gh" id="mi-adj-x">导出调价表</button>
       <button class="gh" id="mi-apply">确认落地</button>
       <button class="gh" id="mi-log">调价记录</button>
+      <button class="gh" id="mi-cost">当前造价（含价差）</button>
       <button class="gh" id="mi-trend">价格走势</button>
       <button class="gh" id="mi-movers">涨跌幅榜</button>
       <span class="small" id="mi-note"></span>
@@ -644,6 +645,14 @@ $("#mi-adj-x").onclick=async()=>{
   $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
 };
 let MI_ROWS=[];
+$("#mi-cost").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/cost-summary`)).json();
+  if(d.detail){ $("#mi-note").textContent="读取失败："+d.detail; return; }
+  $("#mi-note").textContent=`分部分项 ${fmt(d.bill)}｜措施 ${fmt(d.measure)}｜其他 ${fmt(d.other)}｜`+
+    `材料价差 ${fmt(d.price_adjust)}｜规费 ${fmt(d.guifei)}｜税金 ${fmt(d.shuijin)}｜`+
+    `合计 ${d.total!=null?fmt(d.total):fmt(d.subtotal_no_fee)}（${d.status}）`;
+};
 $("#mi-apply").onclick=async()=>{
   const pid=adjPid(); if(!pid) return;
   if(!MI_ROWS.length){ $("#mi-note").textContent="先点「本工程调价建议」再落地"; return; }
@@ -872,6 +881,14 @@ $("#mi-adj-x").onclick=async()=>{
   $("#mi-note").textContent = r.ok ? `已导出：${d.path}（匹配 ${d.matched}/${d.total}）` : ("导出失败："+(d.detail||""));
 };
 let MI_ROWS=[];
+$("#mi-cost").onclick=async()=>{
+  const pid=adjPid(); if(!pid) return;
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/cost-summary`)).json();
+  if(d.detail){ $("#mi-note").textContent="读取失败："+d.detail; return; }
+  $("#mi-note").textContent=`分部分项 ${fmt(d.bill)}｜措施 ${fmt(d.measure)}｜其他 ${fmt(d.other)}｜`+
+    `材料价差 ${fmt(d.price_adjust)}｜规费 ${fmt(d.guifei)}｜税金 ${fmt(d.shuijin)}｜`+
+    `合计 ${d.total!=null?fmt(d.total):fmt(d.subtotal_no_fee)}（${d.status}）`;
+};
 $("#mi-apply").onclick=async()=>{
   const pid=adjPid(); if(!pid) return;
   if(!MI_ROWS.length){ $("#mi-note").textContent="先点「本工程调价建议」再落地"; return; }

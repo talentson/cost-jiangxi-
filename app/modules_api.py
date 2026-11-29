@@ -296,6 +296,68 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/cost-summary")
+def mod_cost_summary(pid: str):
+    """统一造价口径：分部分项+措施+其他+材料价差+规费+税金，含状态标注。"""
+    import json as _json
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+        con.row_factory = _sq.Row
+        try:
+            def money(v):
+                try:
+                    return round(float(str(v).replace(",", "") or 0), 2)
+                except (TypeError, ValueError):
+                    return 0.0
+            bill = 0.0
+            measures = 0.0
+            adjust = 0.0
+            try:
+                rows = con.execute("SELECT code, ref_amount FROM boq_item").fetchall()
+                bill = sum(money(r["ref_amount"]) for r in rows)
+            except _sq.OperationalError:
+                pass
+            try:
+                measures = sum(money(r["amount"]) for r in con.execute("SELECT amount FROM measure_item"))
+            except _sq.OperationalError:
+                pass
+            try:
+                row = con.execute("SELECT IFNULL(SUM(diff_amount),0) FROM price_adjust_log").fetchone()
+                adjust = money(row[0]) if row else 0.0
+            except _sq.OperationalError:
+                pass
+            others = 0.0
+            try:
+                others = sum(money(r["amount"]) for r in con.execute("SELECT amount FROM other_item"))
+            except _sq.OperationalError:
+                pass
+            fee = {}
+            fee_items = []
+            try:
+                rr = con.execute("SELECT payload FROM fee_result ORDER BY id DESC LIMIT 1").fetchone()
+                if rr:
+                    payload = _json.loads(rr[0])
+                    fee = payload.get("fee") or {}
+                    fee_items = payload.get("items") or []
+            except Exception:
+                fee = {}
+            if not bill and fee_items:          # 清单未回写金额时用取费结果的逐条合价
+                bill = sum(money(i.get("amount")) for i in fee_items)
+        finally:
+            con.close()
+        guifei = money(fee.get("规费"))
+        shuijin = money(fee.get("税金"))
+        subtotal = round(bill + measures + others + adjust, 2)
+        total = round(subtotal + guifei + shuijin, 2) if (guifei or shuijin) else None
+        return {"bill": bill, "measure": round(measures, 2), "other": round(others, 2),
+                "price_adjust": round(adjust, 2), "subtotal_no_fee": subtotal,
+                "guifei": guifei, "shuijin": shuijin, "total": total,
+                "status": "含规费税金" if total else "缺规费税金（只给小计）"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/tax-status")
 def mod_tax_status(pid: str):
     """计税确认状态（未确认时导出审定件会被硬门禁阻断）。"""

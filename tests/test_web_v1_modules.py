@@ -304,3 +304,13 @@ def test_tax_status_and_confirm_flow():
     bad = c.post("/mod/demo_project/tax-confirm", params={"tax": "错误"})
     assert bad.status_code == 400
     assert "tax-general" in c.get("/").text
+
+
+def test_cost_summary_includes_price_adjust():
+    c.post("/mod/demo_project/price-adjust/apply",
+           json=[{"name": "水泥", "unit": "t", "qty": 10, "old": 400, "new": 420}])
+    d = c.get("/mod/demo_project/cost-summary").json()
+    for k in ("bill", "measure", "other", "price_adjust", "subtotal_no_fee", "status"):
+        assert k in d
+    assert d["price_adjust"] > 0
+    assert d["subtotal_no_fee"] >= d["price_adjust"]
