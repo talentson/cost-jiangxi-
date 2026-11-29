@@ -351,6 +351,8 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
   <section class="pane" id="pane-modq">
     <div class="row"><button class="act" id="mq2-go">刷新数据质量</button><span class="small" id="mq2-note"></span></div>
     <div id="mq2-kpi" class="small"></div>
+    <h4 class="small" style="margin-top:12px">操作留痕（最近 20 条）</h4>
+    <table class="tbl" id="mq2-log"><thead><tr><th>时间</th><th>工程</th><th>动作</th><th>清单</th><th>定额</th><th>基价</th></tr></thead><tbody></tbody></table>
     <table class="tbl" id="mq2-tbl"><thead><tr><th>库/版次</th><th>可用</th><th>隔离</th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -606,6 +608,10 @@ async function loadModQuality(){
     $("#mq2-kpi").innerHTML=[["生产层",h.production],["有真实基价",h.priced],
       ["有价率",(h.price_ratio*100).toFixed(1)+"%"],["候选层",h.candidates],["隔离层",h.quarantined]]
       .map(([k,v])=>`<div><span class="small">${k}</span><b>${v}</b></div>`).join("");
+    const lg=await (await fetch("/mod/ops-log?limit=20")).json();
+    $("#mq2-log tbody").innerHTML=(lg.items||[]).map(x=>`<tr><td>${x.ts}</td><td>${(x.pid||"").slice(0,18)}</td>
+      <td>${x.action}</td><td>${x.code||""}</td><td>${x.quota||""} ${x.name||""}</td><td>${x.price||""}</td></tr>`).join("")
+      || `<tr><td colspan="6" class="small">暂无操作记录</td></tr>`;
     const q=await (await fetch("/mod/quota-quality")).json();
     $("#mq2-tbl tbody").innerHTML=(q.books||[]).map(b=>`<tr><td>${b.book}</td><td>${b.ok}</td>
       <td>${b.quarantined}</td></tr>`).join("");

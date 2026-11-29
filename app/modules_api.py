@@ -178,6 +178,16 @@ def mod_measure_check(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/ops-log")
+def mod_ops_log(pid: str = "", limit: int = 100):
+    """操作留痕：定额采用/手录记录。"""
+    try:
+        from app import audit_log
+        return {"items": audit_log.read(pid, limit)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/other")
 def mod_other(pid: str):
     try:

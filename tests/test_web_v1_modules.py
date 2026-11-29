@@ -126,3 +126,11 @@ def test_measure_check_reports_diff_and_verdict():
     for k in ("total_measure", "unit_measure", "mine", "fee_measure", "diff", "verdict"):
         assert k in d
     assert isinstance(d["verdict"], str) and d["verdict"]
+
+
+def test_ops_log_records_attach(tmp_path, monkeypatch):
+    pid = _make_v1(tmp_path, monkeypatch)
+    c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "AUD-1",
+                                         "name": "留痕", "price": 5})
+    items = c.get("/mod/ops-log", params={"pid": pid, "limit": 10}).json()["items"]
+    assert items and items[0]["quota"] == "AUD-1" and items[0]["action"] == "attach-v1"

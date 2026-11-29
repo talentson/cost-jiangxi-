@@ -115,6 +115,11 @@ def attach(pid: str, code: str, quota: str, content: float = 1.0) -> dict:
         n = con.execute("SELECT COUNT(*) FROM boq_subitem WHERE item_id=?", (item_id,)).fetchone()[0]
     finally:
         con.close()
+    try:
+        from app import audit_log
+        audit_log.write(pid, "attach-db", code, quota, "", "", "工程库")
+    except Exception:
+        pass
     return {"code": code, "quota": quota, "content": content, "subitems": n}
 
 

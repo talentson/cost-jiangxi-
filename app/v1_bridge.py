@@ -126,6 +126,11 @@ def attach(pid: str, code: str, quota: str, qty: str | float = "", name: str = "
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=1)
     os.replace(tmp, pj)
+    try:
+        from app import audit_log
+        audit_log.write(pid, "attach-v1", code, quota, name, price, "手工/推荐")
+    except Exception:
+        pass
     return {"store": "v1", "code": code, "quota": quota, "subitems": len(quotas)}
 
 
