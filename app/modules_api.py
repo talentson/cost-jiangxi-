@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException
 
 from app import service
@@ -268,6 +270,28 @@ def mod_suggest_all(pid: str, limit: int = 50, only_missing: bool = True, k: int
             if len(out) >= limit:
                 break
         return {"items": out, "count": len(out)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/{pid}/export-tender")
+def mod_export_tender(pid: str, file_no: str = ""):
+    """生成成套投标报价报表（表-01/02/05/06/08/09/15），A4 排版。"""
+    try:
+        import datetime as _dt
+        from tools.reports.tender_set import build as _build
+        root = os.environ.get(
+            "PRICING_ROOT",
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "out"))
+        project_dir = os.path.join(root, pid)
+        if not os.path.isfile(os.path.join(project_dir, "project.db")):
+            raise HTTPException(status_code=400, detail="该工程不是工程量清单库工程（无 project.db）")
+        name = "成套报表_%s.xlsx" % _dt.date.today().strftime("%Y%m%d")
+        out_path = os.path.join(project_dir, "out", name)
+        path = _build(project_dir, out_path, file_no=file_no)
+        return {"path": path, "sheets": ["表-01", "表-02", "表-05", "表-06", "表-08", "表-09", "表-15"]}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
