@@ -325,6 +325,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <h4 class="small">总价措施（按费率）</h4>
     <table class="tbl" id="mm-tbl"><thead><tr><th>名称</th><th>基数</th><th>费率</th><th>金额</th></tr></thead><tbody></tbody></table>
     <h4 class="small">单价措施（0411/0413 清单，按定额组价）</h4>
+    <p class="small" id="mm-check"></p>
     <table class="tbl" id="mm-unit"><thead><tr><th>编码</th><th>名称</th><th>单位</th><th>工程量</th><th>合价</th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -572,6 +573,8 @@ $("#mm-go").onclick=async()=>{
     $("#mm-unit tbody").innerHTML=(d.unit_measure||[]).map(x=>`<tr><td>${x.code}</td><td>${x.name||""}</td>
       <td>${x.unit||""}</td><td>${x.qty||""}</td><td>${fmt(x.amount)}</td></tr>`).join("")
       || `<tr><td colspan="5" class="small">本工程无 0411/0413 单价措施清单</td></tr>`;
+    const ck=await (await fetch(`/mod/${encodeURIComponent(pid)}/measure-check`)).json();
+    $("#mm-check").textContent=`自检：本系统合计 ${fmt(ck.mine)}｜取费结果措施 ${fmt(ck.fee_measure)}｜差额 ${fmt(ck.diff)}｜${ck.verdict}`;
   }catch(e){ $("#mm-note").textContent="读取失败"; }
 };
 $("#mr-go").onclick=async()=>{

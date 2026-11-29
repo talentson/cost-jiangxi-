@@ -122,6 +122,62 @@ def mod_measure(pid: str):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/measure-check")
+def mod_measure_check(pid: str):
+    """措施金额自检：本系统合计 vs 取费结果措施金额（标注差异性质）。"""
+    import json as _json
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+        try:
+            m_total = 0.0
+            try:
+                m_total = float(con.execute(
+                    "SELECT ifnull(SUM(amount),0) FROM measure_item").fetchone()[0] or 0)
+            except _sq.OperationalError:
+                pass
+            unit = 0.0
+            try:
+                unit = float(con.execute(
+                    "SELECT ifnull(SUM(ifnull(ref_amount,0)),0) FROM boq_item "
+                    "WHERE substr(code,1,4) IN ('0411','0413')").fetchone()[0] or 0)
+            except _sq.OperationalError:
+                pass
+            fee = {}
+            try:
+                row = con.execute("SELECT payload FROM fee_result ORDER BY id DESC LIMIT 1").fetchone()
+                if row:
+                    fee = _json.loads(row[0]).get("fee") or {}
+            except Exception:
+                pass
+            fee_unpriced = int(fee.get("unpriced") or 0)
+            try:
+                db_unpriced = int(con.execute(
+                    "SELECT COUNT(*) FROM boq_item WHERE ifnull(ref_amount,0)=0").fetchone()[0])
+            except _sq.OperationalError:
+                db_unpriced = 0
+            unpriced = max(fee_unpriced, db_unpriced)
+        finally:
+            con.close()
+        f_measure = float(fee.get("措施") or 0)
+        mine = round(m_total + unit, 2)
+        diff = round(mine - f_measure, 2)
+        if abs(diff) <= 0.01:
+            verdict = "一致"
+        elif f_measure == 0:
+            verdict = "取费未计"
+        elif unpriced > 0:
+            verdict = "口径不同源（取费仅含已组价，未组价 %d 条）" % unpriced
+        else:
+            verdict = "不一致，需核查"
+        return {"total_measure": round(m_total, 2), "unit_measure": round(unit, 2),
+                "mine": mine, "fee_measure": f_measure, "diff": diff,
+                "unpriced": unpriced, "fee_unpriced": fee_unpriced,
+                "db_unpriced": db_unpriced, "verdict": verdict}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/other")
 def mod_other(pid: str):
     try:

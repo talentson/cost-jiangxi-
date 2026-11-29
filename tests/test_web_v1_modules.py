@@ -115,3 +115,14 @@ def test_manual_attach_creates_subitem(tmp_path, monkeypatch):
     r = c.post(f"/mod/{pid}/attach", params={"code": "040101001001", "quota": "手-001",
                                              "name": "书里补录", "unit": "m3", "price": 88})
     assert r.status_code == 200 and r.json()["subitems"] == 1
+
+
+def test_measure_check_reports_diff_and_verdict():
+    items = c.get("/mod/projects").json()["items"]
+    if not items:
+        pytest.skip("无工程")
+    pid = next((x["id"] for x in items if x.get("store") == "db"), items[0]["id"])
+    d = c.get(f"/mod/{pid}/measure-check").json()
+    for k in ("total_measure", "unit_measure", "mine", "fee_measure", "diff", "verdict"):
+        assert k in d
+    assert isinstance(d["verdict"], str) and d["verdict"]
