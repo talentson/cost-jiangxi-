@@ -422,6 +422,16 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="row"><button class="act" id="btn-rep">刷新产物列表</button>
       <span class="small">报表由 CLI `report` / `gen_settle_reports.py` 生成；页面只读，出件走后台任务并留痕。</span></div>
     <div class="card" style="margin-bottom:12px">
+      <h2>计税确认（未确认会被硬门禁阻断）</h2>
+      <div class="row">
+        <span class="small" id="tax-state">读取中…</span>
+        <input id="tax-basis" placeholder="依据（合同条款/工程所在地）" style="width:260px"/>
+        <input id="tax-by" placeholder="确认人" style="width:120px"/>
+        <button class="act" id="tax-general">按一般计税确认</button>
+        <button class="act" id="tax-simple">按简易计税确认</button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:12px">
       <h2>页面内出件（后台任务 · 进度可见 · 出完自动刷新产物）</h2>
       <div class="row">
         <button class="act" id="btn-gen-audit" title="真实源表工程：审减对比表 + 竣工结算审核报告">生成真实审核报告</button>
@@ -537,7 +547,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   b.classList.add("on");
   document.querySelectorAll(".pane").forEach(p=>p.classList.remove("on"));
   $("#pane-"+b.dataset.tab).classList.add("on");
-  if(b.dataset.tab==="rep") { loadReports(); loadCaliber(); resumeGen(); }
+  if(b.dataset.tab==="rep") { loadReports(); loadCaliber(); resumeGen(); loadTaxState(); }
   if(b.dataset.tab==="health") loadHealth();
   if(b.dataset.tab==="unit24") loadUnit24();
      if(b.dataset.tab==="defects") loadDefects();
@@ -2063,6 +2073,26 @@ async function resumeGen(){
     }
   }catch(e){ /* 没有任务就当没事 */ }
 }
+function taxPid(){
+  const p=(typeof v1Pid!=="undefined"&&v1Pid)?v1Pid:localStorage.getItem("jx_mod_pid")||"";
+  return p;
+}
+async function loadTaxState(){
+  const pid=taxPid(); if(!pid){ $("#tax-state").textContent="先在「编制」页选中工程"; return; }
+  const d=await (await fetch(`/mod/${encodeURIComponent(pid)}/tax-status`)).json();
+  $("#tax-state").innerHTML = d.confirmed
+    ? `已确认：<b>${d.tax||"—"}</b>　依据 ${d.basis||"—"}　确认人 ${d.by||"—"}　${d.at||""}`
+    : `<span style="color:#b91c1c">未确认</span>（导出电子标书/审定报表会被阻断）`;
+}
+async function confirmTax(kind){
+  const pid=taxPid(); if(!pid){ $("#tax-state").textContent="先选工程"; return; }
+  const p=new URLSearchParams({tax:kind, basis:$("#tax-basis").value||"", by:$("#tax-by").value||"web"});
+  const r=await fetch(`/mod/${encodeURIComponent(pid)}/tax-confirm?`+p,{method:"POST"});
+  if(r.ok){ await loadTaxState(); } else { $("#tax-state").textContent="确认失败"; }
+}
+$("#tax-general").onclick=()=>confirmTax("一般");
+$("#tax-simple").onclick=()=>confirmTax("简易");
+
 $("#btn-gen-tender").onclick=async()=>{
   const pid=(typeof v1Pid!=="undefined"&&v1Pid)?v1Pid:localStorage.getItem("jx_mod_pid")||"";
   if(!pid){ $("#gen-hint2").textContent="先在「编制」页导入或打开一个工程"; return; }

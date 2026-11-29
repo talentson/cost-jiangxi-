@@ -291,3 +291,16 @@ def test_regs_for_quota_and_trend_export():
     r = c.post("/mod/info/trend.xlsx", params={"name": "水泥", "spec": "32.5",
                                                "unit": "t", "city": "景德镇"})
     assert r.status_code == 200 and r.json()["path"].endswith(".xlsx")
+
+
+def test_tax_status_and_confirm_flow():
+    st = c.get("/mod/demo_project/tax-status").json()
+    assert "confirmed" in st and "note" in st
+    r = c.post("/mod/demo_project/tax-confirm",
+               params={"tax": "一般", "basis": "合同条款 3.2", "by": "测试"})
+    assert r.status_code == 200 and r.json()["confirmed"]
+    st2 = c.get("/mod/demo_project/tax-status").json()
+    assert st2["confirmed"] and st2["tax"] == "一般"
+    bad = c.post("/mod/demo_project/tax-confirm", params={"tax": "错误"})
+    assert bad.status_code == 400
+    assert "tax-general" in c.get("/").text

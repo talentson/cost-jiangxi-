@@ -296,6 +296,61 @@ def mod_export_tender(pid: str, file_no: str = ""):
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/{pid}/tax-status")
+def mod_tax_status(pid: str):
+    """计税确认状态（未确认时导出审定件会被硬门禁阻断）。"""
+    import sqlite3 as _sq
+    try:
+        con = _sq.connect(f"file:{service._db(pid)}?mode=ro", uri=True)
+        con.row_factory = _sq.Row
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(project)")}
+            info = dict(con.execute("SELECT * FROM project LIMIT 1").fetchone() or {})
+        except _sq.OperationalError:
+            cols, info = set(), {}
+        finally:
+            con.close()
+        by = info.get("tax_confirmed_by") if "tax_confirmed_by" in cols else None
+        return {"confirmed": bool(by),
+                "tax": info.get("tax") if "tax" in cols else None,
+                "basis": info.get("tax_basis") if "tax_basis" in cols else None,
+                "by": by,
+                "at": info.get("tax_confirmed_at") if "tax_confirmed_at" in cols else None,
+                "note": "未确认前不得导出电子标书与审定报表（硬门禁）"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.post("/{pid}/tax-confirm")
+def mod_tax_confirm(pid: str, tax: str, basis: str = "", by: str = ""):
+    """确认计税方式（一般/简易），写 project 三列 + 操作留痕。"""
+    import datetime as _dt
+    import sqlite3 as _sq
+    if tax not in ("一般", "简易"):
+        raise HTTPException(status_code=400, detail="tax 只能是「一般」或「简易」")
+    try:
+        con = _sq.connect(service._db(pid))
+        try:
+            cols = {r[1] for r in con.execute("PRAGMA table_info(project)")}
+            for col in ("tax_confirmed_by", "tax_confirmed_at", "tax_basis", "tax"):
+                if col not in cols:
+                    con.execute("ALTER TABLE project ADD COLUMN %s TEXT" % col)
+            con.execute("UPDATE project SET tax=?, tax_basis=?, tax_confirmed_by=?, "
+                        "tax_confirmed_at=?",
+                        (tax, basis, by or "web", _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            con.commit()
+        finally:
+            con.close()
+        try:
+            from app import audit_log
+            audit_log.write(pid, "tax-confirm", "", "", "计税=%s" % tax, 0, basis or "")
+        except Exception:
+            pass
+        return {"confirmed": True, "tax": tax, "basis": basis, "by": by or "web"}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/timeshift/search")
 def mod_timeshift_search(q: str = "", limit: int = 50):
     """台班参考价：机械/仪表台班条目 + 材料价库可匹配的租赁参考价（不进合计）。"""
