@@ -89,3 +89,11 @@ def test_measure_includes_unit_measure_list():
     d = c.get(f"/mod/{pid}/measure").json()
     assert "items" in d and "unit_measure" in d
     assert isinstance(d["unit_measure"], list)
+
+
+def test_library_search_by_name_without_project():
+    d = c.get("/mod/search", params={"name": "挖一般土方"}).json()
+    items = d["items"]
+    assert items, "按名称检索应返回候选"
+    assert any(i["base"] and i["base"] > 0 for i in items), "TopN 中应有可计价项"
+    assert all("score" in i and "priceable" in i for i in items)

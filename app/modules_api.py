@@ -146,6 +146,21 @@ def mod_attach(pid: str, code: str, quota: str, qty: str = "", name: str = "",
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/search")
+def mod_search(name: str, code: str = "", unit: str = "", k: int = 5, edition: str = ""):
+    """不依赖工程的定额检索：按清单名称/编码直接查定额库（推荐·待确认）。"""
+    try:
+        from tools.engine.quota_suggest import suggest as _sug
+        rows = _sug(code or "000000000", name or "", k=k, unit_hint=unit, edition=edition)
+        return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit, "base": r.base,
+                           "score": r.score, "src": getattr(r, "src", ""),
+                           "priceable": bool(r.base and r.base > 0),
+                           "reference": str(getattr(r, "src", "")).startswith("参照(异版)")}
+                          for r in rows]}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/{pid}/suggest")
 def mod_suggest(pid: str, code: str = "", k: int = 5, edition: str = ""):
     try:

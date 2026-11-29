@@ -298,7 +298,9 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
     <div class="row">
       <label class="small">工程</label><select id="mq-dir" style="min-width:260px"></select>
       <button class="gh" id="mq-follow" title="选中编制台当前工程">跟随编制工程</button>
-      <input id="mq-code" placeholder="清单编码" style="width:140px"/>
+      <button class="act" id="mq-name-go">按名称查定额</button>
+      <input id="mq-code" placeholder="清单编码" style="width:120px"/>
+      <input id="mq-name" placeholder="或直接输入清单名称" style="width:200px"/>
       <button class="act" id="mq-go">按编码推荐定额</button>
       <span class="small" id="mq-note"></span>
     </div>
@@ -517,6 +519,22 @@ $("#mq-go").onclick=async()=>{
       || `<div class="small">无候选</div>`;
   }catch(e){ $("#mq-note").textContent="查询失败"; }
 };
+$("#mq-name").addEventListener("keydown", e=>{ if(e.key==="Enter") $("#mq-name-go").click(); });
+async function modSearchByName(){
+  const nm=$("#mq-name").value.trim(); if(!nm){ $("#mq-note").textContent="请输入清单名称"; return; }
+  $("#mq-note").textContent="检索中…";
+  try{
+    const r=await fetch(`/mod/search?name=${encodeURIComponent(nm)}&code=${encodeURIComponent($("#mq-code").value.trim()||"")}&k=5`);
+    const d=await r.json(); const items=d.items||[];
+    $("#mq-note").textContent=`候选 ${items.length} 条（未与工程绑定，采用前请先在编制台选中清单）`;
+    $("#mq-list").innerHTML=items.map(x=>`<div style="border:1px solid #e5e7eb;border-radius:8px;padding:8px;margin:6px 0">
+      <b>${x.name}</b> ${x.priceable?'<span style="color:#15803d">可计价</span>':'<span style="color:#b91c1c">不可计价</span>'}
+      ${x.reference?'<span style="color:#6b7280">[异版参照]</span>':''}
+      <div class="small">${x.src||""}｜单位 ${x.unit||"—"}｜基价 ${x.base}｜匹配度 ${x.score}</div></div>`).join("")
+      || `<div class="small">无候选</div>`;
+  }catch(e){ $("#mq-note").textContent="检索失败"; }
+}
+$("#mq-name-go").onclick=modSearchByName;
 async function modAttach(pid, code, quota, name, unit, price){
   try{
     const r=await fetch(`/mod/${pid}/attach?code=${code}&quota=${quota}&name=${name}&unit=${unit}&price=${price}`,{method:"POST"});
