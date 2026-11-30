@@ -56,9 +56,27 @@ def db():
     return con
 
 
+def _gap_books(con) -> dict[str, int]:
+    """按当前真实工程「无方案清单」统计各专业缺口数，用于给 OCR 任务加权。"""
+    try:
+        rows = con.execute(
+            "SELECT substr(清单编码,1,2) AS p, COUNT(*) FROM gbq_project_boq "
+            "WHERE trim(ifnull(清单编码,''))<>'' GROUP BY p").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    prof = {"01": "房建", "02": "房建", "03": "安装", "04": "市政", "05": "市政"}
+    out: dict[str, int] = {}
+    for p, n in rows:
+        b = prof.get(str(p)[:2])
+        if b:
+            out[b] = out.get(b, 0) + int(n)
+    return out
+
+
 def enqueue() -> dict:
     con = db()
     try:
+        gaps = _gap_books(con)
         rows = con.execute("""
             SELECT 书, 册, 页,
                    SUM(CASE WHEN length(trim(名称))<4 OR 名称 LIKE '定额%' OR 名称 LIKE '项目%'
@@ -71,6 +89,7 @@ def enqueue() -> dict:
             if (book, vol, page) in done:
                 continue
             pri = int((bad_name or 0) * 2 + (bad_unit or 0))
+            pri += min(30, (gaps.get(book, 0) // 5))     # 业务缺口专业优先
             con.execute("INSERT OR REPLACE INTO ocr_task(书,册,页,优先级,状态,尝试) "
                         "VALUES (?,?,?,?,COALESCE((SELECT 状态 FROM ocr_task WHERE 书=? AND 册=? AND 页=?),'pending'),"
                         "COALESCE((SELECT 尝试 FROM ocr_task WHERE 书=? AND 册=? AND 页=?),0))",
@@ -80,7 +99,7 @@ def enqueue() -> dict:
         total = con.execute("SELECT COUNT(*) FROM ocr_task").fetchone()[0]
     finally:
         con.close()
-    return {"queued": total, "added": added}
+    return {"queued": total, "added": added, "gap_weights": gaps}
 
 
 def status() -> dict:
