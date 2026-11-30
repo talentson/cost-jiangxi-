@@ -392,3 +392,19 @@ def test_suggest_2017_returns_labor_and_mech():
     for it in items[:3]:
         assert "base" in it and "labor" in it and "mech" in it
     assert any(it["labor"] > 0 for it in items)
+
+
+def test_ocr_line_queue_status_and_backfill():
+    import importlib.util
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location(
+        "ocrline", os.path.join(root, "tools", "engine", "ocr_line.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    st = m.status()
+    assert "tasks" in st and "pages_done" in st
+    assert st["pages_done"] >= 1
+    bf = m.backfill()                      # 幂等：重复跑不报错
+    assert 0 <= bf["name_ratio"] <= 1
+    assert 0 <= bf["unit_ratio"] <= 1
