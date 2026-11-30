@@ -207,6 +207,8 @@ class Suggest:
     base: float
     score: float
     src: str = ""      # 来源：定额库名 或 定额书OCR(册/页)
+    labor: float = 0.0   # 人工费（2017 库有）
+    mech: float = 0.0    # 机械费（2017 库有）
 
 
 def suggest(code9: str, name: str, feature: str = "", k: int = 5,
@@ -310,3 +312,34 @@ def suggest(code9: str, name: str, feature: str = "", k: int = 5,
             cands.append(got)
     cands.sort(key=lambda s: -s.score)
     return cands[:k]
+
+
+def suggest_2017(code9: str, name: str, k: int = 5, unit_hint: str = "", db: str = DB):
+    """2017/2023 定额检索（quota_2017_full：基价+人工费+材料费+机械费）。"""
+    import sqlite3 as _sq
+    try:
+        from rapidfuzz import fuzz
+    except Exception:
+        return []
+    book = {"01": "房建", "02": "房建", "03": "安装", "04": "市政", "05": "市政"}.get(code9[:2], "")
+    con = _sq.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT 编号, 名称, 单位, 基价, 人工费, 机械费 FROM quota_2017_full "
+            "WHERE (?='' OR 书=?)", (book, book)).fetchall()
+    finally:
+        con.close()
+    out = []
+    for no, nm, unit, base, labor, mech in rows:
+        if not nm or len(nm) < 4:
+            continue
+        sc = fuzz.token_set_ratio(name or "", nm) * 0.8
+        if unit_hint and unit and unit_hint in unit:
+            sc += 10
+        if (name or "") and name in nm:
+            sc += 15
+        out.append(Suggest(no, nm, unit or "", float(base or 0), round(sc, 1),
+                           "2017定额库:%s" % book, labor=float(labor or 0),
+                           mech=float(mech or 0)))
+    out.sort(key=lambda x: -x.score)
+    return out[:k]

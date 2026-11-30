@@ -383,3 +383,12 @@ def test_2017_full_table_and_health():
     q = c.get("/mod/health").json()["quota2017"]
     assert q["full_items"] >= 10000 and q["full_with_labor"] == q["full_items"]
     assert "full_name_ok" in q
+
+
+def test_suggest_2017_returns_labor_and_mech():
+    d = c.get("/mod/suggest-2017", params={"code": "030108001", "name": "风机", "k": 3}).json()
+    items = d["items"]
+    assert items, "2017 库应能检索到条目"
+    for it in items[:3]:
+        assert "base" in it and "labor" in it and "mech" in it
+    assert any(it["labor"] > 0 for it in items)

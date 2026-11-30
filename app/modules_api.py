@@ -836,6 +836,19 @@ def mod_attach(pid: str, code: str, quota: str, qty: str = "", name: str = "",
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@router.get("/suggest-2017")
+def mod_suggest_2017(code: str = "", name: str = "", unit: str = "", k: int = 5):
+    """2017/2023 定额检索（带基价/人工费/机械费，来自文本层直取）。"""
+    try:
+        from tools.engine.quota_suggest import suggest_2017
+        rows = suggest_2017(code or "", name or "", k=k, unit_hint=unit)
+        return {"items": [{"quota": r.quota, "name": r.name, "unit": r.unit,
+                           "base": r.base, "labor": r.labor, "mech": r.mech,
+                           "score": r.score, "src": r.src} for r in rows]}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.get("/search")
 def mod_search(name: str, code: str = "", unit: str = "", k: int = 5, edition: str = ""):
     """不依赖工程的定额检索：按清单名称/编码直接查定额库（推荐·待确认）。"""
