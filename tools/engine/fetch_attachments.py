@@ -35,7 +35,11 @@ def _ctx():
 def download(url: str, region: str, year: str, kind: str, name: str) -> dict:
     os.makedirs(os.path.join(ATT, region, year, kind), exist_ok=True)
     ext = os.path.splitext(url.split("?")[0])[1].lower() or ".bin"
-    safe = re.sub(r"[\\/:*?\"<>|]", "_", name)[:60]
+    safe = re.sub(r"[\\/:*?\"<>|]", "_", name)
+    for suf in (".pdf", ".PDF", ".docx", ".doc", ".xlsx", ".zip"):
+        if safe.lower().endswith(suf.lower()):
+            safe = safe[: -len(suf)]
+    safe = safe[:70]
     path = os.path.join(ATT, region, year, kind, "%s%s" % (safe, ext))
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     data = urllib.request.urlopen(req, timeout=40, context=_ctx()).read()

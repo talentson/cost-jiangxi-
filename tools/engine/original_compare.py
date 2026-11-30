@@ -52,10 +52,42 @@ def collect() -> list[dict]:
         rec = {"工程": os.path.basename(f).replace("_解析.xlsx", "")}
         for k, p in PAT.items():
             m = re.search(p, joined)
-            rec[k] = float(m.group(1).replace(",", "")) if m else None
+            val = float(m.group(1).replace(",", "")) if m else None
+            if k == "合计" and val is not None and val < 1000:
+                val = None          # 「合计 10.0」这类误命中
+            rec[k] = val
         rec["来源"] = "文本层解析"
         rows.append(rec)
+    # 优先用解析 xlsx 的「解析概况」里的控制价
+    import glob as _g
+    for x in _g.glob(os.path.join(BASE, "03_解析", "*_解析.xlsx")):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(x, read_only=True)
+            if "解析概况" not in wb.sheetnames:
+                wb.close()
+                continue
+            ws = wb["解析概况"]
+            vals = list(ws.iter_rows(values_only=True))
+            if len(vals) >= 3 and vals[2][3]:
+                name = os.path.basename(x).replace("_解析.xlsx", "")
+                for r in rows:
+                    if r["工程"][:16] == name[:16] and not r.get("合计"):
+                        r["合计"] = float(vals[2][3])
+            wb.close()
+        except Exception:
+            continue
     rows = [r for r in rows if r.get("合计")]      # 丢弃无合计（空表）的记录
+    # 同一工程只留信息最全的一条
+    best: dict[str, dict] = {}
+    for r in rows:
+        k = str(r["工程"])[:14]
+        cur = best.get(k)
+        score = sum(1 for f in ("分部分项", "措施项目", "规费", "税金", "人工费") if r.get(f))
+        if cur is None or score > sum(1 for f in ("分部分项", "措施项目", "规费", "税金", "人工费")
+                                      if cur.get(f)):
+            best[k] = r
+    rows = list(best.values())
     for r in rows:
         tot = r.get("合计")
         if tot:

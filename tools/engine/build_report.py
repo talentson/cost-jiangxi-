@@ -15,6 +15,9 @@ ROOT = os.environ.get(
 BASE = os.path.join(ROOT, "造价资料采集-江西", "00_清单")
 OUT = os.path.join(BASE, "景德镇造价资料总报告.xlsx")
 SRC = [("项目主表.xlsx", None), ("已获原件控制价对比.xlsx", None),
+       ("分部分项清单明细.xlsx", ["全部清单明细", "综合单价分析", "文本流清单", "文本流单价分析"]),
+       ("成套完整性报表.xlsx", None), ("清单单价对照表.xlsx", None),
+       ("材料价格三方对比.xlsx", None),
        ("单方造价指标.xlsx", None), ("江西造价资料采集_总清单.xlsx", ["总清单"])]
 
 

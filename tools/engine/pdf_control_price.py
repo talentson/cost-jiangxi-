@@ -60,6 +60,25 @@ def extract(path: str) -> dict:
             out["tables"].append({"page": page.number + 1, "kind": classify(header),
                                   "rows": rows[:400]})
     doc.close()
+    # 表格内金额：按行标签抓（清单类 PDF 金额只在单元格里）
+    comp = {}
+    LABELS = {"分部分项工程费合计": "分部分项", "措施项目费": "措施项目",
+              "其他项目费": "其他项目", "规费": "规费", "税金": "税金", "合计": "合计",
+              "分部分项工程量清单计价合计": "分部分项"}
+    for t in out["tables"]:
+        for r in t["rows"]:
+            cells = [str(c or "").strip() for c in r]
+            joined = " ".join(cells)
+            for lab, key in LABELS.items():
+                if lab in joined and key not in comp:
+                    for c in cells:
+                        m3 = re.match(r"^([\d,]+\.\d{2})$", c)
+                        if m3:
+                            comp[key] = float(m3.group(1).replace(",", ""))
+                            break
+    out["components"] = comp
+    if not out["total"] and comp.get("合计"):
+        out["total"] = comp["合计"]
     if not out["total"]:
         # 从表格里找「合计」或汇总表的最后金额
         for t in out["tables"]:
