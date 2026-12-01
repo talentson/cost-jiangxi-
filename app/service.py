@@ -297,6 +297,21 @@ def health() -> dict:
             full_items, full_labor = int(row[0] or 0), int(row[1] or 0)
         except sqlite3.OperationalError:
             pass
+        name_real = 0
+        try:
+            import re as _re3
+            BAD = ("工作内容", "额编", "定额编", "元）", "元)", "公称直径", "截面", "以内",
+                   "管外径", "项目名称", "计量单位", "单价", "合价", "序号", "说明", "其中", "价差")
+            for (nm,) in con.execute("SELECT 名称 FROM quota_2017_full"):
+                t = (nm or "").strip()
+                if len(t) < 4 or any(k in t for k in BAD):
+                    continue
+                if _re3.match(r"^[0-9A-Za-z×xX*.\-/（）()\s]+$", t):
+                    continue
+                if len(_re3.findall(r"[\u4e00-\u9fff]", t)) >= 3:
+                    name_real += 1
+        except sqlite3.OperationalError:
+            pass
         full_name_ok = 0
         try:
             import re as _re2
@@ -326,7 +341,10 @@ def health() -> dict:
                           "full_items": full_items,
                           "full_with_labor": full_labor,
                           "full_name_ok": full_name_ok,
-                          "usable": bool(full_labor / max(full_items, 1) > 0.5),
+                          "full_name_real": name_real,
+                          "full_name_real_ratio": round(name_real / max(full_items, 1), 3),
+                          "usable": bool(full_labor / max(full_items, 1) > 0.5
+                                         and name_real / max(full_items, 1) > 0.8),
                           "note": ("2017/2023 全量条目 %d 条（其中 %d 条带人工费）：三费由 PDF 文本层直取并自校验；"
                                    "名称取自同页 OCR，部分为片段，作候选使用"
                                    % (full_items, full_labor))}}
