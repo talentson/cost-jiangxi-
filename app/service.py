@@ -300,6 +300,14 @@ def health() -> dict:
             full_items, full_labor = int(row[0] or 0), int(row[1] or 0)
         except sqlite3.OperationalError:
             pass
+        consum_rows = consum_2017 = 0
+        try:
+            consum_rows = con.execute("SELECT COUNT(*) FROM quota_consum_full").fetchone()[0]
+            consum_2017 = con.execute(
+                "SELECT COUNT(DISTINCT 子目编号) FROM quota_consum_full "
+                "WHERE 册 LIKE '%2017%'").fetchone()[0]
+        except sqlite3.OperationalError:
+            pass
         name_real = 0
         try:
             import re as _re3
@@ -357,6 +365,9 @@ def health() -> dict:
                           "full_name_from_glodon": full_name_glodon,
                           "usable": bool(full_labor / max(full_items, 1) > 0.5
                                          and name_real / max(full_items, 1) > 0.8),
+                          "consum_rows": consum_rows,
+                          "consum_items_2017": consum_2017,
+                          "consum_source": "GBQ4 批量导出（消耗量按册 CSV）",
                           "note": q17_note}}
 
 
