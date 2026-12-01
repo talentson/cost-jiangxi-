@@ -258,3 +258,85 @@ def verify() -> int:
             print("   ❌", fam, seq)
     print("   单调递增: %d 组通过 / %d 组异常" % (ok2, bad2))
     return 0
+
+
+# ---------------------------------------------------------------- 规则 7：按配合比表换算
+
+def mix_price(grade: str, db: str = None) -> dict | None:
+    """从 quota_mix（2017 附录二配合比表）算某标号混凝土的材料单价。"""
+    import sqlite3 as _sq
+    path = db or os.path.join(ROOT, "sjms_quota.sqlite")
+    if not os.path.isfile(path):
+        return None
+    con = _sq.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        # 同一标号在多张表（不同骨料/粒径/泵送）里都有，必须先按页分组，不能全量累加
+        pages = [r[0] for r in con.execute(
+            "SELECT DISTINCT 页 FROM quota_mix WHERE 标号=? AND 单价>0 AND 用量>0 ORDER BY 页",
+            (grade,))]
+        best = None
+        for pg in pages:
+            rows = con.execute(
+                "SELECT 材料, 单位, 单价, 用量 FROM quota_mix "
+                "WHERE 标号=? AND 页=? AND 单价>0 AND 用量>0", (grade, pg)).fetchall()
+            if len(rows) < 3:
+                continue
+            total = sum(float(p) * float(q) for _n, _u, p, q in rows)
+            # 合理区间：混凝土材料单价 80~600 元/m3
+            if not (80 <= total <= 600):
+                continue
+            if best is None or abs(total - 220) < abs(best["材料单价"] - 220):
+                best = {"标号": grade, "材料单价": round(total, 2),
+                        "明细": [{"材料": n, "单位": u, "单价": p, "用量": q,
+                                  "金额": round(float(p) * float(q), 2)} for n, u, p, q in rows]}
+        return best
+    except _sq.OperationalError:
+        return None
+    finally:
+        con.close()
+
+
+def concrete_grade_by_mix(item, new_grade: str) -> dict:
+    """按配合比表换算混凝土标号：用目标标号的材料组成单价替换子目里的混凝土单价。
+
+    两种模式自动选择：
+      1) 子目混凝土单价已知附加费（预拌/运输）→ 差价法（保留附加）；
+      2) 无附加信息 → 直接用配合比算出的材料单价。
+    """
+    mp = mix_price(new_grade)
+    if not mp:
+        return {"规则": "按配合比换标号", "参数": new_grade, "替换": [],
+                "缺失": ["配合比表无 %s" % new_grade]}
+    changed = []
+    for c in item.consumptions:
+        if c.kind != "材料" or "混凝土" not in c.name:
+            continue
+        old_price = float(c.price or 0)
+        new_price = mp["材料单价"]
+        # 若原价显著高于配合比价，差额视为运输/泵送等附加，保留之
+        attach = round(old_price - new_price, 2)
+        if 0 < attach <= old_price * 0.6:
+            new_price = round(new_price + attach, 2)
+            mode = "配合比+附加费(%.2f)" % attach
+        else:
+            mode = "配合比直取"
+        changed.append({"材料": c.name, "原价": old_price, "新价": new_price,
+                        "配合比价": mp["材料单价"], "模式": mode})
+        c.price = new_price
+    return {"规则": "按配合比换标号", "参数": new_grade,
+            "配合比明细": mp["明细"], "替换": changed, "缺失": []}
+
+
+def verify_mix() -> int:
+    """校验：配合比算出的单价 vs 资源库同标号价，量级是否一致。"""
+    grades = ["C20", "C25", "C30", "C35"]
+    print("=== 配合比 vs 资源库（同标号）===")
+    for g in grades:
+        mp = mix_price(g)
+        base = _family_base_price("混凝土", g)
+        if mp and base:
+            diff = (mp["材料单价"] - base) / base * 100
+            print("   %-4s 配合比 %7.2f｜资源库 %7.2f｜差 %+.1f%%" % (g, mp["材料单价"], base, diff))
+        else:
+            print("   %-4s 数据缺失（配合比 %s / 资源库 %s）" % (g, bool(mp), base))
+    return 0
