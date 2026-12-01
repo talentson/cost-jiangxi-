@@ -443,3 +443,39 @@ def api_export(pid: str, sheets: str = ""):
         return {"path": service.export(pid, sel)}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+# ---------------------------------------------------------------- 造价引擎（多专业 / 单专业）
+
+def _load_tool(fname: str, name: str):
+    import importlib.util as _iu
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "tools", "engine", fname)
+    spec = _iu.spec_from_file_location(name, path)
+    mod = _iu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@app.get("/api/cost/majors")
+def api_cost_majors():
+    """可选专业与其费率汇总（前端下拉用）。"""
+    fe = _load_tool("fee_engine.py", "fee_engine")
+    out = []
+    for m in fe.MAJORS:
+        r = fe.load_rates(m)
+        out.append({"专业": m,
+                    "规费": round(sum(x["费率"] for x in r.get("规费", [])), 2),
+                    "管理费": round(sum(x["费率"] for x in r.get("企业管理费", [])), 2),
+                    "利润": round(sum(x["费率"] for x in r.get("利润", [])), 2),
+                    "总价措施": round(sum(x["费率"] for x in r.get("总价措施费", [])), 2)})
+    return {"专业": out}
+
+
+@app.post("/api/cost/compute")
+async def api_cost_compute(payload: dict):
+    """算造价：payload 结构同 project.json（单位工程[] 多专业 / 专业 单专业）。"""
+    mod = _load_tool("cost_cli.py", "cost_cli")
+    try:
+        return mod.run(payload)
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="造价计算失败：%s" % e) from e

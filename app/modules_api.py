@@ -870,3 +870,41 @@ def mod_suggest(pid: str, code: str = "", k: int = 5, edition: str = ""):
         return service.suggest(pid, code, k=k, edition=edition)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+# ---------------------------------------------------------------- 造价引擎（多专业 / 单专业）
+
+@router.post("/cost/compute")
+def mod_cost_compute(payload: dict):
+    """按 project.json 结构算造价：支持「单位工程[]」多专业或「专业」单专业。"""
+    import importlib.util as _iu
+    import os as _os
+    here = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    path = _os.path.join(here, "tools", "engine", "cost_cli.py")
+    spec = _iu.spec_from_file_location("cost_cli", path)
+    mod = _iu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    try:
+        return mod.run(payload)
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="造价计算失败：%s" % e) from e
+
+
+@router.get("/cost/majors")
+def mod_cost_majors():
+    """可用的取费专业与其费率汇总（供前端下拉）。"""
+    import importlib.util as _iu
+    import os as _os
+    here = _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__)))
+    spec = _iu.spec_from_file_location(
+        "fee_engine", _os.path.join(here, "tools", "engine", "fee_engine.py"))
+    fe = _iu.module_from_spec(spec)
+    spec.loader.exec_module(fe)
+    out = []
+    for m in fe.MAJORS:
+        r = fe.load_rates(m)
+        out.append({"专业": m,
+                    "规费": round(sum(x["费率"] for x in r.get("规费", [])), 2),
+                    "管理费": round(sum(x["费率"] for x in r.get("企业管理费", [])), 2),
+                    "利润": round(sum(x["费率"] for x in r.get("利润", [])), 2),
+                    "总价措施": round(sum(x["费率"] for x in r.get("总价措施费", [])), 2)})
+    return {"专业": out}

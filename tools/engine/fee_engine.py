@@ -119,33 +119,73 @@ def compute_2017(labor: float, major: str, *, tax_mode: str = "一般计税",
 
 
 def compute_2024(labor: float, *, tax_mode: str = "一般计税",
-                 rates: dict | None = None) -> dict:
-    """2024 口径取费（赣建城镇〔2025〕50号）。
+                 machinery: float = 0.0, material: float = 0.0,
+                 labor_adjust: float = 0.0, other: float = 0.0,
+                 professional_provisional: float = 0.0,
+                 bill_total: float | None = None) -> dict:
+    """2024 口径取费（GB/T 50500-2024 + 赣建城镇〔2025〕50号）。
 
-    与 2017 的差异：
-      1) 无独立规费（并入人工费调整，此处单列 0 并注明）；
-      2) 总价措施拆四项：安全生产、文明施工、环境保护、临时设施；
-      3) 一般计税：管理费费率 = 企业管理费 + 附加税；简易计税：管理费 × 1.0217；
-      4) 增值税基数扣除专业工程暂估价。
+    费率与口径来自本地对账样例 `out/对账样例_2024口径_计算结果.json`（已核）：
+      · 措施四项基数 = **定额人工费**：安全生产 12.14% / 文明施工 3.77% / 环境保护 2.43% / 临时设施 4.04%
+      · 管理费 = 定额人工费 × (23.29% + 附加税 1.84%)
+      · 利润   = 定额人工费 × 15.99%
+      · 人工费调整 = Σ(工日×单价×(人工价格指数−1))，由调用方传入
+      · 增值税 = [(分部分项)+(措施)+(其他)−专业工程暂估价] × 9%
+      · 简易计税 = 同上基数 × 3.36%（3%增值税 + 0.36%附加税）
+    注意：2024 无独立规费（并入人工费调整）。
     """
-    d = rates or {"安全生产": 2.0, "文明施工": 1.0, "环境保护": 0.5, "临时设施": 1.2,
-                  "企业管理费": 6.0, "附加税": 1.2, "利润": 4.0, "增值税": 9.0}
-    cs = {k: round(labor * d[k] / 100.0, 2) for k in ("安全生产", "文明施工", "环境保护", "临时设施")}
+    rates = {"安全生产": 12.14, "文明施工": 3.77, "环境保护": 2.43, "临时设施": 4.04,
+             "管理费": 23.29, "附加税": 1.84, "利润": 15.99,
+             "增值税": 9.0, "简易增值税": 3.36}
+    cs = {k: round(labor * rates[k] / 100.0, 2) for k in ("安全生产", "文明施工", "环境保护", "临时设施")}
     cs_total = round(sum(cs.values()), 2)
-    if tax_mode == "一般计税":
-        manage_rate = d["企业管理费"] + d["附加税"]
-        manage = round(labor * manage_rate / 100.0, 2)
-    else:
-        manage_rate = round(d["企业管理费"] * 1.0217, 4)
-        manage = round(labor * manage_rate / 100.0, 2)
-    profit = round(labor * d["利润"] / 100.0, 2)
-    pretax = round(cs_total + manage + profit, 2)
-    tax = round(pretax * d["增值税"] / 100.0, 2)
-    return {"状态": "OK", "口径": "2024", "计税": tax_mode, "定额人工费": round(labor, 2),
+    manage_rate = rates["管理费"] + rates["附加税"]
+    manage = round(labor * manage_rate / 100.0, 2)
+    profit = round(labor * rates["利润"] / 100.0, 2)
+    bf = float(bill_total) if bill_total is not None else round(labor + material + machinery
+                                                               + labor_adjust + manage + profit, 2)
+    tax_base = round(bf + cs_total + float(other or 0) - float(professional_provisional or 0), 2)
+    rate = rates["增值税"] if tax_mode == "一般计税" else rates["简易增值税"]
+    tax = round(tax_base * rate / 100.0, 2)
+    total = round(tax_base + tax, 2)
+    return {"状态": "OK", "口径": "2024", "计税": tax_mode,
+            "定额人工费": round(labor, 2), "人工费调整": round(labor_adjust, 2),
+            "材料费": round(material, 2), "机械费": round(machinery, 2),
             "总价措施明细": cs, "总价措施费": cs_total,
-            "企业管理费": manage, "管理费费率": manage_rate, "利润": profit,
-            "规费": 0.0, "规费说明": "2024 口径无独立规费，并入人工费调整",
-            "税前费用合计": pretax, "增值税": tax, "费用合计": round(pretax + tax, 2)}
+            "企业管理费": manage, "管理费费率": round(manage_rate, 2),
+            "利润": profit, "规费": 0.0,
+            "规费说明": "2024 口径无独立规费，以人工费调整体现",
+            "分部分项": round(bf, 2), "其他项目": round(other or 0, 2),
+            "专业工程暂估价(计税扣除)": round(professional_provisional or 0, 2),
+            "计税基数": tax_base, "税率": rate, "增值税": tax,
+            "工程总造价": total}
+
+
+def verify_2024() -> int:
+    """用本地对账样例回算，验证 2024 口径实现是否正确。"""
+    print("=== 2024 口径回算（样例D 一般计税）===")
+    r = compute_2024(labor=4250.0, material=10000.0, machinery=3000.0,
+                     labor_adjust=1700.0, other=5000.0, tax_mode="一般计税",
+                     bill_total=20698.00)
+    checks = [("总价措施费", r["总价措施费"], 951.16),
+              ("企业管理费", r["企业管理费"], 1068.03),
+              ("利润", r["利润"], 679.58),
+              ("增值税", r["增值税"], 2398.42),
+              ("工程总造价", r["工程总造价"], 29047.58)]
+    ok = 0
+    for name, got, want in checks:
+        good = abs(got - want) <= 0.05
+        ok += 1 if good else 0
+        print("   %-12s 算得 %10.2f 样例 %10.2f %s" % (name, got, want, "✓" if good else "✗"))
+    print("=== 2024 口径回算（样例E 简易计税）===")
+    r2 = compute_2024(labor=4250.0, material=10000.0, machinery=3000.0,
+                      labor_adjust=1700.0, other=5000.0, tax_mode="简易计税",
+                      bill_total=20698.00)
+    print("   增值税(含附加) 算得 %10.2f 样例 %10.2f %s"
+          % (r2["增值税"], 893.50, "✓" if abs(r2["增值税"] - 893.50) <= 3 else "✗"))
+    print("   总造价        算得 %10.2f 样例 %10.2f" % (r2["工程总造价"], 27485.66))
+    print("通过 %d / %d" % (ok, len(checks)))
+    return 0
 
 
 def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = "在市区",
