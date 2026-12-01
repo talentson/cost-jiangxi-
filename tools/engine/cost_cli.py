@@ -32,11 +32,16 @@ def run(project: dict) -> dict:
     # 多单位工程 → 分专业取费
     if project.get("单位工程"):
         units = project["单位工程"]
-        rates = project.get("费率", {})
+        # 费率可取「费率」子对象，也支持顶层「计税」「税率」「地区」直接写
+        rates = dict(project.get("费率") or {})
+        for k_src, k_dst in (("计税", "计税"), ("税率", "税率"), ("地区", "地区")):
+            if project.get(k_src) is not None and k_dst not in rates:
+                rates[k_dst] = project[k_src]
         res = fee.compute_multi(units, tax_mode=rates.get("计税", "一般计税"),
                                 region=rates.get("地区", "在市区"),
                                 other=float(project.get("其他项目合计", 0) or 0),
-                                tax_rate_override=rates.get("税率"))
+                                tax_rate_override=rates.get("税率"),
+                                other_items=project.get("其他项目"))
         down = float(project.get("下浮率", 0) or 0)
         res["下浮率%"] = down
         res["下浮后总造价"] = round(res["费用合计"] * (1 - down / 100.0), 2)

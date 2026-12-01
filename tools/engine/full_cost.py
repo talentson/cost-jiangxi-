@@ -26,6 +26,7 @@ asm = _load("asm", "assemble.py")
 fee = _load("fee", "fee_engine.py")
 ms1 = _load("ms1", "measure.py")
 ms2 = _load("ms2", "measure2.py")
+oit = _load("oit", "other_items.py")
 calc = _load("calc", "20_calc.py")
 
 
@@ -56,7 +57,18 @@ def build(project: dict, rates: dict | None = None) -> dict:
     m2_total = float(m2.get("合计") or 0)
     # 取费：优先走费率表（基数感知），未给专业时退回按传入费率
     base = fbfx_total + m1_total + m2_total
-    other = sum(float(o.get("amount") or 0) for o in project.get("其他项目", []))
+    # 其他项目：支持分类结构（暂列/暂估/计日工/总包服务费），也兼容旧的 {name,amount}
+    raw_other = project.get("其他项目", [])
+    if raw_other and isinstance(raw_other[0], dict) and ("类别" in raw_other[0]
+                                                          or "基数" in raw_other[0]):
+        oi = oit.build(raw_other)
+        other = oi["合计"]
+        other_detail = oi
+    else:
+        other = sum(float(o.get("amount") or 0) for o in raw_other)
+        other_detail = {"明细": [{"类别": "其他", "名称": o.get("name"), "金额": o.get("amount")}
+                                 for o in raw_other], "合计": other,
+                        "参与计税部分": other, "计税时扣除": 0.0}
     major = project.get("专业", "")
     if major and r.get("用费率表", True):
         # 定额人工费 / 机械费：从清单明细里取（assemble 已返回）
@@ -67,7 +79,20 @@ def build(project: dict, rates: dict | None = None) -> dict:
         mach = sum(float(x.get("机械费") or 0) * float(x.get("定额量") or 0)
                    for x in lines if x.get("状态") == "OK")
         fe = fee.compute_2017(labor, major, tax_mode=r.get("计税", "一般计税"),
-                              machinery=mach, other=base + other)
+                              machinery=mach, other=base + other,
+                              tax_rate_override=r.get("税率"))
+        # 专业工程暂估价在计税费率表路径下也要从计税基数扣除
+        _ded = float((other_detail or {}).get("计税时扣除") or 0)
+        if _ded:
+            # 语义区分：税前工程造价保持全额，另设计税基数（扣除专业工程暂估价）
+            fe["税前工程造价"] = round(fe.get("税前工程造价", 0), 2)
+            _base2 = round(float(fe["税前工程造价"]) - _ded, 2)
+            fe["计税基数"] = _base2
+            fe["计税扣除"] = _ded
+            _rate = float(fe.get("税率") or (9.0 if r.get("计税", "一般计税") == "一般计税" else 3.36))
+            fe["税金及附加"] = round(_base2 * _rate / 100.0, 2)
+            # 总造价 = 税前全额 + 税金（专业暂估价含在造价内，只是不进计税基数）
+            fe["费用合计"] = round(float(fe["税前工程造价"]) + fe["税金及附加"], 2)
         manage = fe.get("企业管理费", 0.0)
         profit = fe.get("利润", 0.0)
         total_cs = fe.get("总价措施费", 0.0)
@@ -83,7 +108,12 @@ def build(project: dict, rates: dict | None = None) -> dict:
                                  + float(r.get("其他措施", 0))) / 100.0, 2)
         gf = round(base * float(r.get("规费", 0)) / 100.0, 2)
         pretax = round(base + other + manage + profit + total_cs + gf, 2)
-        tax = round(pretax * float(r.get("税金", 9)) / 100.0, 2)
+        # 计税基数扣除专业工程暂估价（GB 50500-2024 口径）
+        deduct = float((other_detail or {}).get("计税时扣除") or 0)
+        tax_base = round(pretax - deduct, 2)
+        tax = round(tax_base * float(r.get("税金", 9)) / 100.0, 2)
+        r["_计税基数"] = tax_base
+        r["_计税扣除"] = deduct
         total = round(pretax + tax, 2)
         rate_src = "传入费率"
     # 下浮（中标下浮率）：只作用于总造价，且留痕
@@ -97,6 +127,7 @@ def build(project: dict, rates: dict | None = None) -> dict:
         "其他项目": round(other, 2),
         "管理费": manage, "利润": profit, "总价措施": total_cs, "规费": gf,
         "税前造价": pretax, "税金": tax, "工程总造价": total,
+        "其他项目明细": other_detail,
         "清单明细": lines, "措施一明细": m1, "措施二明细": m2,
         "费率": r, "取费来源": rate_src,
     }

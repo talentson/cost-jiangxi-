@@ -529,6 +529,13 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
   </div>
   <div id="qOut" class="k" style="margin-top:8px"></div>
 </div>
+<div class="card">
+  <b>其他项目费</b> <span class="k">暂列金额只计税不参与取费；专业工程暂估价计税时扣除；材料暂估价进综合单价</span>
+  <table id="otb" style="margin-top:8px"><thead><tr><th style="width:18%">类别</th><th>名称</th>
+  <th class="num">金额</th><th class="num">基数</th><th class="num">费率%</th><th></th></tr></thead><tbody></tbody></table>
+  <div style="margin-top:8px"><button class="ghost" onclick="addOther()">+ 增加一项</button>
+  <span class="k" id="ohint"></span></div>
+</div>
 <div class="card" id="bills" style="display:none">
   <b>清单级组价</b> <span class="k" id="bhint"></span>
   <table id="btb" style="margin-top:8px"><thead><tr><th>编码</th><th>名称</th><th>单位</th>
@@ -551,6 +558,7 @@ fetch('/api/cost/majors').then(r=>r.json()).then(d=>{
   MAJORS=d['专业']||[];
   document.getElementById('hint').textContent='专业 '+MAJORS.length+' 个';
   addRow(); addRow();
+  if(typeof addOther==='function') addOther('暂列金额','不可预见费',0);
 });
 function addRow(name, major){
   const tb=document.querySelector('#tb tbody');
@@ -613,6 +621,27 @@ function expCost(){
    .then(r=>r.json()).then(d=>{
      if(d['状态']==='OK') alert('已导出：'+d['路径']); else alert('导出失败：'+(d['detail']||''));
    }).catch(e=>alert('导出失败：'+e));
+}
+const OTHERS=['暂列金额','材料暂估价','专业工程暂估价','计日工','总承包服务费','其他'];
+function addOther(kind,name,amt,base,rate){
+  const tb=document.querySelector('#otb tbody');
+  const tr=document.createElement('tr');
+  tr.innerHTML='<td><select>'+OTHERS.map(k=>'<option '+(k===kind?'selected':'')+'>'+k+'</option>').join('')+'</select></td>'+
+   '<td><input value="'+(name||'')+'"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="'+(amt||0)+'"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="'+(base||0)+'"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="'+(rate||0)+'"></td>'+
+   '<td><button class="ghost" onclick="this.closest(\'tr\').remove()">×</button></td>';
+  tb.appendChild(tr);
+}
+function otherItems(){
+  return [...document.querySelectorAll('#otb tbody tr')].map(tr=>{
+    const q=tr.querySelectorAll('input'), k=tr.querySelector('select').value;
+    const amt=+q[1].value||0, base=+q[2].value||0, rate=+q[3].value||0;
+    const o={类别:k, 名称:q[0].value||k};
+    if(base&&rate){ o.基数=base; o.费率=rate; } else { o.金额=amt; }
+    return o;
+  });
 }
 function calcQty(){
   const body={清单式:document.getElementById('qBill').value,
@@ -719,7 +748,8 @@ function rows(){
 function f(x){ return (x==null?'-':(+x).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})); }
 function calc(){
   const body={标准:document.getElementById('std').value, 计税:document.getElementById('tax').value,
-    下浮率:+document.getElementById('down').value||0, 单位工程:rows()};
+    下浮率:+document.getElementById('down').value||0, 单位工程:rows(),
+    其他项目:typeof otherItems==='function'?otherItems():[]};
   const rr=document.getElementById('rate').value;
   if(rr) body.税率=+rr;
   fetch('/api/cost/compute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -728,8 +758,9 @@ function calc(){
      let h='<div class="big">工程总造价 '+f(d['费用合计']||d['工程总造价'])+' 元</div>';
      if(d['下浮后总造价']!=null) h+='<div class="k">下浮 '+(d['下浮率%']||0)+'% 后 '+f(d['下浮后总造价'])+' 元</div>';
      h+='<table style="margin-top:10px"><tbody>';
-     [['分部分项','分部分项'],['总价措施费','总价措施费'],['企业管理费','企业管理费'],['利润','利润'],
-      ['规费','规费'],['税前工程造价','税前工程造价'],['税金','税金']].forEach(([k,kk])=>{
+     [['分部分项','分部分项'],['总价措施费','总价措施费'],['其他项目','其他项目'],
+      ['企业管理费','企业管理费'],['利润','利润'],['规费','规费'],
+      ['计税扣除(专业暂估)','计税扣除'],['税前工程造价','税前工程造价'],['税金','税金']].forEach(([k,kk])=>{
         if(d[kk]!=null) h+='<tr><td class="k">'+k+'</td><td class="num">'+f(d[kk])+'</td></tr>';
       });
      h+='</tbody></table>';
@@ -776,6 +807,23 @@ async def api_cost_bill(payload: dict):
         return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
+
+
+@app.get("/api/cost/other-kinds")
+def api_other_kinds():
+    """其他项目费可选类别与计税口径。"""
+    mod = _load_tool("other_items.py", "other_items")
+    return {"类别": list(mod.KINDS), "口径": mod.build([])["说明"]}
+
+
+@app.post("/api/cost/material-source")
+async def api_material_source(payload: dict):
+    """材料价格来源判定：定额价/信息价/主材认价/甲供/甲指定乙购。"""
+    mod = _load_tool("material_source.py", "material_source")
+    try:
+        return mod.summarize(payload.get("材料") or [])
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="材料来源判定失败：%s" % e) from e
 
 
 @app.get("/api/cost/units")
