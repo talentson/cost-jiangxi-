@@ -159,11 +159,28 @@ def main() -> int:
     con.execute("DROP TABLE IF EXISTS quota_mix")
     con.execute("""CREATE TABLE quota_mix(
         页 INT, 标号 TEXT, 基价 REAL, 材料 TEXT, 单位 TEXT, 单价 REAL, 用量 REAL)""")
+    # 只入库「自校验通过」的组（材料行 3~8 行、Σ单价×用量 与基价差 ≤2%）
     rows = []
+    kept = 0
     for r in records:
+        per = collections.defaultdict(float)
         for m in r["材料"]:
-            rows.append((r["页"], m["标号"], max(r["基价"]) if r["基价"] else 0,
+            per[m["标号"]] += m["单价"] * m["用量"]
+        okg = True
+        base_map = {}
+        for j, g in enumerate(r["标号"]):
+            t = r["基价"][j] if j < len(r["基价"]) else 0
+            base_map[g] = t
+            if t > 0 and abs(per.get(g, 0) - t) > 0.02 * t:
+                okg = False
+        nmat = len({(m["材料"]) for m in r["材料"]})
+        if not okg or not (2 <= nmat <= 8):
+            continue
+        kept += 1
+        for m in r["材料"]:
+            rows.append((r["页"], m["标号"], base_map.get(m["标号"], 0),
                          m["材料"], m["单位"], m["单价"], m["用量"]))
+    print("可信组 %d / %d" % (kept, len(records)))
     con.executemany("INSERT INTO quota_mix VALUES (?,?,?,?,?,?,?)", rows)
     con.commit()
     con.close()

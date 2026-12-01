@@ -1,0 +1,109 @@
+# -*- coding: utf-8 -*-
+"""组价装配：清单项 + 定额 + 换算选项 → 综合单价（统一入口）。
+
+流程：
+  1. 清单量 → 定额量（单位系数换算，convert.to_quota_qty）
+  2. 装载消耗量（quota2017_calc.load_norm）
+  3. 依次应用换算（swap / formwork）
+  4. 算三费与综合单价
+  5. 返回每一步的可读说明（供报表引用依据）
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name: str, fname: str):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, fname))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+q17 = _load("q17", "quota2017_calc.py")
+cv = _load("cv", "convert.py")
+sw = _load("sw", "swap.py")
+fw = _load("fw", "formwork.py")
+
+
+def assemble(bill: dict, quota_code: str, *, book: str = "2017",
+             swaps: list | None = None, rate_manage: float = 0.0,
+             rate_profit: float = 0.0) -> dict:
+    """清单项组价。bill={"名称","单位","工程量"}；swaps=[{"规则":"混凝土换等级","参数":"C30"},…]"""
+    steps = []
+    # 1) 单位换算
+    qunit = cv.quota_unit_of(quota_code, book=book)
+    conv = cv.to_quota_qty(bill.get("工程量", 0), bill.get("单位", ""), qunit)
+    if conv["定额量"] is None:
+        return {"状态": "无法换算", "说明": conv["说明"], "步骤": steps}
+    steps.append({"step": "单位换算", "detail": conv["说明"], "定额量": conv["定额量"]})
+
+    # 2) 装载消耗量
+    item = q17.load_norm(quota_code, qty=conv["定额量"], book=book)
+    if not item:
+        return {"状态": "无消耗量", "说明": "子目 %s 在 %s 库中无消耗量" % (quota_code, book),
+                "步骤": steps}
+    base0 = item.cost()
+    steps.append({"step": "装载定额", "detail": "%s %s（%s）"
+                  % (item.code, item.name, item.unit), "基价": base0["定额基价"]})
+
+    # 3) 换算
+    applied = []
+    for s in (swaps or []):
+        rule = s.get("规则", "")
+        try:
+            if rule == "混凝土换等级":
+                r = sw.concrete_grade(item, s["参数"])
+            elif rule == "砂浆换标号":
+                r = sw.mortar_grade(item, s["参数"])
+            elif rule == "预拌改现拌":
+                r = sw.to_site_mixed(item)
+            elif rule == "草袋改薄膜":
+                r = sw.curing_swap(item, to_film=True)
+            elif rule == "按配合比换标号":
+                r = sw.concrete_grade_by_mix(item, s["参数"])
+            else:
+                applied.append({"规则": rule, "结果": "未实现"})
+                continue
+            applied.append({"规则": rule, "参数": s.get("参数", ""),
+                            "替换数": len(r.get("替换", [])),
+                            "缺失": r.get("缺失", [])})
+        except Exception as e:                      # noqa: BLE001
+            applied.append({"规则": rule, "结果": "异常：%s" % e})
+    steps.append({"step": "换算", "detail": applied})
+
+    # 4) 算价
+    c = item.cost()
+    total_quota = item.total                      # 定额量 × 基价
+    manage = round(float(total_quota) * rate_manage / 100.0, 2)
+    profit = round(float(total_quota) * rate_profit / 100.0, 2)
+    unit_price = round((float(total_quota) + manage + profit) / max(bill.get("工程量", 0) or 1, 1e-9), 2)
+    steps.append({"step": "计价", "detail": "合价 %.2f + 管理费 %.2f + 利润 %.2f" %
+                  (total_quota, manage, profit), "综合单价": unit_price})
+
+    return {"状态": "OK", "清单": bill.get("名称", ""), "定额编号": quota_code,
+            "定额量": conv["定额量"], "基价": c["定额基价"],
+            "人工费": c["人工费"], "材料费": c["材料费"], "机械费": c["机械费"],
+            "合价": round(float(total_quota), 2), "管理费": manage, "利润": profit,
+            "综合单价": unit_price, "换算": applied, "步骤": steps}
+
+
+def demo() -> int:
+    bill = {"名称": "现浇混凝土矩形梁", "单位": "m3", "工程量": 12.5}
+    r = assemble(bill, "3-3-23", book="2017",
+                 swaps=[{"规则": "混凝土换等级", "参数": "C30"}],
+                 rate_manage=8.0, rate_profit=5.0)
+    for k in ("状态", "定额编号", "定额量", "基价", "合价", "综合单价"):
+        print("  %-8s %s" % (k, r.get(k)))
+    for s in r.get("步骤", []):
+        print("   - %-8s %s" % (s["step"], str(s["detail"])[:90]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(demo())
