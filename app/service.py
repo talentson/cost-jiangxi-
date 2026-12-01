@@ -300,8 +300,8 @@ def health() -> dict:
         name_real = 0
         try:
             import re as _re3
-            BAD = ("工作内容", "额编", "定额编", "元）", "元)", "公称直径", "截面", "以内",
-                   "管外径", "项目名称", "计量单位", "单价", "合价", "序号", "说明", "其中", "价差")
+            BAD = ("工作内容", "额编", "定额编", "元）", "元)", "项目名称", "计量单位",
+                   "单价", "合价", "序号", "说明", "其中", "价差")
             for (nm,) in con.execute("SELECT 名称 FROM quota_2017_full"):
                 t = (nm or "").strip()
                 if len(t) < 4 or any(k in t for k in BAD):

@@ -11,8 +11,8 @@ ROOT = os.environ.get(
     "PRICING_ROOT",
     os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "out"))
 DB = os.path.join(ROOT, "sjms_quota.sqlite")
-BAD_KW = ("工作内容", "额编", "定额编", "元）", "元)", "公称直径", "截面", "以内", "管外径",
-          "项目名称", "计量单位", "单价", "合价", "序号", "说明", "其中", "价差")
+BAD_KW = ("工作内容", "额编", "定额编", "元）", "元)", "项目名称", "计量单位",
+          "单价", "合价", "序号", "说明", "其中", "价差")
 SPEC = re.compile(r"^[0-9A-Za-z×xX*.\-/（）()\s]+$")
 
 
