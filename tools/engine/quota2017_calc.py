@@ -31,14 +31,21 @@ def load_norm(code: str, qty: float = 1.0, *, book: str = "", price_overrides: d
     """按「册 + 子目编号」装载 NormItem（同号在不同册含义不同，必须限定册）。"""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
-        sql = ("SELECT 子目名称, 子目单位, 人材机名称, 人材机单位, 单价, 消耗量, 类别 "
-               "FROM quota_consum_full WHERE 子目编号=?")
-        args = [code]
+        # 先锁定唯一册：同编号可能同时存在于多册，SUM 会把它们混算（3-3-23 曾因此 5119.65 vs 正确 3607.18）
+        bsql = "SELECT DISTINCT 册 FROM quota_consum_full WHERE 子目编号=?"
+        bargs = [code]
         if book:
-            sql += " AND 册 LIKE ?"
-            args.append("%" + book + "%")
-        sql += " ORDER BY CAST(类别 AS INTEGER)"
-        rows = con.execute(sql, args).fetchall()
+            bsql += " AND 册 LIKE ?"
+            bargs.append("%" + book + "%")
+        bsql += " ORDER BY 册"
+        books = [r[0] for r in con.execute(bsql, bargs)]
+        if not books:
+            return None
+        use_book = books[0]
+        rows = con.execute(
+            "SELECT 子目名称, 子目单位, 人材机名称, 人材机单位, 单价, 消耗量, 类别 "
+            "FROM quota_consum_full WHERE 子目编号=? AND 册=? ORDER BY CAST(类别 AS INTEGER)",
+            (code, use_book)).fetchall()
     finally:
         con.close()
     if not rows:
@@ -60,7 +67,8 @@ def load_norm(code: str, qty: float = 1.0, *, book: str = "", price_overrides: d
     return calc.NormItem(code=code, name=name, unit=unit or "", qty=qty, consumptions=cons)
 
 
-BOOK_MAP = {"房建": "房屋建筑%2017", "市政": "市政%2017", "安装": "通用安装%2017"}
+BOOK_MAP = {"房建": "房屋建筑%消耗量定额%2017", "市政": "市政工程消耗量%2017",
+            "安装": "通用安装工程消耗量%2017"}
 
 
 KIND_PREFIX = {"A": "人工", "B": "材料", "C": "机械"}
@@ -95,7 +103,27 @@ def load_norm_legacy(code: str, qty: float = 1.0, *, db: str = DB) -> "calc.Norm
 
 
 def load_norm_any(code: str, qty: float = 1.0, *, book: str = "", db: str = DB):
-    """统一装载：用 quota_index_merged 判定来源后定向加载（避免每次盲试两套库）。"""
+    """统一装载：用 quota_index_merged 判定来源后定向加载（避免每次盲试两套库）。
+
+    编号可带专业前缀（FJ17- / SZ17- / AZ17- / ZS05- …），带前缀时精确定位到册；
+    不带前缀时按 book 或优先 2017 处理。
+    """
+    import importlib.util as _iu
+    import os as _os
+    _here = _os.path.dirname(_os.path.abspath(__file__))
+    try:
+        _sp = _iu.spec_from_file_location("qp", _os.path.join(_here, "quota_prefix.py"))
+        qp = _iu.module_from_spec(_sp)
+        _sp.loader.exec_module(qp)
+        prefix, raw = qp.split(code)
+    except Exception:                                        # noqa: BLE001
+        prefix, raw = "", code
+    if prefix:
+        info = qp.resolve(code, db=db)
+        if info.get("状态") != "OK":
+            return None
+        code = info["编号"]
+        book = info["册"]
     src = None
     try:
         con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
