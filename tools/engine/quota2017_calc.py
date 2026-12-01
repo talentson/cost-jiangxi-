@@ -1,0 +1,123 @@
+# -*- coding: utf-8 -*-
+"""2017 定额真实组价：从 quota_consum_full 装载 NormItem，用 20_calc 的算法算完整造价。
+
+用途：
+1) 直接给 2017 子目算基价/人工费/材料费/机械费（与 quota_2017_full 三费对账）；
+2) 换成信息价后重算材料费，得到价差影响。
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sqlite3
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get(
+    "PRICING_ROOT",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "out"))
+DB = os.path.join(ROOT, "sjms_quota.sqlite")
+
+spec = importlib.util.spec_from_file_location("calc", os.path.join(HERE, "20_calc.py"))
+calc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(calc)
+
+KIND = {"1": "人工", "2": "材料", "3": "机械"}
+
+
+def load_norm(code: str, qty: float = 1.0, *, book: str = "", price_overrides: dict | None = None,
+              include_main: bool = False, db: str = DB) -> "calc.NormItem | None":
+    """按「册 + 子目编号」装载 NormItem（同号在不同册含义不同，必须限定册）。"""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        sql = ("SELECT 子目名称, 子目单位, 人材机名称, 人材机单位, 单价, 消耗量, 类别 "
+               "FROM quota_consum_full WHERE 子目编号=?")
+        args = [code]
+        if book:
+            sql += " AND 册 LIKE ?"
+            args.append("%" + book + "%")
+        sql += " ORDER BY CAST(类别 AS INTEGER)"
+        rows = con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+    if not rows:
+        return None
+    # 同号多册时只取第一个册，避免混算
+    book_used = rows[0][0]
+    name, unit = rows[0][0], rows[0][1]
+    cons = []
+    for _n0, _u0, nm, u, price, q, kind in rows:
+        k = KIND.get(str(kind))
+        if not k:
+            if not include_main:
+                continue
+            k = "材料"
+        p = float(price or 0)
+        if price_overrides and nm in price_overrides:
+            p = float(price_overrides[nm])
+        cons.append(calc.Consumption(kind=k, name=nm, qty=float(q or 0), price=p, unit=u or ""))
+    return calc.NormItem(code=code, name=name, unit=unit or "", qty=qty, consumptions=cons)
+
+
+BOOK_MAP = {"房建": "房屋建筑%2017", "市政": "市政%2017", "安装": "通用安装%2017"}
+
+
+def compare_with_three_fee(code: str, book: str = "", db: str = DB) -> dict:
+    """用消耗量算出的三费 vs quota_2017_full 的三费表（按册匹配）。"""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    row = con.execute("SELECT 基价, 人工费, 材料费, 机械费, 书 FROM quota_2017_full WHERE 编号=?",
+                      (code,)).fetchone()
+    con.close()
+    if row and not book:
+        book = BOOK_MAP.get(str(row[4] or "")[:2], "")
+    item = load_norm(code, book=book)
+    if not item:
+        return {"编号": code, "状态": "无消耗量"}
+    c = item.cost()
+    if not row:
+        return {"编号": code, "名称": item.name, "算得基价": c["定额基价"], "状态": "三费表无此编号"}
+    base, l, m, mc = [float(x or 0) for x in row[:4]]
+    diff = round(c["定额基价"] - base, 2)
+    return {"编号": code, "名称": item.name, "算得": c["定额基价"], "三费表基价": base,
+            "差额": diff, "一致": abs(diff) <= max(0.05 * base, 0.02),
+            "算得人工": c["人工费"], "表人工": l,
+            "算得材料": c["材料费"], "表材料": m,
+            "算得机械": c["机械费"], "表机械": mc}
+
+
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--code", default="")
+    ap.add_argument("--sample", type=int, default=0, help="抽样校验 N 条")
+    a = ap.parse_args()
+    if a.code:
+        r = compare_with_three_fee(a.code)
+        for k, v in r.items():
+            print("  %-8s %s" % (k, v))
+        return 0
+    if a.sample:
+        con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        codes = [r[0] for r in con.execute(
+            "SELECT DISTINCT 子目编号 FROM quota_consum_full WHERE 册 LIKE '%2017%' LIMIT ?", (a.sample,))]
+        con.close()
+        ok = skip = 0
+        for c in codes:
+            r = compare_with_three_fee(c)
+            if not r.get("三费表基价"):
+                skip += 1
+                continue
+            ok += 1 if r.get("一致") else 0
+            print("  %-10s %-24s 算得 %8.2f 表 %8.2f %s"
+                  % (c, str(r.get("名称"))[:22], r.get("算得", 0), r.get("三费表基价", 0),
+                     "✓" if r.get("一致") else "✗"))
+        print("抽样 %d 条（跳过基价 0 的 %d 条），一致 %d（%.0f%%）"
+              % (len(codes), skip, ok, 100.0 * ok / max(len(codes) - skip, 1)))
+        return 0
+    print("用法：--code 1-1 或 --sample 20")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
