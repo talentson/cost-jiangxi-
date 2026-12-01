@@ -73,6 +73,13 @@ def unit_info(unit: str) -> dict:
     if m:
         return {"单位": u, "基本单位": m.group(2), "系数": float(m.group(1)),
                 "类型": "扩大单位"}
+    # 复合单位：「m3/根」「台·次」「系统/所」——斜杠/间隔号前是口径基准
+    if "/" in u or "·" in u:
+        base = re.split(r"[/·]", u)[0].strip()
+        return {"单位": u, "基本单位": base, "系数": 1.0,
+                "类型": "复合单位", "需换算系数": True,
+                "说明": "「%s」为二选一/组合单位，选计数口径时需给出「每 %s 对应多少 %s」"
+                        % (u, u.split("/")[-1] if "/" in u else u, base)}
     return {"单位": u, "基本单位": u, "系数": 1.0, "类型": "自然单位"}
 
 

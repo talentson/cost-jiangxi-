@@ -49,6 +49,18 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
         bill["工程量"] = ev["结果"]
         steps.append({"step": "清单量计算式", "detail": "%s = %g%s"
                       % (ev["计算式"], ev["结果"], (" #" + ev["备注"]) if ev["备注"] else "")})
+    # 清单单位与定额单位不同（如清单 m3/根、定额 m3）→ 用用户给的换算系数
+    bu, qu0 = bill.get("单位", ""), ""
+    factor = bill.get("清单单位换算系数")
+    if bu and "/" in str(bu) and factor:
+        bill = dict(bill)
+        # 「m3/根」是二选一单位：斜杠前是口径基准（m3），后是可选计数单位（根）
+        base = str(bu).split("/")[0].strip()
+        bill["单位"] = base
+        bill["工程量"] = float(bill.get("工程量", 0) or 0) * float(factor)
+        steps.append({"step": "清单单位换算", "detail": "%s → %s：%g × %g（每根体积）= %g %s"
+                      % (bu, base, float(bill.get("工程量", 0) or 0) / (float(factor) or 1),
+                         float(factor), float(bill.get("工程量", 0) or 0), base)})
     # 定额量计算式（给了就直接用，不再走单位换算）
     if bill.get("定额式计算式"):
         qe = _load("qe", "quantity_expr.py")
