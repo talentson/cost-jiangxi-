@@ -106,8 +106,26 @@ def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
             "score": cand[1]}, "模糊%.0f" % cand[1]
 
 
+def _resolve(code: str, book: str, db: str) -> tuple[str, str]:
+    """剥离专业前缀，返回 (原编号, 册名)；带前缀时册名精确。"""
+    import importlib.util as _iu
+    try:
+        sp = _iu.spec_from_file_location("qp", os.path.join(HERE, "quota_prefix.py"))
+        qp = _iu.module_from_spec(sp)
+        sp.loader.exec_module(qp)
+        prefix, raw = qp.split(code)
+        if prefix:
+            info = qp.resolve(code, db=db)
+            if info.get("状态") == "OK":
+                return info["编号"], info["册"]
+        return raw, book
+    except Exception:                                        # noqa: BLE001
+        return code, book
+
+
 def composition(code: str, book: str = "2017", db: str = DB) -> dict:
     """判断子目构成：纯人工 / 含材料 / 含机械 等。"""
+    code, book = _resolve(code, book, db)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         rows = con.execute(
@@ -133,17 +151,18 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     rows_all = []
     skipped_no_mat, skipped_pending, unit_bad = [], [], []
-    for code in codes:
-        comp = composition(code, book=book, db=db)
+    for _code0 in codes:
+        code, b2 = _resolve(_code0, book, db)
+        comp = composition(_code0, book=book, db=db)
         if not comp["可做材料价差"]:
             skipped_no_mat.append({"编号": code, "构成": comp["构成"],
                                    "原因": "无材料，不参与材料价差"})
             continue
-        q = float((qty_map or {}).get(code, 1.0))
+        q = float((qty_map or {}).get(_code0) or (qty_map or {}).get(code) or 1.0)
         rows = con.execute(
             "SELECT 人材机名称, 人材机单位, 单价, 消耗量 FROM quota_consum_full "
             "WHERE 子目编号=? AND 册 LIKE ? AND 类别='2'",
-            (code, "%" + book + "%")).fetchall()
+            (code, "%" + b2 + "%")).fetchall()
         # 同编号多册只取一册
         seen = set()
         for name, unit, base_price, use in rows:
@@ -153,7 +172,7 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
             seen.add(key)
             usage = float(use or 0) * q
             hit, how = _match(name, unit or "", ip, fz)
-            rec = {"子目编号": code, "材料": name, "单位": unit,
+            rec = {"子目编号": _code0, "材料": name, "单位": unit,
                    "定额基准价": round(float(base_price or 0), 4),
                    "用量": round(usage, 4), "信息价": None, "价差单价": None,
                    "价差金额": None, "期数": "", "状态": ""}

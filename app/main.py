@@ -511,6 +511,7 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
     <label>从工程导入 <select id="imp"><option value="">—</option></select></label>
     <button class="ghost" onclick="doImport()">导入</button>
     <label style="white-space:nowrap"><input type="checkbox" id="usip" style="width:auto"> 按信息价换钢价</label>
+    <label style="white-space:nowrap"><input type="checkbox" id="usdiff" style="width:auto"> 算材料价差</label>
     <button class="ghost" onclick="addRow()">+ 增加单位工程</button>
     <button onclick="calc()">计算</button>
   </div>
@@ -634,12 +635,17 @@ function calcBill(i){
   if(!quotas.length){ alert('该清单没有关联定额'); return; }
   fetch('/api/cost/bill',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({清单:{名称:b['名称'],单位:b['单位'],工程量:b['工程量']},定额:quotas,管理费率:8,利润率:5,
-      按信息价:document.getElementById('usip').checked})})
+      按信息价:document.getElementById('usip').checked,
+      算价差:document.getElementById('usdiff').checked})})
    .then(r=>r.json()).then(d=>{
      const o=document.getElementById('bout'); o.style.display='block';
      let h='<b>'+b['名称']+'</b> 清单量 '+(b['工程量']||0)+b['单位']+'<br>';
      h+='定额合价 <b>'+f(d['定额合价'])+'</b>｜综合单价 <b>'+f(d['综合单价'])+'</b>｜源表合价 '+f(b['合价'])+'<br>';
      if(d['换价材料数']) h+='<div class="k">已按信息价替换 '+d['换价材料数']+' 种钢材单价</div>';
+     if(d['材料价差']){ h+='<div class="k">材料价差 '+f(d['材料价差'])+'（只计税金）</div>';
+       if((d['价差明细']||[]).length){ h+='<table style="margin-top:6px"><thead><tr><th>材料</th><th class="num">基准价</th><th class="num">信息价</th><th class="num">价差</th><th>状态</th></tr></thead><tbody>';
+         d['价差明细'].forEach(x=>{ h+='<tr><td>'+x['材料']+'</td><td class="num">'+f(x['定额基准价'])+'</td><td class="num">'+f(x['信息价'])+'</td><td class="num">'+f(x['价差金额'])+'</td><td class="k">'+(x['状态']||'')+'</td></tr>'; });
+         h+='</tbody></table>'; } }
      if(d['工程总造价']!=null){ LAST=d; h+='<div style="margin-top:8px"><button class="ghost" onclick="expCost()">导出 Excel</button></div>'; }
      if((d['风险提示']||[]).length){
        h+='<div style="background:#fff3cd;border-radius:6px;padding:6px 8px;margin-top:6px">'+
@@ -700,7 +706,9 @@ async def api_cost_bill(payload: dict):
     payload = {"清单": {"名称","单位","工程量"}, "定额": [{"编号","book","系数","swaps"}]}
     """
     mod = _load_tool("assemble.py", "assemble")
-    bill = payload.get("清单") or {}
+    bill = dict(payload.get("清单") or {})
+    if payload.get("算价差"):
+        bill["算价差"] = True
     quotas = payload.get("定额") or []
     if not quotas:
         raise HTTPException(status_code=400, detail="至少给一条定额")

@@ -87,7 +87,7 @@ def load_bills(pid_or_path: str) -> tuple[str, list]:
 
 
 def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0,
-        with_info_price: bool = False) -> dict:
+        with_info_price: bool = False, with_diff: bool = False) -> dict:
     name, bills = load_bills(pid_or_path)
     if not bills:
         return {"状态": "无清单"}
@@ -114,7 +114,7 @@ def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0,
             for q in quotas:
                 q["swaps"] = [{"规则": "材料换价", "参数": overrides}]
         r = asm.assemble_multi({"名称": b.get("name"), "单位": b.get("unit"),
-                                "工程量": _num(b.get("qty"))}, quotas,
+                                "工程量": _num(b.get("qty")), "算价差": with_diff}, quotas,
                                rate_manage=manage, rate_profit=profit)
         src = _num(b.get("amount"))
         calc = r.get("定额合价") or 0
@@ -123,9 +123,12 @@ def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0,
                      "单位": b.get("unit"), "工程量": _num(b.get("qty")),
                      "源合价": src, "试算合价": calc, "综合单价": r.get("综合单价"),
                      "定额条数": len(quotas), "比值": ratio,
-                     "状态": r.get("状态")})
+                     "状态": r.get("状态"),
+                     "材料价差": sum((p.get("材料价差") or 0) for p in (r.get("分项") or []))})
         ok += 1 if r.get("状态") == "OK" else 0
+    diff_total = round(sum(x.get("材料价差") or 0 for x in rows), 2)
     return {"状态": "OK", "工程": name, "清单数": len(bills), "成功": ok, "无定额": skip,
+            "材料价差合计": diff_total,
             "源合价合计": round(sum(x["源合价"] for x in rows), 2),
             "试算合价合计": round(sum(x["试算合价"] or 0 for x in rows), 2),
             "明细": rows}
@@ -138,7 +141,8 @@ def main() -> int:
     flags = [a for a in sys.argv[1:] if a.startswith("-")]
     target = args[0] if args else (pids[0] if pids else "")
     with_info = "--with-info-price" in flags or "-i" in flags
-    r = run(target, with_info_price=with_info)
+    with_diff = "--with-diff" in flags or "-d" in flags
+    r = run(target, with_info_price=with_info, with_diff=with_diff)
     if with_info:
         print("（已按省信息价替换钢材类材料单价）")
     if r.get("状态") != "OK":
@@ -149,6 +153,8 @@ def main() -> int:
     print("源合价合计 %s｜试算合计 %s｜总体比值 %.3f"
           % (format(r["源合价合计"], ",.2f"), format(r["试算合价合计"], ",.2f"),
              (r["试算合价合计"] / r["源合价合计"]) if r["源合价合计"] else 0))
+    if r.get("材料价差合计"):
+        print("材料价差合计 %s（只计税金）" % format(r["材料价差合计"], ",.2f"))
     # 导出 xlsx
     try:
         from openpyxl import Workbook
@@ -158,7 +164,7 @@ def main() -> int:
         wb.remove(wb.active)
         _sheet(wb, "清单试算对比", r["明细"],
                ["清单编码", "名称", "单位", "工程量", "源合价", "试算合价", "综合单价",
-                "定额条数", "比值", "状态"])
+                "定额条数", "比值", "状态", "材料价差"])
         os.makedirs(os.path.dirname(OUT_XLSX), exist_ok=True)
         wb.save(OUT_XLSX)
         print("  → %s" % OUT_XLSX)

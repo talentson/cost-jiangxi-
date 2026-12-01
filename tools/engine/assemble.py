@@ -139,7 +139,8 @@ def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,
         code = q.get("定额") or q.get("编号") or ""
         qty = float(bill.get("工程量", 0)) * float(q.get("系数", 1.0))
         sub = assemble({"名称": bill.get("名称", ""), "单位": bill.get("单位", ""),
-                        "工程量": qty, "已是定额量": bool(q.get("已是定额量"))},
+                        "工程量": qty, "已是定额量": bool(q.get("已是定额量")),
+                        "算价差": bool(bill.get("算价差"))},
                        code, book=q.get("book", "2017"), swaps=q.get("swaps"),
                        rate_manage=0.0, rate_profit=0.0)
         sub["角色"] = q.get("角色", "")
@@ -151,9 +152,12 @@ def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,
     manage = round(total * rate_manage / 100.0, 2)
     profit = round(total * rate_profit / 100.0, 2)
     qty = float(bill.get("工程量", 0) or 1e-9)
+    diff_total = round(sum(float(p.get("材料价差") or 0) for p in parts), 2)
+    diff_rows = [x for p in parts for x in (p.get("价差明细") or [])]
     return {"状态": "OK" if any(p.get("状态") == "OK" for p in parts) else "全部失败",
             "清单": bill.get("名称", ""), "工程量": bill.get("工程量", 0),
             "定额条数": len(quotas), "定额合价": round(total, 2),
+            "材料价差": diff_total, "价差明细": diff_rows,
             "管理费": manage, "利润": profit,
             "综合单价": round((total + manage + profit) / qty, 2),
             "分项": parts, "步骤": steps}
