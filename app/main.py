@@ -479,3 +479,101 @@ async def api_cost_compute(payload: dict):
         return mod.run(payload)
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="造价计算失败：%s" % e) from e
+
+COST_PAGE = r"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<title>造价计算（多专业）</title>
+<style>
+body{margin:0;font:14px/1.6 "Microsoft YaHei",sans-serif;background:#eef1f5;color:#1f2733}
+header{background:#1f2b3a;color:#e8eef6;padding:10px 16px;display:flex;gap:14px;align-items:center}
+header a{color:#9dc4f0;text-decoration:none}
+main{padding:14px;max-width:1180px;margin:0 auto}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(20,40,70,.12);padding:14px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #e6ebf2;padding:6px 8px;text-align:left}
+th{background:#f5f8fc;font-weight:600}
+input,select{border:1px solid #cfd8e3;border-radius:6px;padding:4px 6px;font:inherit;width:100%}
+button{background:#2d6fd1;color:#fff;border:0;border-radius:8px;padding:8px 18px;font:inherit;cursor:pointer}
+button.ghost{background:#eef3fb;color:#2d6fd1}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.k{color:#5b6b80}
+.big{font-size:18px;font-weight:700;color:#1a4d8f}
+</style></head><body>
+<header><b>造价计算</b><a href="/">返回工作台</a><span class="k" id="hint"></span></header>
+<main>
+<div class="card">
+  <div style="display:flex;gap:10px;margin-bottom:10px;flex-wrap:wrap;align-items:end">
+    <label>口径
+      <select id="std"><option value="2017">2017（江西费用定额）</option><option value="2024">2024（GB/T 50500-2024）</option></select>
+    </label>
+    <label>计税 <select id="tax"><option>一般计税</option><option>简易计税</option></select></label>
+    <label>税率(%) <input id="rate" type="number" step="0.01" placeholder="默认 9 / 3.36"></label>
+    <label>下浮率(%) <input id="down" type="number" step="0.01" value="0"></label>
+    <button class="ghost" onclick="addRow()">+ 增加单位工程</button>
+    <button onclick="calc()">计算</button>
+  </div>
+  <table id="tb"><thead><tr><th style="width:22%">单位工程</th><th style="width:24%">专业</th>
+  <th>分部分项</th><th>人工费</th><th>机械费</th><th>材料费</th><th>人工费调整</th><th>其他项目</th><th></th></tr></thead>
+  <tbody></tbody></table>
+</div>
+<div class="card" id="out" style="display:none"></div>
+</main>
+<script>
+let MAJORS=[];
+fetch('/api/cost/majors').then(r=>r.json()).then(d=>{
+  MAJORS=d['专业']||[];
+  document.getElementById('hint').textContent='专业 '+MAJORS.length+' 个';
+  addRow(); addRow();
+});
+function addRow(name, major){
+  const tb=document.querySelector('#tb tbody');
+  const tr=document.createElement('tr');
+  tr.innerHTML='<td><input value="'+(name||'')+'" placeholder="如 道路工程"></td>'+
+   '<td><select>'+MAJORS.map(m=>'<option '+(m['专业']===major?'selected':'')+'>'+m['专业']+'</option>').join('')+'</select></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><input class="num" type="number" step="0.01" value="0"></td>'+
+   '<td><button class="ghost" onclick="this.closest(\'tr\').remove()">×</button></td>';
+  tb.appendChild(tr);
+}
+function rows(){
+  return [...document.querySelectorAll('#tb tbody tr')].map(tr=>{
+    const q=tr.querySelectorAll('input'), sel=tr.querySelector('select');
+    return {单位工程:q[0].value||'单位工程', 专业:sel.value,
+      分部分项:+q[1].value||0, 人工费:+q[2].value||0, 机械费:+q[3].value||0,
+      材料费:+q[4].value||0, 人工费调整:+q[5].value||0, 其他项目:+q[6].value||0};
+  });
+}
+function f(x){ return (x==null?'-':(+x).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})); }
+function calc(){
+  const body={标准:document.getElementById('std').value, 计税:document.getElementById('tax').value,
+    下浮率:+document.getElementById('down').value||0, 单位工程:rows()};
+  const rr=document.getElementById('rate').value;
+  if(rr) body.税率=+rr;
+  fetch('/api/cost/compute',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+   .then(r=>r.json()).then(d=>{
+     const o=document.getElementById('out'); o.style.display='block';
+     let h='<div class="big">工程总造价 '+f(d['费用合计']||d['工程总造价'])+' 元</div>';
+     if(d['下浮后总造价']!=null) h+='<div class="k">下浮 '+(d['下浮率%']||0)+'% 后 '+f(d['下浮后总造价'])+' 元</div>';
+     h+='<table style="margin-top:10px"><tbody>';
+     [['分部分项','分部分项'],['总价措施费','总价措施费'],['企业管理费','企业管理费'],['利润','利润'],
+      ['规费','规费'],['税前工程造价','税前工程造价'],['税金','税金']].forEach(([k,kk])=>{
+        if(d[kk]!=null) h+='<tr><td class="k">'+k+'</td><td class="num">'+f(d[kk])+'</td></tr>';
+      });
+     h+='</tbody></table>';
+     if(d['分专业']){ h+='<table style="margin-top:12px"><thead><tr><th>单位工程</th><th>专业</th><th>分部分项</th><th>规费</th><th>管理费</th><th>税前</th></tr></thead><tbody>';
+       d['分专业'].forEach(p=>{ h+='<tr><td>'+p['单位工程']+'</td><td>'+p['专业']+'</td><td class="num">'+f(p['分部分项'])+'</td><td class="num">'+f(p['规费'])+'</td><td class="num">'+f(p['企业管理费'])+'</td><td class="num">'+f(p['税前工程造价'])+'</td></tr>'; });
+       h+='</tbody></table>'; }
+     o.innerHTML=h;
+   }).catch(e=>{ document.getElementById('out').style.display='block';
+     document.getElementById('out').textContent='计算失败：'+e; });
+}
+</script></body></html>"""
+
+
+@app.get("/cost", response_class=HTMLResponse)
+def cost_page():
+    """造价计算页：多专业 / 单专业、2017 / 2024 口径。"""
+    return COST_PAGE

@@ -188,10 +188,26 @@ def verify_2024() -> int:
     return 0
 
 
+def _pretax_of(fe: dict, bf: float, extra: float, standard: str,
+               bill_includes_manage: bool, other: float) -> float:
+    """各单位工程税前造价。
+
+    2024：引擎返回值已含分部分项与其它项目。
+    2017 且分部分项为综合单价合价：bf + 措施 + 规费 + 其它（管理费利润已在综合单价里）。
+    2017 且分部分项为定额直接费：bf + 引擎费用全量。
+    """
+    if standard == "2024":
+        return float(fe.get("税前工程造价") or 0)
+    if bill_includes_manage:
+        return round(bf + float(fe.get("总价措施费") or 0) + float(fe.get("规费") or 0) + other, 2)
+    return round(bf + float(fe.get("税前工程造价") or 0), 2)
+
+
 def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = "在市区",
                   other: float = 0.0, tax_rate_override: float | None = None,
                   bill_includes_manage: bool = True,
-                  measure_override: float | None = None) -> dict:
+                  measure_override: float | None = None,
+                  standard: str = "2017") -> dict:
     """建设项目多专业取费：各单位工程按自己的专业费率计取，再汇总计税。
 
     units = [{"单位工程":"道路","专业":"市政建筑工程","人工费":x,"机械费":y,"其他项目":0}, …]
@@ -203,9 +219,21 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
     """
     parts, tot = [], {"总价措施费": 0.0, "企业管理费": 0.0, "利润": 0.0, "规费": 0.0}
     for u in units:
-        fe = compute_2017(float(u.get("人工费", 0)), u.get("专业", "建筑工程"),
-                          tax_mode=tax_mode, machinery=float(u.get("机械费", 0)),
-                          region=region, other=float(u.get("其他项目", 0)))
+        if standard == "2024":
+            # 2024 口径：不分专业（措施与管理费费率统一），单位工程按各自人工/材料/机械计
+            fe = compute_2024(float(u.get("人工费", 0)), tax_mode=tax_mode,
+                              machinery=float(u.get("机械费", 0)),
+                              material=float(u.get("材料费", 0)),
+                              labor_adjust=float(u.get("人工费调整", 0)),
+                              other=float(u.get("其他项目", 0)),
+                              professional_provisional=float(u.get("专业工程暂估价", 0)),
+                              bill_total=float(u.get("分部分项", 0) or 0) or None)
+            fe.setdefault("税前工程造价", fe.get("计税基数", 0.0))
+            fe.setdefault("规费", 0.0)
+        else:
+            fe = compute_2017(float(u.get("人工费", 0)), u.get("专业", "建筑工程"),
+                              tax_mode=tax_mode, machinery=float(u.get("机械费", 0)),
+                              region=region, other=float(u.get("其他项目", 0)))
         if fe.get("状态") != "OK":
             parts.append({"单位工程": u.get("单位工程", ""), "专业": u.get("专业", ""),
                           "状态": "无费率"})
@@ -214,26 +242,33 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
         extra = 0.0 if bill_includes_manage else (fe["企业管理费"] + fe["利润"])
         parts.append({"单位工程": u.get("单位工程", ""), "专业": u.get("专业", ""),
                       "分部分项": round(bf, 2),
-                      "人工费": fe["定额人工费"], "机械费": fe["定额机械费"],
+                      "人工费": fe.get("定额人工费", 0), "机械费": fe.get("定额机械费", fe.get("机械费", 0)),
                       "总价措施费": fe["总价措施费"], "企业管理费": fe["企业管理费"],
                       "利润": fe["利润"], "规费": fe["规费"],
-                      "税前工程造价": round(bf + fe["总价措施费"] + fe["规费"] + extra, 2),
+                      "税前工程造价": _pretax_of(fe, bf, extra, standard, bill_includes_manage,
+                                                 float(u.get("其他项目", 0) or 0)),
                       "状态": "OK"})
         for k in tot:
             tot[k] += fe[k]
-    pretax = round(sum(p.get("税前工程造价", 0) for p in parts) + float(other or 0), 2)
+    # 各单位的「税前工程造价」已包含其自身其他项目费，外层不再重复累加 other
+    pretax = round(sum(p.get("税前工程造价", 0) for p in parts), 2)
     if measure_override is not None:
         # 用源表实测措施费替换费率计算值（对账/审核场景）
         diff = float(measure_override) - round(tot["总价措施费"], 2)
         pretax = round(pretax + diff, 2)
         tot["总价措施费"] = float(measure_override)
     # 税金按汇总税前统一计（分专业税额一致，合并计税是常规做法）
-    rate = float(tax_rate_override) if tax_rate_override is not None else (
-        11.0 if tax_mode == "一般计税" else 3.0)
-    tax = round(pretax * rate / 100.0, 2)
-    if tax_mode == "简易计税":
-        tax = round(tax + pretax * 0.36 / 100.0, 2)      # 附加税（市区）
-    return {"状态": "OK", "口径": "2017-多专业", "计税": tax_mode,
+    if standard == "2024":
+        rate = float(tax_rate_override) if tax_rate_override is not None else (
+            9.0 if tax_mode == "一般计税" else 3.36)
+        tax = round(pretax * rate / 100.0, 2)
+    else:
+        rate = float(tax_rate_override) if tax_rate_override is not None else (
+            11.0 if tax_mode == "一般计税" else 3.0)
+        tax = round(pretax * rate / 100.0, 2)
+        if tax_mode == "简易计税":
+            tax = round(tax + pretax * 0.36 / 100.0, 2)      # 附加税（市区）
+    return {"状态": "OK", "口径": "%s-多专业" % standard, "计税": tax_mode,
             "分部分项含管理利润": bill_includes_manage,
             "单位工程数": len(units),
             "总价措施费": round(float(tot["总价措施费"]), 2),
