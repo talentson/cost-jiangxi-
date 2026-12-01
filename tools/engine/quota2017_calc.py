@@ -102,6 +102,31 @@ def load_norm_legacy(code: str, qty: float = 1.0, *, db: str = DB) -> "calc.Norm
     return calc.NormItem(code=code, name=name, unit=unit, qty=qty, consumptions=cons)
 
 
+def code_warnings(code: str, db: str = DB) -> list:
+    """编号风险提示：同名异价 / 多册歧义（供调用方在结果里带出）。"""
+    warns = []
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(quota_index_merged)")]
+        if "同名异价" not in cols:
+            return warns
+        rows = con.execute(
+            "SELECT 册, 基价 FROM quota_index_merged WHERE 编号=? AND 同名异价=1", (code,)).fetchall()
+        if rows:
+            prices = sorted({r[1] for r in rows if r[1]})
+            warns.append({"提示": "同名异价", "册数": len(rows),
+                          "基价区间": [prices[0], prices[-1]] if prices else []})
+        n = con.execute("SELECT COUNT(DISTINCT 册) FROM quota_index_merged WHERE 编号=?",
+                        (code,)).fetchone()[0]
+        if n > 1:
+            warns.append({"提示": "多册同名编号", "册数": n})
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        con.close()
+    return warns
+
+
 def load_norm_any(code: str, qty: float = 1.0, *, book: str = "", db: str = DB):
     """统一装载：用 quota_index_merged 判定来源后定向加载（避免每次盲试两套库）。
 

@@ -98,7 +98,9 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     steps.append({"step": "计价", "detail": "合价 %.2f + 管理费 %.2f + 利润 %.2f" %
                   (total_quota, manage, profit), "综合单价": unit_price})
 
+    warn = q17.code_warnings(quota_code)
     return {"状态": "OK", "清单": bill.get("名称", ""), "定额编号": quota_code,
+            "风险提示": warn,
             "定额量": conv["定额量"], "基价": c["定额基价"],
             "人工费": c["人工费"], "材料费": c["材料费"], "机械费": c["机械费"],
             "合价": round(float(total_quota), 2), "管理费": manage, "利润": profit,

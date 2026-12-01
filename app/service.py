@@ -725,7 +725,18 @@ def _annotate_prefix(bills: list) -> None:
         spec.loader.exec_module(qp)
     except Exception:                                        # noqa: BLE001
         return
+    try:
+        spec2 = _iu.spec_from_file_location(
+            "bcm", os.path.join(here, "tools", "engine", "bill_code_map.py"))
+        bcm = _iu.module_from_spec(spec2)
+        spec2.loader.exec_module(bcm)
+    except Exception:                                        # noqa: BLE001
+        bcm = None
     for b in bills:
+        if bcm:
+            info = bcm.parse(b.get("编码") or "")
+            b["专业"] = info.get("专业") or ""
+            b["建议前缀"] = bcm.recommend_prefix(b.get("编码") or "")
         for q in b.get("定额") or []:
             code = str(q.get("编号") or "")
             if not code:

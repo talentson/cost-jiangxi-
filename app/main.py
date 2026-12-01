@@ -588,10 +588,30 @@ function showBills(list){
         const label=(q['前缀建议']||q['编号'])+(st==='ambiguous'?' ⚠歧义':'');
         return '<span '+cls+' title="'+tip+'">'+label+'</span>';
       }).join(', ')||'—')+'</td>'+
-      '<td><button class="ghost" onclick="calcBill('+i+')">试算</button></td>';
+      '<td><button class="ghost" onclick="sugBill('+i+')">推荐</button> '+
+      '<button class="ghost" onclick="calcBill('+i+')">试算</button></td>';
     tr.dataset.json=JSON.stringify(b); tb.appendChild(tr);
   });
 }
+function sugBill(i){
+  const tr=document.querySelectorAll('#btb tbody tr')[i];
+  const b=JSON.parse(tr.dataset.json);
+  const pre=b['建议前缀']||'';
+  fetch('/api/cost/suggest?name='+encodeURIComponent(b['名称'])+'&prefix='+encodeURIComponent(pre)+'&topk=5')
+   .then(r=>r.json()).then(d=>{
+     const o=document.getElementById('bout'); o.style.display='block';
+     let h='<b>'+b['名称']+'</b> 的定额候选（'+ (d['专业前缀']||'全部') +'）<br>';
+     h+='<table style="margin-top:8px"><thead><tr><th>相似度</th><th>编号</th><th>名称</th><th>单位</th><th></th></tr></thead><tbody>';
+     (d['候选']||[]).forEach(c=>{
+       h+='<tr><td class="num">'+c['相似度']+'</td><td>'+c['编号']+'</td><td>'+c['名称']+'</td><td>'+c['单位']+
+          '</td><td><button class="ghost" onclick="pickQuota(\''+c['编号']+'\')">用这条</button></td></tr>';
+     });
+     h+='</tbody></table><div class="k">相似度仅作提示，需人工确认子目与单位</div>';
+     o.innerHTML=h;
+   }).catch(e=>alert('推荐失败：'+e));
+}
+let PICKED=null;
+function pickQuota(code){ PICKED=code; alert('已选中 '+code+'，点「试算」将用该定额'); }
 function calcBill(i){
   const tr=document.querySelectorAll('#btb tbody tr')[i];
   const b=JSON.parse(tr.dataset.json);
@@ -611,6 +631,12 @@ function calcBill(i){
      let h='<b>'+b['名称']+'</b> 清单量 '+(b['工程量']||0)+b['单位']+'<br>';
      h+='定额合价 <b>'+f(d['定额合价'])+'</b>｜综合单价 <b>'+f(d['综合单价'])+'</b>｜源表合价 '+f(b['合价'])+'<br>';
      if(d['换价材料数']) h+='<div class="k">已按信息价替换 '+d['换价材料数']+' 种钢材单价</div>';
+     if((d['风险提示']||[]).length){
+       h+='<div style="background:#fff3cd;border-radius:6px;padding:6px 8px;margin-top:6px">'+
+          '⚠ '+d['风险提示'].map(w=>w['提示']+(w['册数']?('（'+w['册数']+' 册）'):'')+
+          (w['基价区间']&&w['基价区间'][0]?' 基价 '+f(w['基价区间'][0])+'~'+f(w['基价区间'][1]):'')).join('；')+
+          ' —— 建议用带前缀编号（如 SZ17-3-3-23）消除歧义</div>';
+     }
      h+='<table style="margin-top:8px"><thead><tr><th>定额</th><th>状态</th><th class="num">合价</th></tr></thead><tbody>';
      (d['步骤']||[]).forEach(st=>{ h+='<tr><td>'+st['定额']+'</td><td>'+st['状态']+'</td><td class="num">'+f(st['合价'])+'</td></tr>'; });
      h+='</tbody></table>';
@@ -688,6 +714,30 @@ async def api_cost_bill(payload: dict):
         return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
+
+
+@app.get("/api/cost/suggest")
+def api_cost_suggest(name: str = "", prefix: str = "", topk: int = 5):
+    """按清单名称在指定专业册里推荐定额候选（含相似度，不自动采用）。"""
+    if not name:
+        raise HTTPException(status_code=400, detail="缺少清单名称")
+    mod = _load_tool("suggest_quota.py", "suggest_quota")
+    return {"清单": name, "专业前缀": prefix, "候选": mod.suggest(name, prefix, topk)}
+
+
+@app.post("/api/cost/apply-prefix")
+async def api_apply_prefix(payload: dict):
+    """把清单里 suggest / duplicate 状态的定额编号批量替换为带前缀编号（ambiguous 不动）。"""
+    quotas = payload.get("定额") or []
+    changed, skipped = [], []
+    for q in quotas:
+        st = q.get("前缀状态")
+        sug = q.get("前缀建议")
+        if st in ("suggest", "duplicate") and sug:
+            changed.append({"原编号": q.get("编号"), "新编号": sug, "状态": st})
+        elif st == "ambiguous":
+            skipped.append({"编号": q.get("编号"), "原因": "多册不同子目，需人工指定"})
+    return {"已替换": changed, "未处理": skipped, "替换数": len(changed)}
 
 
 @app.get("/api/cost/import/{pid}")
