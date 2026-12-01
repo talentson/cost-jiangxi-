@@ -762,7 +762,23 @@ def project_cost_basis(pid: str) -> dict:
                     labor, mech = round(lab, 2), round(mac, 2)
             finally:
                 con.close()
+    # 清单明细（供清单级组价）
+    bills_out = []
+    for u in d.get("project", {}).get("units", []):
+        for sec in u.get("sections", []):
+            for b in sec.get("bills", []):
+                bills_out.append({
+                    "编码": str(b.get("code") or ""),
+                    "名称": str(b.get("name") or ""),
+                    "单位": str(b.get("unit") or ""),
+                    "工程量": float(b.get("qty") or 0) if str(b.get("qty") or "0").replace(".", "", 1).isdigit() else 0.0,
+                    "综合单价": float(b.get("price") or 0) if str(b.get("price") or "0").replace(".", "", 1).isdigit() else 0.0,
+                    "合价": float(str(b.get("amount") or 0).replace(",", "")) if str(b.get("amount") or "0").replace(".", "", 1).replace(",", "").isdigit() else 0.0,
+                    "定额": [{"编号": str(q.get("no") or ""), "名称": str(q.get("name") or ""),
+                              "工程量": str(q.get("qty") or "")} for q in (b.get("quotas") or [])],
+                })
     return {"状态": "OK", "工程": d.get("project_id", pid),
+            "清单": bills_out,
             "名称": d.get("project", {}).get("name", ""),
             "口径": (d.get("source_meta") or {}).get("caliber", ""),
             "分部分项": round(total, 2), "清单条数": bills_n,

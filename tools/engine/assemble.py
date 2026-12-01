@@ -103,15 +103,16 @@ def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,
     parts, steps = [], []
     total = 0.0
     for q in quotas:
+        code = q.get("定额") or q.get("编号") or ""
         sub = assemble({"名称": bill.get("名称", ""), "单位": bill.get("单位", ""),
                         "工程量": float(bill.get("工程量", 0)) * float(q.get("系数", 1.0))},
-                       q.get("定额", ""), book=q.get("book", "2017"), swaps=q.get("swaps"),
+                       code, book=q.get("book", "2017"), swaps=q.get("swaps"),
                        rate_manage=0.0, rate_profit=0.0)
         sub["角色"] = q.get("角色", "")
         parts.append(sub)
         if sub.get("状态") == "OK":
             total += float(sub.get("合价") or 0)
-        steps.append({"角色": q.get("角色", ""), "定额": q.get("定额", ""),
+        steps.append({"角色": q.get("角色", ""), "定额": code,
                       "状态": sub.get("状态"), "合价": sub.get("合价")})
     manage = round(total * rate_manage / 100.0, 2)
     profit = round(total * rate_profit / 100.0, 2)

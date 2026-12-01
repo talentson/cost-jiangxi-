@@ -517,6 +517,12 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
   <th>分部分项</th><th>人工费</th><th>机械费</th><th>材料费</th><th>人工费调整</th><th>其他项目</th><th></th></tr></thead>
   <tbody></tbody></table>
 </div>
+<div class="card" id="bills" style="display:none">
+  <b>清单级组价</b> <span class="k" id="bhint"></span>
+  <table id="btb" style="margin-top:8px"><thead><tr><th>编码</th><th>名称</th><th>单位</th>
+  <th class="num">工程量</th><th class="num">源合价</th><th>定额</th><th></th></tr></thead><tbody></tbody></table>
+</div>
+<div class="card" id="bout" style="display:none"></div>
 <div class="card" id="out" style="display:none"></div>
 </main>
 <script>
@@ -562,7 +568,50 @@ function doImport(){
     q[3].value=d['机械费']||0;
     document.getElementById('hint').textContent=
       '已导入：'+(d['名称']||'')+'（清单 '+d['清单条数']+' 条，定额 '+(d['匹配消耗量定额']||0)+' 条匹配）';
+    showBills(d['清单']||[]);
   });
+}
+function showBills(list){
+  const box=document.getElementById('bills'); if(!list.length){ box.style.display='none'; return; }
+  box.style.display='block';
+  document.getElementById('bhint').textContent='共 '+list.length+' 条，可逐条用定额重算';
+  const tb=document.querySelector('#btb tbody'); tb.innerHTML='';
+  list.forEach((b,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML='<td>'+b['编码']+'</td><td>'+b['名称']+'</td><td>'+b['单位']+'</td>'+
+      '<td class="num">'+(b['工程量']||0)+'</td><td class="num">'+f(b['合价'])+'</td>'+
+      '<td class="k">'+((b['定额']||[]).map(q=>q['编号']).join(', ')||'—')+'</td>'+
+      '<td><button class="ghost" onclick="calcBill('+i+')">试算</button></td>';
+    tr.dataset.json=JSON.stringify(b); tb.appendChild(tr);
+  });
+}
+function calcBill(i){
+  const tr=document.querySelectorAll('#btb tbody tr')[i];
+  const b=JSON.parse(tr.dataset.json);
+  const quotas=(b['定额']||[]).filter(q=>q['编号']).map(q=>{
+    const r={编号:q['编号'], book:'2004'};
+    // 定额量比例：源表给了定额工程量则按 定额量/清单量 折算系数
+    const qq=parseFloat(q['工程量']);
+    if(!isNaN(qq) && b['工程量']){ r['系数']=+(qq/(+b['工程量'])).toFixed(6); }
+    return r;
+  });
+  if(!quotas.length){ alert('该清单没有关联定额'); return; }
+  fetch('/api/cost/bill',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({清单:{名称:b['名称'],单位:b['单位'],工程量:b['工程量']},定额:quotas,管理费率:8,利润率:5})})
+   .then(r=>r.json()).then(d=>{
+     const o=document.getElementById('bout'); o.style.display='block';
+     let h='<b>'+b['名称']+'</b> 清单量 '+(b['工程量']||0)+b['单位']+'<br>';
+     h+='定额合价 <b>'+f(d['定额合价'])+'</b>｜综合单价 <b>'+f(d['综合单价'])+'</b>｜源表合价 '+f(b['合价'])+'<br>';
+     h+='<table style="margin-top:8px"><thead><tr><th>定额</th><th>状态</th><th class="num">合价</th></tr></thead><tbody>';
+     (d['步骤']||[]).forEach(st=>{ h+='<tr><td>'+st['定额']+'</td><td>'+st['状态']+'</td><td class="num">'+f(st['合价'])+'</td></tr>'; });
+     h+='</tbody></table>';
+     if(b['合价'] && d['定额合价']){
+       const ratio=(d['定额合价']/b['合价']).toFixed(3);
+       h+='<div class="k" style="margin-top:6px">定额合价/源表合价 = '+ratio+
+          '（显著小于 1 常见于金属构件等「主材另计」子目，需补主材费后再比）</div>';
+     }
+     o.innerHTML=h;
+   }).catch(e=>alert('试算失败：'+e));
 }
 function rows(){
   return [...document.querySelectorAll('#tb tbody tr')].map(tr=>{
@@ -597,6 +646,25 @@ function calc(){
      document.getElementById('out').textContent='计算失败：'+e; });
 }
 </script></body></html>"""
+
+
+@app.post("/api/cost/bill")
+async def api_cost_bill(payload: dict):
+    """清单级组价：一条清单 + 若干定额 → 综合单价（含换算）。
+
+    payload = {"清单": {"名称","单位","工程量"}, "定额": [{"编号","book","系数","swaps"}]}
+    """
+    mod = _load_tool("assemble.py", "assemble")
+    bill = payload.get("清单") or {}
+    quotas = payload.get("定额") or []
+    if not quotas:
+        raise HTTPException(status_code=400, detail="至少给一条定额")
+    try:
+        return mod.assemble_multi(bill, quotas,
+                                  rate_manage=float(payload.get("管理费率", 0) or 0),
+                                  rate_profit=float(payload.get("利润率", 0) or 0))
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
 
 
 @app.get("/api/cost/import/{pid}")
