@@ -69,6 +69,90 @@ def _core(name: str) -> str:
 # 单价换算：元/t → 元/kg 要除以 1000（1t = 1000kg）
 UNIT_CONV = {("t", "kg"): 0.001, ("kg", "t"): 1000.0}
 
+# 单位别名归一到规范写法（m³/m3、kW·h/度、m²/m2 等）
+UNIT_ALIAS = {
+    "m³": "m3", "m3": "m3", "立方米": "m3", "方": "m3",
+    "m²": "m2", "m2": "m2", "平方米": "m2",
+    "kw·h": "kwh", "kw.h": "kwh", "kwh": "kwh", "度": "kwh",
+    "t": "t", "吨": "t", "kg": "kg", "千克": "kg", "公斤": "kg",
+    "台班": "台班", "个": "个", "套": "套", "只": "只", "m": "m", "米": "m",
+}
+
+
+def _norm_unit(u: str) -> str:
+    t = str(u or "").strip().lower().replace(" ", "")
+    return UNIT_ALIAS.get(t, t)
+
+
+# 地区：默认景德镇（本地项目），可覆盖
+DEFAULT_CITY = os.environ.get("PRICING_CITY", "景德镇")
+CONCRETE_KW = ("混凝土", "砼")
+GRADE_RE = _re.compile(r"(C\d{2,3})")
+
+
+def _concrete_match(name: str, unit: str, city: str) -> dict | None:
+    """混凝土专项匹配：按「砼/非泵送砼 + 规格含 Cxx + 地区」取信息价。
+
+    信息价里混凝土记作「非泵送砼 / 泵送砼」，规格在 spec 字段（如「C20普通碎石砼」），
+    名称里并不含「商品混凝土」字样——这是此前匹配不到的原因。
+    """
+    if not any(k in (name or "") for k in CONCRETE_KW):
+        return None
+    g = GRADE_RE.search(name or "") or GRADE_RE.search(unit or "")
+    if not g:
+        return None
+    grade = g.group(1)
+    ip = _ip()
+    if not os.path.isfile(ip.DB):
+        return None
+    con = sqlite3.connect(f"file:{ip.DB}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT name, spec, unit, price, period FROM info_price "
+            "WHERE ifnull(usable,0)=1 AND price>0 AND (name LIKE '%砼%' OR name LIKE '%混凝土%') "
+            "AND ifnull(spec,'') LIKE ? AND city LIKE ? "
+            "ORDER BY period DESC LIMIT 5", ("%" + grade + "%", "%" + city + "%")).fetchall()
+        if not rows:
+            rows = con.execute(
+                "SELECT name, spec, unit, price, period FROM info_price "
+                "WHERE ifnull(usable,0)=1 AND price>0 AND (name LIKE '%砼%' OR name LIKE '%混凝土%') "
+                "AND ifnull(spec,'') LIKE ? ORDER BY period DESC LIMIT 5",
+                ("%" + grade + "%",)).fetchall()
+    finally:
+        con.close()
+    for nm, spec, u, price, period in rows:
+        iu, cu = _norm_unit(u), _norm_unit(unit)
+        if iu and cu and iu != cu:
+            continue
+        return {"price": float(price), "period": period, "unit": u,
+                "matched_name": "%s %s" % (nm, spec), "by": "混凝土专项(%s)" % city}
+    return None
+
+
+BASIC = ("水", "电", "汽油", "柴油", "风", "蒸汽", "煤", "木柴")
+
+
+def _basic_match(name: str, unit: str, city: str) -> dict | None:
+    """基础材料（水/电/油/气）：名称与单位都必须精确，且优先本地区价格。"""
+    ip = _ip()
+    if not os.path.isfile(ip.DB):
+        return None
+    cu = _norm_unit(unit)
+    con = sqlite3.connect(f"file:{ip.DB}?mode=ro", uri=True)
+    try:
+        for scope in ("%" + city + "%", "%"):
+            rows = con.execute(
+                "SELECT unit, price, period FROM info_price "
+                "WHERE ifnull(usable,0)=1 AND price>0 AND name=? AND city LIKE ? "
+                "ORDER BY period DESC LIMIT 20", (name, scope)).fetchall()
+            for u, price, period in rows:
+                if _norm_unit(u) == cu:
+                    return {"price": float(price), "period": period, "unit": u,
+                            "matched_name": name, "by": "基础材料"}
+    finally:
+        con.close()
+    return None
+
 
 def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
     """先精确（含单位），再按主词模糊（阈值 72），并在单位可换算时换算。"""
@@ -171,7 +255,15 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                 continue
             seen.add(key)
             usage = float(use or 0) * q
-            hit, how = _match(name, unit or "", ip, fz)
+            hit = _concrete_match(name, unit or "", DEFAULT_CITY)
+            how = "混凝土专项" if hit else ""
+            if not hit:
+                # 基础材料（水/电/气/油）必须精确同名同单位，禁止模糊
+                if str(name).strip() in ("水", "电", "汽油", "柴油", "风", "蒸汽"):
+                    hit = _basic_match(name, unit or "", DEFAULT_CITY)
+                    how = "基础材料(地区)" if hit else ""
+                else:
+                    hit, how = _match(name, unit or "", ip, fz)
             rec = {"子目编号": _code0, "材料": name, "单位": unit,
                    "定额基准价": round(float(base_price or 0), 4),
                    "用量": round(usage, 4), "信息价": None, "价差单价": None,
@@ -181,8 +273,8 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                 skipped_pending.append(rec)
                 rows_all.append(rec)
                 continue
-            iu = str(hit.get("unit") or "").strip().lower()
-            cu = str(unit or "").strip().lower()
+            iu = _norm_unit(hit.get("unit") or "")
+            cu = _norm_unit(unit or "")
             if iu and cu and iu != cu:
                 rec["状态"] = "单位不符(%s≠%s)" % (cu, iu)
                 rec["信息价"] = round(float(hit["price"]), 4)
