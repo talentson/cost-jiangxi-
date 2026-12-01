@@ -1,0 +1,106 @@
+# -*- coding: utf-8 -*-
+"""完整单位工程造价：分部分项（assemble）+ 措施一（脚手架/模板）+ 措施二（垂直运输等）+ 取费。
+
+口径（江西 2017 费用定额）：
+  税前造价 = 分部分项 + 单价措施 + 总价措施 + 其他项目 + 管理费 + 利润 + 规费
+  总造价   = 税前造价 + 税金
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _load(name, fname):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, fname))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+asm = _load("asm", "assemble.py")
+ms1 = _load("ms1", "measure.py")
+ms2 = _load("ms2", "measure2.py")
+calc = _load("calc", "20_calc.py")
+
+
+def build(project: dict, rates: dict | None = None) -> dict:
+    """project = {
+         "清单": [{"名称","单位","工程量","定额","book","swaps"}],
+         "结构类型","檐高","建筑面积","外墙周长","层高",
+         "混凝土": [...], "大型机械": [...], "降水井点": n,
+         "其他项目": [{"name","amount"}]
+       }
+       rates = {"管理费":8,"利润":5,"安全文明":..., "temp":..., "规费":..., "税金":9}
+    """
+    r = rates or {}
+    lines, fbfx_total = [], 0.0
+    for b in project.get("清单", []):
+        res = asm.assemble(
+            {"名称": b.get("名称", ""), "单位": b.get("单位", ""), "工程量": b.get("工程量", 0)},
+            b.get("定额", ""), book=b.get("book", "2017"), swaps=b.get("swaps"),
+            rate_manage=float(r.get("管理费", 0)), rate_profit=float(r.get("利润", 0)))
+        lines.append(res)
+        if res.get("状态") == "OK":
+            fbfx_total += float(res.get("合价") or 0)
+    # 措施一
+    m1 = ms1.build(project)
+    m1_total = float(m1.get("合计(已计价)") or 0)
+    # 措施二
+    m2 = ms2.build(project)
+    m2_total = float(m2.get("合计") or 0)
+    # 取费
+    base = fbfx_total + m1_total + m2_total
+    other = sum(float(o.get("amount") or 0) for o in project.get("其他项目", []))
+    manage = round(base * float(r.get("管理费", 0)) / 100.0, 2)
+    profit = round(base * float(r.get("利润", 0)) / 100.0, 2)
+    total_cs = round(base * (float(r.get("安全文明", 0)) + float(r.get("临时设施", 0))
+                             + float(r.get("其他措施", 0))) / 100.0, 2)
+    gf = round(base * float(r.get("规费", 0)) / 100.0, 2)
+    pretax = round(base + other + manage + profit + total_cs + gf, 2)
+    tax = round(pretax * float(r.get("税金", 9)) / 100.0, 2)
+    total = round(pretax + tax, 2)
+    return {
+        "分部分项": round(fbfx_total, 2),
+        "措施一(脚手架/模板)": round(m1_total, 2),
+        "措施二(垂直运输等)": round(m2_total, 2),
+        "其他项目": round(other, 2),
+        "管理费": manage, "利润": profit, "总价措施": total_cs, "规费": gf,
+        "税前造价": pretax, "税金": tax, "工程总造价": total,
+        "清单明细": lines, "措施一明细": m1, "措施二明细": m2,
+        "费率": r,
+    }
+
+
+def demo() -> int:
+    project = {
+        "结构类型": "框架结构", "檐高": 45, "建筑面积": 8000, "外墙周长": 260, "层高": 4.2,
+        "清单": [
+            {"名称": "现浇混凝土支撑梁", "单位": "m3", "工程量": 120, "定额": "3-3-23",
+             "swaps": [{"规则": "混凝土换等级", "参数": "C30"}]},
+        ],
+        "混凝土": [{"构件": "梁", "体积": 120, "b": 0.3, "h": 0.6},
+                   {"构件": "板", "体积": 300, "t": 0.12}],
+        "大型机械": [{"机型": "自升式塔式起重机", "台次": 1},
+                     {"机型": "施工电梯", "台次": 1}],
+        "降水井点": 20,
+    }
+    rates = {"管理费": 8, "利润": 5, "安全文明": 3.5, "临时设施": 1.2, "其他措施": 1.0,
+             "规费": 3.0, "税金": 9}
+    r = build(project, rates)
+    for k in ("分部分项", "措施一(脚手架/模板)", "措施二(垂直运输等)", "管理费", "利润",
+              "总价措施", "规费", "税前造价", "税金", "工程总造价"):
+        print("  %-22s %14s" % (k, format(r[k], ",.2f")))
+    # 闭合校验
+    s = (r["分部分项"] + r["措施一(脚手架/模板)"] + r["措施二(垂直运输等)"] + r["其他项目"]
+         + r["管理费"] + r["利润"] + r["总价措施"] + r["规费"] + r["税金"])
+    print("  闭合校验 %.2f vs %.2f → 差 %.2f" % (s, r["工程总造价"], s - r["工程总造价"]))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(demo())
