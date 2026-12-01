@@ -510,6 +510,7 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
     <label>下浮率(%) <input id="down" type="number" step="0.01" value="0"></label>
     <label>从工程导入 <select id="imp"><option value="">—</option></select></label>
     <button class="ghost" onclick="doImport()">导入</button>
+    <label style="white-space:nowrap"><input type="checkbox" id="usip" style="width:auto"> 按信息价换钢价</label>
     <button class="ghost" onclick="addRow()">+ 增加单位工程</button>
     <button onclick="calc()">计算</button>
   </div>
@@ -597,11 +598,13 @@ function calcBill(i){
   });
   if(!quotas.length){ alert('该清单没有关联定额'); return; }
   fetch('/api/cost/bill',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({清单:{名称:b['名称'],单位:b['单位'],工程量:b['工程量']},定额:quotas,管理费率:8,利润率:5})})
+    body:JSON.stringify({清单:{名称:b['名称'],单位:b['单位'],工程量:b['工程量']},定额:quotas,管理费率:8,利润率:5,
+      按信息价:document.getElementById('usip').checked})})
    .then(r=>r.json()).then(d=>{
      const o=document.getElementById('bout'); o.style.display='block';
      let h='<b>'+b['名称']+'</b> 清单量 '+(b['工程量']||0)+b['单位']+'<br>';
      h+='定额合价 <b>'+f(d['定额合价'])+'</b>｜综合单价 <b>'+f(d['综合单价'])+'</b>｜源表合价 '+f(b['合价'])+'<br>';
+     if(d['换价材料数']) h+='<div class="k">已按信息价替换 '+d['换价材料数']+' 种钢材单价</div>';
      h+='<table style="margin-top:8px"><thead><tr><th>定额</th><th>状态</th><th class="num">合价</th></tr></thead><tbody>';
      (d['步骤']||[]).forEach(st=>{ h+='<tr><td>'+st['定额']+'</td><td>'+st['状态']+'</td><td class="num">'+f(st['合价'])+'</td></tr>'; });
      h+='</tbody></table>';
@@ -659,10 +662,24 @@ async def api_cost_bill(payload: dict):
     quotas = payload.get("定额") or []
     if not quotas:
         raise HTTPException(status_code=400, detail="至少给一条定额")
+    # 可选：按省信息价替换钢材类材料单价（单位与倍数双守卫）
+    if payload.get("按信息价"):
+        try:
+            bt = _load_tool("batch_trial.py", "batch_trial")
+            ov = bt._steel_overrides(quotas)
+            if ov:
+                for q in quotas:
+                    q["swaps"] = (q.get("swaps") or []) + [{"规则": "材料换价", "参数": ov}]
+                payload["_换价材料数"] = len(ov)
+        except Exception:                                    # noqa: BLE001
+            pass
     try:
-        return mod.assemble_multi(bill, quotas,
-                                  rate_manage=float(payload.get("管理费率", 0) or 0),
-                                  rate_profit=float(payload.get("利润率", 0) or 0))
+        res = mod.assemble_multi(bill, quotas,
+                                 rate_manage=float(payload.get("管理费率", 0) or 0),
+                                 rate_profit=float(payload.get("利润率", 0) or 0))
+        if payload.get("_换价材料数"):
+            res["换价材料数"] = payload["_换价材料数"]
+        return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
 
