@@ -22,6 +22,12 @@ fw = _load("fw", "formwork.py")
 q17 = _load("q17", "quota2017_calc.py")
 
 
+def _labor_of(code: str, book: str = "2017") -> float:
+    """取某定额子目的单位人工费（元/定额单位）。"""
+    it = q17.load_norm(code, book=book)
+    return float(it.cost()["人工费"]) if it else 0.0
+
+
 def build(project: dict) -> dict:
     """project = {
          "结构类型": "框架结构", "檐高": 45, "建筑面积": 8000,
@@ -34,8 +40,10 @@ def build(project: dict) -> dict:
     if pick.get("状态") == "OK":
         q = sc.qty_area(float(project.get("建筑面积", 0)))
         amount = round(float(q["定额量"]) * float(pick["基价"] or 0), 2)
+        lab = _labor_of(pick["子目"])
         items.append({"名称": "综合脚手架", "子目": pick["子目"], "定额名": pick["名称"],
                       "定额量": q["定额量"], "基价": pick["基价"], "合价": amount,
+                      "人工费": round(lab * float(q["定额量"]), 2),
                       "依据": pick["说明"] + "；" + q["说明"]})
     # 2) 外脚手架（如需单列，按外墙垂直投影）
     if project.get("外墙周长") and project.get("檐高"):
@@ -72,7 +80,8 @@ def build(project: dict) -> dict:
                       "倍数": oh.get("增加倍数"), "依据": oh["说明"], "合价": None})
     return {"措施项目": items,
             "可计价项": [i for i in items if i.get("合价")],
-            "合计(已计价)": round(sum(i["合价"] for i in items if i.get("合价")), 2)}
+            "合计(已计价)": round(sum(i["合价"] for i in items if i.get("合价")), 2),
+            "人工费合计": round(sum(i.get("人工费") or 0 for i in items), 2)}
 
 
 def demo() -> int:

@@ -93,6 +93,37 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
             "综合单价": unit_price, "换算": applied, "步骤": steps}
 
 
+def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,
+                   rate_profit: float = 0.0) -> dict:
+    """一条清单挂多条定额（如 梁 = 混凝土 + 模板 + 钢筋）。
+
+    quotas = [{"定额":"3-3-23","book":"2017","系数":1.0,"swaps":[…],"角色":"混凝土"}, …]
+    「系数」用于同一清单量在不同定额间的换算比例（模板按接触面积时可用几何算出后传入绝对量）。
+    """
+    parts, steps = [], []
+    total = 0.0
+    for q in quotas:
+        sub = assemble({"名称": bill.get("名称", ""), "单位": bill.get("单位", ""),
+                        "工程量": float(bill.get("工程量", 0)) * float(q.get("系数", 1.0))},
+                       q.get("定额", ""), book=q.get("book", "2017"), swaps=q.get("swaps"),
+                       rate_manage=0.0, rate_profit=0.0)
+        sub["角色"] = q.get("角色", "")
+        parts.append(sub)
+        if sub.get("状态") == "OK":
+            total += float(sub.get("合价") or 0)
+        steps.append({"角色": q.get("角色", ""), "定额": q.get("定额", ""),
+                      "状态": sub.get("状态"), "合价": sub.get("合价")})
+    manage = round(total * rate_manage / 100.0, 2)
+    profit = round(total * rate_profit / 100.0, 2)
+    qty = float(bill.get("工程量", 0) or 1e-9)
+    return {"状态": "OK" if any(p.get("状态") == "OK" for p in parts) else "全部失败",
+            "清单": bill.get("名称", ""), "工程量": bill.get("工程量", 0),
+            "定额条数": len(quotas), "定额合价": round(total, 2),
+            "管理费": manage, "利润": profit,
+            "综合单价": round((total + manage + profit) / qty, 2),
+            "分项": parts, "步骤": steps}
+
+
 def demo() -> int:
     bill = {"名称": "现浇混凝土矩形梁", "单位": "m3", "工程量": 12.5}
     r = assemble(bill, "3-3-23", book="2017",

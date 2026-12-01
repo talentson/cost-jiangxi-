@@ -19,6 +19,16 @@ ROOT = os.environ.get(
 DB = os.path.join(ROOT, "sjms_quota.sqlite")
 
 
+def _labor_of(code: str, book: str = "2017") -> float:
+    import importlib.util as _iu
+    here = os.path.dirname(os.path.abspath(__file__))
+    spec = _iu.spec_from_file_location("q17b", os.path.join(here, "quota2017_calc.py"))
+    m = _iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    it = m.load_norm(code, book=book)
+    return float(it.cost()["人工费"]) if it else 0.0
+
+
 def _query(prefix_sql: str, args: tuple) -> list[tuple]:
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     try:
@@ -56,6 +66,7 @@ def vertical_transport(height: float, area: float) -> dict:
     amount = round(float(area or 0) * float(hit[4] or 0), 2)
     return {"状态": "OK", "子目": hit[1], "名称": hit[2], "档": hit[0],
             "基价": hit[4], "计量": "元/m²", "合价": amount,
+            "人工费": round(_labor_of(hit[1]) * float(area or 0), 2),
             "说明": "檐高 %.1fm → %dm 以内档；%.2f m² × %.2f = %.2f"
                     % (height, hit[0], area or 0, hit[4] or 0, amount)}
 
@@ -153,7 +164,8 @@ def build(project: dict) -> dict:
         out.append({"项": "施工降水", **dewater(
             int(project["降水井点"]), project.get("降水方式", "深井井点"))})
     total = round(sum(o.get("合价") or 0 for o in out), 2)
-    return {"措施二": out, "合计": total}
+    labor = round(sum(o.get("人工费") or 0 for o in out), 2)
+    return {"措施二": out, "合计": total, "人工费合计": labor}
 
 
 def verify() -> int:

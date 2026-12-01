@@ -23,6 +23,7 @@ def _load(name, fname):
 
 
 asm = _load("asm", "assemble.py")
+fee = _load("fee", "fee_engine.py")
 ms1 = _load("ms1", "measure.py")
 ms2 = _load("ms2", "measure2.py")
 calc = _load("calc", "20_calc.py")
@@ -53,17 +54,38 @@ def build(project: dict, rates: dict | None = None) -> dict:
     # 措施二
     m2 = ms2.build(project)
     m2_total = float(m2.get("合计") or 0)
-    # 取费
+    # 取费：优先走费率表（基数感知），未给专业时退回按传入费率
     base = fbfx_total + m1_total + m2_total
     other = sum(float(o.get("amount") or 0) for o in project.get("其他项目", []))
-    manage = round(base * float(r.get("管理费", 0)) / 100.0, 2)
-    profit = round(base * float(r.get("利润", 0)) / 100.0, 2)
-    total_cs = round(base * (float(r.get("安全文明", 0)) + float(r.get("临时设施", 0))
-                             + float(r.get("其他措施", 0))) / 100.0, 2)
-    gf = round(base * float(r.get("规费", 0)) / 100.0, 2)
-    pretax = round(base + other + manage + profit + total_cs + gf, 2)
-    tax = round(pretax * float(r.get("税金", 9)) / 100.0, 2)
-    total = round(pretax + tax, 2)
+    major = project.get("专业", "")
+    if major and r.get("用费率表", True):
+        # 定额人工费 / 机械费：从清单明细里取（assemble 已返回）
+        # 计费基数 = 分部分项人工费 + 单价措施（措施一 + 措施二）人工费
+        labor = sum(float(x.get("人工费") or 0) * float(x.get("定额量") or 0)
+                    for x in lines if x.get("状态") == "OK")
+        labor += float(m1.get("人工费合计") or 0) + float(m2.get("人工费合计") or 0)
+        mach = sum(float(x.get("机械费") or 0) * float(x.get("定额量") or 0)
+                   for x in lines if x.get("状态") == "OK")
+        fe = fee.compute_2017(labor, major, tax_mode=r.get("计税", "一般计税"),
+                              machinery=mach, other=base + other)
+        manage = fe.get("企业管理费", 0.0)
+        profit = fe.get("利润", 0.0)
+        total_cs = fe.get("总价措施费", 0.0)
+        gf = fe.get("规费", 0.0)
+        pretax = fe.get("税前工程造价", 0.0)
+        tax = fe.get("税金及附加", 0.0)
+        total = fe.get("费用合计", 0.0)
+        rate_src = "费率表(%s/%s)" % (major, fe.get("计税"))
+    else:
+        manage = round(base * float(r.get("管理费", 0)) / 100.0, 2)
+        profit = round(base * float(r.get("利润", 0)) / 100.0, 2)
+        total_cs = round(base * (float(r.get("安全文明", 0)) + float(r.get("临时设施", 0))
+                                 + float(r.get("其他措施", 0))) / 100.0, 2)
+        gf = round(base * float(r.get("规费", 0)) / 100.0, 2)
+        pretax = round(base + other + manage + profit + total_cs + gf, 2)
+        tax = round(pretax * float(r.get("税金", 9)) / 100.0, 2)
+        total = round(pretax + tax, 2)
+        rate_src = "传入费率"
     return {
         "分部分项": round(fbfx_total, 2),
         "措施一(脚手架/模板)": round(m1_total, 2),
@@ -72,7 +94,7 @@ def build(project: dict, rates: dict | None = None) -> dict:
         "管理费": manage, "利润": profit, "总价措施": total_cs, "规费": gf,
         "税前造价": pretax, "税金": tax, "工程总造价": total,
         "清单明细": lines, "措施一明细": m1, "措施二明细": m2,
-        "费率": r,
+        "费率": r, "取费来源": rate_src,
     }
 
 

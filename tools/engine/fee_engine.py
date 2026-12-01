@@ -46,7 +46,7 @@ def load_rates(major: str, version: str = "2017") -> dict:
 
 def compute_2017(labor: float, major: str, *, tax_mode: str = "一般计税",
                  machinery: float = 0.0, region: str = "在市区",
-                 other: float = 0.0) -> dict:
+                 other: float = 0.0, tax_rate_override: float | None = None) -> dict:
     """2017 口径取费。
 
     关键：费率表的 base 字段决定基数，不能一律用人工费——
@@ -102,10 +102,14 @@ def compute_2017(labor: float, major: str, *, tax_mode: str = "一般计税",
                 continue
             if it.get("地区") and it["地区"] != region:
                 continue
-            amt = round(pretax * it["费率"] / 100.0, 2)
+            rate = float(it["费率"])
+            # 税率覆盖：营改增后增值税率多次下调（11%→10%→9%），实际工程常按现行税率计
+            if tax_rate_override is not None and "增值税" in proj:
+                rate = float(tax_rate_override)
+            amt = round(pretax * rate / 100.0, 2)
             tax += amt
             steps.append({"类别": cat, "项目": proj, "基数名称": it["基数"],
-                          "基数": pretax, "费率": it["费率"], "金额": amt})
+                          "基数": pretax, "费率": rate, "金额": amt})
     tax = round(tax, 2)
     return {"状态": "OK", "口径": "2017", "专业": major, "计税": tax_mode,
             "定额人工费": round(labor, 2), "定额机械费": round(machinery, 2),
