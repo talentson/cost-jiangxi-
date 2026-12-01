@@ -508,6 +508,8 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
     <label>计税 <select id="tax"><option>一般计税</option><option>简易计税</option></select></label>
     <label>税率(%) <input id="rate" type="number" step="0.01" placeholder="默认 9 / 3.36"></label>
     <label>下浮率(%) <input id="down" type="number" step="0.01" value="0"></label>
+    <label>从工程导入 <select id="imp"><option value="">—</option></select></label>
+    <button class="ghost" onclick="doImport()">导入</button>
     <button class="ghost" onclick="addRow()">+ 增加单位工程</button>
     <button onclick="calc()">计算</button>
   </div>
@@ -519,6 +521,14 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
 </main>
 <script>
 let MAJORS=[];
+fetch('/api/projects').then(r=>r.json()).then(d=>{
+  const sel=document.getElementById('imp');
+  (d['projects']||d||[]).forEach(p=>{
+    const id=p.id||p.project_id||p.pid||'';
+    if(!id) return;
+    const o=document.createElement('option'); o.value=id; o.textContent=(p.name||id).slice(0,32); sel.appendChild(o);
+  });
+}).catch(()=>{});
 fetch('/api/cost/majors').then(r=>r.json()).then(d=>{
   MAJORS=d['专业']||[];
   document.getElementById('hint').textContent='专业 '+MAJORS.length+' 个';
@@ -537,6 +547,22 @@ function addRow(name, major){
    '<td><input class="num" type="number" step="0.01" value="0"></td>'+
    '<td><button class="ghost" onclick="this.closest(\'tr\').remove()">×</button></td>';
   tb.appendChild(tr);
+}
+function doImport(){
+  const pid=document.getElementById('imp').value;
+  if(!pid){ alert('先选择工程'); return; }
+  fetch('/api/cost/import/'+encodeURIComponent(pid)).then(r=>r.json()).then(d=>{
+    if(d['状态']!=='OK'){ alert(d['状态']||'导入失败'); return; }
+    const tb=document.querySelector('#tb tbody');
+    tb.innerHTML='';
+    addRow(d['名称']||pid, '建筑工程');
+    const tr=tb.lastElementChild, q=tr.querySelectorAll('input');
+    q[1].value=d['分部分项']||0;
+    q[2].value=d['人工费']||0;
+    q[3].value=d['机械费']||0;
+    document.getElementById('hint').textContent=
+      '已导入：'+(d['名称']||'')+'（清单 '+d['清单条数']+' 条，定额 '+(d['匹配消耗量定额']||0)+' 条匹配）';
+  });
 }
 function rows(){
   return [...document.querySelectorAll('#tb tbody tr')].map(tr=>{
@@ -571,6 +597,12 @@ function calc(){
      document.getElementById('out').textContent='计算失败：'+e; });
 }
 </script></body></html>"""
+
+
+@app.get("/api/cost/import/{pid}")
+def api_cost_import(pid: str):
+    """从工程库导入取费基数（分部分项、人工费、机械费）。"""
+    return service.project_cost_basis(pid)
 
 
 @app.get("/cost", response_class=HTMLResponse)

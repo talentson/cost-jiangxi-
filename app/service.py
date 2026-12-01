@@ -709,3 +709,64 @@ def pipeline(pid: str, profession: str = "建筑工程", formats: tuple[str, ...
         outs.append(_convert_office(xlsx, fmt, os.path.dirname(xlsx)))
     return {"project": pid, "total": trace["total"], "balanced": trace["balanced"],
             "files": outs}
+
+def project_cost_basis(pid: str) -> dict:
+    """从工程库取「造价取费基数」：分部分项合价、清单条数、可用的定额清单。
+
+    人工费/机械费：若工程内有定额子目且能在消耗量库中匹配到，则汇总给出；否则为 None，
+    由使用方补录（不臆造）。
+    """
+    import json as _json
+    import sqlite3 as _sq
+    path = os.path.join(ROOT, "projects", "v1", pid, "project.json")
+    if not os.path.isfile(path):
+        return {"状态": "无此工程"}
+    d = _json.load(open(path, encoding="utf-8"))
+    total = 0.0
+    bills_n = 0
+    quota_codes = []
+    for u in d.get("project", {}).get("units", []):
+        for sec in u.get("sections", []):
+            for b in sec.get("bills", []):
+                bills_n += 1
+                try:
+                    total += float(str(b.get("amount") or 0).replace(",", ""))
+                except ValueError:
+                    pass
+                for q in b.get("quotas") or []:
+                    if q.get("no"):
+                        quota_codes.append(str(q["no"]))
+    labor = mech = None
+    matched = 0
+    if quota_codes:
+        qdb = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "out", "sjms_quota.sqlite")
+        if os.path.isfile(qdb):
+            con = _sq.connect(f"file:{qdb}?mode=ro", uri=True)
+            try:
+                lab = mac = 0.0
+                for code in set(quota_codes):
+                    rows = con.execute(
+                        "SELECT 单价, 消耗量, 类别 FROM quota_consum_full WHERE 子目编号=? LIMIT 500",
+                        (code,)).fetchall()
+                    if not rows:
+                        continue
+                    matched += 1
+                    for price, qty, kind in rows:
+                        amt = float(price or 0) * float(qty or 0)
+                        if str(kind) == "1":
+                            lab += amt
+                        elif str(kind) == "3":
+                            mac += amt
+                if matched:
+                    labor, mech = round(lab, 2), round(mac, 2)
+            finally:
+                con.close()
+    return {"状态": "OK", "工程": d.get("project_id", pid),
+            "名称": d.get("project", {}).get("name", ""),
+            "口径": (d.get("source_meta") or {}).get("caliber", ""),
+            "分部分项": round(total, 2), "清单条数": bills_n,
+            "定额条数": len(set(quota_codes)), "匹配消耗量定额": matched,
+            "人工费": labor, "机械费": mech,
+            "说明": ("人工/机械费按定额消耗量汇总" if matched
+                     else "工程内定额未匹配到消耗量库，人工/机械费需补录")}
