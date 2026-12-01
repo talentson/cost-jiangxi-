@@ -22,6 +22,47 @@ spec = importlib.util.spec_from_file_location("asm", os.path.join(HERE, "assembl
 asm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(asm)
 
+try:
+    _ip_spec = importlib.util.spec_from_file_location("ip", os.path.join(HERE, "info_price.py"))
+    ip = importlib.util.module_from_spec(_ip_spec)
+    _ip_spec.loader.exec_module(ip)
+except Exception:                                            # noqa: BLE001
+    ip = None
+
+STEEL_KW = ("钢板", "型钢", "角钢", "槽钢", "工字钢", "圆钢", "钢筋", "钢管", "钢")
+
+
+def _steel_overrides(quotas: list) -> dict:
+    """按信息价替换钢材类材料单价（金属构件类才需要）。"""
+    if ip is None:
+        return {}
+    out = {}
+    for q in quotas:
+        it = asm.q17.load_norm_any(str(q.get("编号") or ""), qty=1.0,
+                                   book=str(q.get("book") or "2004"))
+        if not it:
+            continue
+        for c in it.consumptions:
+            if c.kind != "材料" or not c.unit:
+                continue
+            if not any(k in c.name for k in STEEL_KW):
+                continue
+            h = ip.latest(c.name, unit=c.unit)
+            if not (h and h.get("price")):
+                continue
+            # 单位必须一致：钢材常按 t / kg / m，混用会把单价放大几百倍
+            iu = str(h.get("unit") or "").strip().lower()
+            cu = str(c.unit or "").strip().lower()
+            if iu and cu and iu != cu:
+                continue
+            newp = float(h["price"])
+            oldp = float(c.price or 0)
+            # 变动超过 3 倍视为口径异常，不替换
+            if oldp > 0 and (newp / oldp > 3 or newp / oldp < 1 / 3):
+                continue
+            out[c.name] = newp
+    return out
+
 
 def _num(v, default=0.0) -> float:
     try:
@@ -45,7 +86,8 @@ def load_bills(pid_or_path: str) -> tuple[str, list]:
     return d.get("project", {}).get("name", ""), bills
 
 
-def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0) -> dict:
+def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0,
+        with_info_price: bool = False) -> dict:
     name, bills = load_bills(pid_or_path)
     if not bills:
         return {"状态": "无清单"}
@@ -66,6 +108,10 @@ def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0) -> dict:
                          "源合价": _num(b.get("amount")), "试算合价": None,
                          "比值": None, "状态": "无定额"})
             continue
+        overrides = _steel_overrides(quotas) if with_info_price else {}
+        if overrides:
+            for q in quotas:
+                q["swaps"] = [{"规则": "材料换价", "参数": overrides}]
         r = asm.assemble_multi({"名称": b.get("name"), "单位": b.get("unit"),
                                 "工程量": _num(b.get("qty"))}, quotas,
                                rate_manage=manage, rate_profit=profit)
@@ -87,8 +133,13 @@ def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0) -> dict:
 def main() -> int:
     pids = [os.path.basename(os.path.dirname(p))
             for p in sorted(glob.glob(os.path.join(ROOT, "projects", "v1", "*", "project.json")))]
-    target = sys.argv[1] if len(sys.argv) > 1 else (pids[0] if pids else "")
-    r = run(target)
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    flags = [a for a in sys.argv[1:] if a.startswith("-")]
+    target = args[0] if args else (pids[0] if pids else "")
+    with_info = "--with-info-price" in flags or "-i" in flags
+    r = run(target, with_info_price=with_info)
+    if with_info:
+        print("（已按省信息价替换钢材类材料单价）")
     if r.get("状态") != "OK":
         print("试算失败：", r.get("状态"))
         return 1

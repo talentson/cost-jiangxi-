@@ -67,6 +67,14 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
                 r = sw.curing_swap(item, to_film=True)
             elif rule == "按配合比换标号":
                 r = sw.concrete_grade_by_mix(item, s["参数"])
+            elif rule == "材料换价":
+                ov = s.get("参数") or {}
+                n = 0
+                for c in item.consumptions:
+                    if c.kind == "材料" and c.name in ov:
+                        c.price = float(ov[c.name])
+                        n += 1
+                r = {"规则": "材料换价", "替换": [{"数量": n}], "缺失": []}
             else:
                 applied.append({"规则": rule, "结果": "未实现"})
                 continue
