@@ -36,6 +36,8 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
              rate_profit: float = 0.0) -> dict:
     """清单项组价。bill={"名称","单位","工程量"}；swaps=[{"规则":"混凝土换等级","参数":"C30"},…]"""
     steps = []
+    if not (quota_code or "").strip():
+        return {"状态": "无定额编号", "说明": "定额编号为空", "步骤": steps}
     # 1) 单位换算（若调用方已给出定额量，则跳过换算，避免重复除以系数）
     if bill.get("已是定额量"):
         conv = {"定额量": float(bill.get("工程量", 0) or 0),
@@ -45,6 +47,9 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
         conv = cv.to_quota_qty(bill.get("工程量", 0), bill.get("单位", ""), qunit)
     if conv["定额量"] is None:
         return {"状态": "无法换算", "说明": conv["说明"], "步骤": steps}
+    # 单位不一致且未声明「已是定额量」→ 拒绝换算，避免把 t 当 m3 直接相乘
+    if (not bill.get("已是定额量")) and str(conv.get("说明", "")).startswith("单位不同"):
+        return {"状态": "单位不符", "说明": conv["说明"], "步骤": steps}
     steps.append({"step": "单位换算", "detail": conv["说明"], "定额量": conv["定额量"]})
 
     # 2) 装载消耗量

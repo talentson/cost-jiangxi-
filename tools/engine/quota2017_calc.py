@@ -133,6 +133,8 @@ def load_norm_any(code: str, qty: float = 1.0, *, book: str = "", db: str = DB):
     编号可带专业前缀（FJ17- / SZ17- / AZ17- / ZS05- …），带前缀时精确定位到册；
     不带前缀时按 book 或优先 2017 处理。
     """
+    if not (code or "").strip():
+        return None                     # 空编号直接拒绝，避免 LIKE '' 匹配全库
     import importlib.util as _iu
     import os as _os
     _here = _os.path.dirname(_os.path.abspath(__file__))

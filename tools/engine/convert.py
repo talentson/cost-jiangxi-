@@ -50,18 +50,37 @@ def to_quota_qty(bill_qty: float, bill_unit: str, quota_unit: str) -> dict:
 
 
 def quota_unit_of(code: str, book: str = "", db: str = DB) -> str:
-    """查定额单位（优先 2017 消耗量表，其次 quota 表）。"""
+    """查定额单位（优先消耗量表，其次老库 quota 表）。
+
+    编号可带专业前缀（FJ17-1-1），需先剥离前缀再查。
+    """
+    import importlib.util as _iu
+    import os as _os
+    _here = _os.path.dirname(_os.path.abspath(__file__))
+    prefix, raw = "", code
+    try:
+        sp = _iu.spec_from_file_location("qp", _os.path.join(_here, "quota_prefix.py"))
+        qp = _iu.module_from_spec(sp)
+        sp.loader.exec_module(qp)
+        prefix, raw = qp.split(code)
+        if prefix:
+            info = qp.resolve(code, db=db)
+            if info.get("状态") == "OK":
+                book = info["册"]
+                raw = info["编号"]
+    except Exception:                                        # noqa: BLE001
+        pass
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
         sql = "SELECT 子目单位 FROM quota_consum_full WHERE 子目编号=?"
-        args = [code]
+        args = [raw]
         if book:
             sql += " AND 册 LIKE ?"
             args.append("%" + book + "%")
         row = con.execute(sql + " LIMIT 1", args).fetchone()
         if row and row[0]:
             return row[0]
-        row = con.execute("SELECT 单位 FROM quota WHERE 编号=? LIMIT 1", (code,)).fetchone()
+        row = con.execute("SELECT 单位 FROM quota WHERE 编号=? LIMIT 1", (raw,)).fetchone()
         return row[0] if row else ""
     finally:
         con.close()
