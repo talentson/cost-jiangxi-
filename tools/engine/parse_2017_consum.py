@@ -81,6 +81,25 @@ def parse_page(eng, page) -> list[dict]:
                     cols = [x for x, _ in nums2]
                     codes = codes + [""] * (len(cols) - len(codes))
                     break
+            # 编号数 < 列数：按最后一个有效编号尾数递推补齐
+            if len(codes) < len(cols):
+                m = None
+                for c in reversed(codes):
+                    m = re.match(r"^(.*?)(\d+)$", c or "")
+                    if m:
+                        break
+                if m:
+                    pre, num = m.group(1), int(m.group(2))
+                    idx = max((i for i, c in enumerate(codes) if c), default=-1)
+                    for k in range(idx + 1, len(codes)):
+                        num += 1
+                        codes[k] = "%s%d" % (pre, num)
+                    while len(codes) < len(cols):
+                        num += 1
+                        codes.append("%s%d" % (pre, num))
+            # 硬校验：编号数必须等于列数，否则整页跳过（宁缺不错）
+            if len(codes) != len(cols):
+                return []
             break
     if not cols:
         return []
@@ -94,15 +113,22 @@ def parse_page(eng, page) -> list[dict]:
             continue
         # 单价 = 第一个数字且 x 在最左侧数字
         nums.sort()
-        # 单价列必在子目列左侧 30pt 之外；否则该行是汇总行（基价/人工费/材料费）
-        if not nums or nums[0][0] > cols[0] - 30:
+        if not nums:
             continue
-        price_x, price = nums[0]
+        # 有独立单价列（在子目列左侧 30pt 外）才取单价；否则全部视为各子目数量
+        has_price_col = nums[0][0] <= cols[0] - 30
+        price_x = nums[0][0] if has_price_col else cols[0] - 40
+        price = nums[0][1] if has_price_col else None
         qtys = {}
-        for x, v in nums[1:]:
-            j = min(range(len(cols)), key=lambda i: abs(cols[i] - x))
-            if abs(cols[j] - x) <= 45:
-                qtys[j] = v
+        qnums = nums[1:] if has_price_col else nums
+        if len(qnums) == len(cols):
+            # 数量个数与子目数一致：按顺序分配（列宽差异不影响）
+            qtys = {i: v for i, (x, v) in enumerate(qnums)}
+        else:
+            for x, v in qnums:
+                j = min(range(len(cols)), key=lambda i: abs(cols[i] - x))
+                if abs(cols[j] - x) <= 45:
+                    qtys[j] = v
         if not qtys:
             continue
         # OCR 补名称/单位（同一 y ±4）
