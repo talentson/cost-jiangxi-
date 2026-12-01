@@ -10,9 +10,11 @@ import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))  # repo root
 spec = importlib.util.spec_from_file_location("gi", os.path.join(HERE, "parse_glodon_index.py"))
 gi = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gi)
+from tools.engine.quota_2017_source import recompute  # noqa: E402
 
 ROOT = os.environ.get(
     "PRICING_ROOT",
@@ -49,11 +51,11 @@ def main() -> int:
                   AND length(trim(g.名称)) > 3)
         """, ("%" + lib_kw + "%(2017)%", book_prefix + "%", "%" + lib_kw + "%(2017)%"))
     con.commit()
-    fixed = con.execute("""SELECT COUNT(*) FROM quota_2017_full
-                           WHERE 名称 IN (SELECT 名称 FROM quota_2017_glodon)""").fetchone()[0]
+    # 名称被覆盖后必须同步刷新「来源」，否则重建链会把广联达名称标成 OCR。
+    res = recompute(con)
     con.close()
-    print("导入 %d 条（%d 册）｜quota_2017_full 名称已覆盖 %d 条"
-          % (total, len(per), fixed))
+    print("导入 %d 条（%d 册）｜名称来源刷新 matched=%d changed=%d"
+          % (total, len(per), res["matched"], res["changed"]))
     for lib, n in per:
         print("  %-40s %5d" % (lib[:38], n))
     return 0
