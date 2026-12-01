@@ -86,7 +86,11 @@ def build(project: dict, rates: dict | None = None) -> dict:
         tax = round(pretax * float(r.get("税金", 9)) / 100.0, 2)
         total = round(pretax + tax, 2)
         rate_src = "传入费率"
+    # 下浮（中标下浮率）：只作用于总造价，且留痕
+    down = float(project.get("下浮率", 0) or 0)
+    final_total = round(total * (1 - down / 100.0), 2)
     return {
+        "下浮率%": down, "下浮后总造价": final_total,
         "分部分项": round(fbfx_total, 2),
         "措施一(脚手架/模板)": round(m1_total, 2),
         "措施二(垂直运输等)": round(m2_total, 2),

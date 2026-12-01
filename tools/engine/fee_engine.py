@@ -148,6 +148,63 @@ def compute_2024(labor: float, *, tax_mode: str = "一般计税",
             "税前费用合计": pretax, "增值税": tax, "费用合计": round(pretax + tax, 2)}
 
 
+def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = "在市区",
+                  other: float = 0.0, tax_rate_override: float | None = None,
+                  bill_includes_manage: bool = True,
+                  measure_override: float | None = None) -> dict:
+    """建设项目多专业取费：各单位工程按自己的专业费率计取，再汇总计税。
+
+    units = [{"单位工程":"道路","专业":"市政建筑工程","人工费":x,"机械费":y,"其他项目":0}, …]
+    单专业项目传一条即可（与 compute_2017 等价）。
+
+    bill_includes_manage: 分部分项是否为「综合单价合价」（已含管理费+利润）。
+      清单计价常规为 True —— 此时管理费/利润只作分析，不重复计入合计。
+      定额计价为 False —— 需另加管理费/利润。
+    """
+    parts, tot = [], {"总价措施费": 0.0, "企业管理费": 0.0, "利润": 0.0, "规费": 0.0}
+    for u in units:
+        fe = compute_2017(float(u.get("人工费", 0)), u.get("专业", "建筑工程"),
+                          tax_mode=tax_mode, machinery=float(u.get("机械费", 0)),
+                          region=region, other=float(u.get("其他项目", 0)))
+        if fe.get("状态") != "OK":
+            parts.append({"单位工程": u.get("单位工程", ""), "专业": u.get("专业", ""),
+                          "状态": "无费率"})
+            continue
+        bf = float(u.get("分部分项", 0) or 0)     # 该单位工程的分部分项合价
+        extra = 0.0 if bill_includes_manage else (fe["企业管理费"] + fe["利润"])
+        parts.append({"单位工程": u.get("单位工程", ""), "专业": u.get("专业", ""),
+                      "分部分项": round(bf, 2),
+                      "人工费": fe["定额人工费"], "机械费": fe["定额机械费"],
+                      "总价措施费": fe["总价措施费"], "企业管理费": fe["企业管理费"],
+                      "利润": fe["利润"], "规费": fe["规费"],
+                      "税前工程造价": round(bf + fe["总价措施费"] + fe["规费"] + extra, 2),
+                      "状态": "OK"})
+        for k in tot:
+            tot[k] += fe[k]
+    pretax = round(sum(p.get("税前工程造价", 0) for p in parts) + float(other or 0), 2)
+    if measure_override is not None:
+        # 用源表实测措施费替换费率计算值（对账/审核场景）
+        diff = float(measure_override) - round(tot["总价措施费"], 2)
+        pretax = round(pretax + diff, 2)
+        tot["总价措施费"] = float(measure_override)
+    # 税金按汇总税前统一计（分专业税额一致，合并计税是常规做法）
+    rate = float(tax_rate_override) if tax_rate_override is not None else (
+        11.0 if tax_mode == "一般计税" else 3.0)
+    tax = round(pretax * rate / 100.0, 2)
+    if tax_mode == "简易计税":
+        tax = round(tax + pretax * 0.36 / 100.0, 2)      # 附加税（市区）
+    return {"状态": "OK", "口径": "2017-多专业", "计税": tax_mode,
+            "分部分项含管理利润": bill_includes_manage,
+            "单位工程数": len(units),
+            "总价措施费": round(float(tot["总价措施费"]), 2),
+            "措施费覆盖": measure_override,
+            "企业管理费": round(tot["企业管理费"], 2),
+            "利润": round(tot["利润"], 2), "规费": round(tot["规费"], 2),
+            "其他项目": round(float(other or 0), 2),
+            "税前工程造价": pretax, "税率": rate, "税金": tax,
+            "费用合计": round(pretax + tax, 2), "分专业": parts}
+
+
 def compare(labor: float, major: str = "建筑工程") -> dict:
     """同一人工费下 2017 与 2024 口径对比。"""
     a = compute_2017(labor, major)
