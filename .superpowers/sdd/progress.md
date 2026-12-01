@@ -1,9 +1,21 @@
 # SDD progress（接续卡）
 
-更新时间：2026-11-25 11:30
+更新时间：2026-12-01（T-20261201-001 2017 名称来源修正：note/来源列同源、core 931 passed）
 HEAD：以 `git log -1` 为准（本卡证据基线 `2c9d326`）
 规则：每轮开始读本文件；每轮结束更新「当前阶段 / 下一动作 / 阻塞 / 证据」；阶段未复盘不进下一阶段。
 本文件已入库（Q24，`434ef1e`）；仅 `.superpowers/sdd/_scratch/` 忽略。
+
+## 12-01 T-20261201-001 2017 定额名称来源修正（完成，待提交）
+
+- 问题：`app/service.py` health note 仍写「名称取自同页 OCR」；`quota_2017_full.来源` 14,313 行全带「OCR名称」。
+- 只读复算：总行 14,313；书↔库+同号+同名且长度 ≥4 = **14,212**；不卡长度 = 14,213，差 1 行为房建 5-447「天沟板」（3 字）；无同编号 101、同号异名 0。
+- 根因：`build_2017_full.py` 组装时写死来源；后续 `ocr_line`/`std17`/`import_glodon_2017` 只改名称不改来源；health note 硬编码。
+- 修复：新增 `tools/engine/quota_2017_source.py`（唯一判定实现）+ `recompute_2017_source.py`（备份/分布/幂等）；`import_glodon_2017.py` 覆盖名称后刷新来源；`service.health()` 增加 `full_name_from_glodon` 并由同源函数生成 note。
+- 数据：改前备份 `out/qa/backup_sjms_quota_pre_2017source_20261201_112333.sqlite`（162.7 MB）；改后 广联达 14,212 / OCR 101；重跑 `changed=0`。
+- 环境堵点：`.venv` SQLite 3.53.1 在本机只读连接无法落临时文件，大 `GROUP BY` 报 `unable to open database file`；已在 `service.health()` 与 `info_price._con()` 加 `PRAGMA temp_store=MEMORY`，PATH 3.13.7 无此问题；其他只读大分组仍可能中招，建议单独立任务统一收口。
+- 门禁：`scripts/test.ps1 -Tier core` → `931 passed, 2 skipped, 30 deselected, 2 warnings in 199.19s`，`TESTS=PASS`，basetemp `out/qa/pytest_full_20261201_112807`。
+- 证据：`docs/superpowers/specs/2026-12-01-2017名称来源口径-design.md`、`docs/superpowers/plans/2026-12-01-2017名称来源修正.md`、`.superpowers/memory/2026-12-01-T-20261201-001-名称来源修正.md`、`tests/test_quota_2017_name_source.py`（5 passed）。
+- 下一动作：逐文件提交；用户决定是否统一收口只读连接 temp_store，以及是否给 `2017三费提取报告.md` §四加「已被 §11.4 取代」指针。
 
 ## 当前阶段
 
