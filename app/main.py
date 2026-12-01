@@ -593,6 +593,15 @@ function showBills(list){
     tr.dataset.json=JSON.stringify(b); tb.appendChild(tr);
   });
 }
+let LAST=null;
+function expCost(){
+  if(!LAST){ alert('先算一次'); return; }
+  fetch('/api/cost/export',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({结果:LAST, 文件名:'造价成果_'+Date.now()+'.xlsx'})})
+   .then(r=>r.json()).then(d=>{
+     if(d['状态']==='OK') alert('已导出：'+d['路径']); else alert('导出失败：'+(d['detail']||''));
+   }).catch(e=>alert('导出失败：'+e));
+}
 function sugBill(i){
   const tr=document.querySelectorAll('#btb tbody tr')[i];
   const b=JSON.parse(tr.dataset.json);
@@ -631,6 +640,7 @@ function calcBill(i){
      let h='<b>'+b['名称']+'</b> 清单量 '+(b['工程量']||0)+b['单位']+'<br>';
      h+='定额合价 <b>'+f(d['定额合价'])+'</b>｜综合单价 <b>'+f(d['综合单价'])+'</b>｜源表合价 '+f(b['合价'])+'<br>';
      if(d['换价材料数']) h+='<div class="k">已按信息价替换 '+d['换价材料数']+' 种钢材单价</div>';
+     if(d['工程总造价']!=null){ LAST=d; h+='<div style="margin-top:8px"><button class="ghost" onclick="expCost()">导出 Excel</button></div>'; }
      if((d['风险提示']||[]).length){
        h+='<div style="background:#fff3cd;border-radius:6px;padding:6px 8px;margin-top:6px">'+
           '⚠ '+d['风险提示'].map(w=>w['提示']+(w['册数']?('（'+w['册数']+' 册）'):'')+
@@ -714,6 +724,23 @@ async def api_cost_bill(payload: dict):
         return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
+
+
+@app.post("/api/cost/export")
+async def api_cost_export(payload: dict):
+    """把造价结果导出 xlsx（造价汇总 / 分专业 / 清单明细 / 措施明细）。"""
+    mod = _load_tool("cost_report.py", "cost_report")
+    result = payload.get("结果") or {}
+    name = str(payload.get("文件名") or "造价成果.xlsx")
+    if not name.endswith(".xlsx"):
+        name += ".xlsx"
+    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "out", "造价成果", name)
+    try:
+        path = mod.export(result, out)
+        return {"状态": "OK", "路径": path}
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="导出失败：%s" % e) from e
 
 
 @app.get("/api/cost/suggest")
