@@ -63,6 +63,45 @@ def load_norm(code: str, qty: float = 1.0, *, book: str = "", price_overrides: d
 BOOK_MAP = {"房建": "房屋建筑%2017", "市政": "市政%2017", "安装": "通用安装%2017"}
 
 
+KIND_PREFIX = {"A": "人工", "B": "材料", "C": "机械"}
+
+
+def load_norm_legacy(code: str, qty: float = 1.0, *, db: str = DB) -> "calc.NormItem | None":
+    """老库回退装载：quota（基价/单位系数）+ consumption（人材机明细）。
+
+    广联达导出（quota_consum_full）与神机妙算（quota/consumption）是两套编号体系，
+    B1-204 / A6-29 这类编号只在老库里。类别由材料名前缀推断（A人工/B材料/C机械）。
+    """
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        head = con.execute("SELECT 名称, 单位, 单位系数 FROM quota WHERE 编号=? LIMIT 1",
+                           (code,)).fetchone()
+        if not head:
+            return None
+        rows = con.execute(
+            "SELECT 名称, 单位, 数量, 单价 FROM consumption WHERE 定额编号=?",
+            (code,)).fetchall()
+    finally:
+        con.close()
+    if not rows:
+        return None
+    name, unit, factor = head[0], head[1] or "", float(head[2] or 1)
+    cons = []
+    for nm, u, q, price in rows:
+        kind = KIND_PREFIX.get(str(nm or "")[:1], "材料")
+        cons.append(calc.Consumption(kind=kind, name=str(nm or ""), qty=float(q or 0),
+                                     price=float(price or 0), unit=str(u or "")))
+    return calc.NormItem(code=code, name=name, unit=unit, qty=qty, consumptions=cons)
+
+
+def load_norm_any(code: str, qty: float = 1.0, *, book: str = "", db: str = DB):
+    """统一装载：先查广联达导出，查不到回退老库。"""
+    it = load_norm(code, qty, book=book, db=db)
+    if it:
+        return it
+    return load_norm_legacy(code, qty, db=db)
+
+
 def compare_with_three_fee(code: str, book: str = "", db: str = DB) -> dict:
     """用消耗量算出的三费 vs quota_2017_full 的三费表（按册匹配）。"""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)

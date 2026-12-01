@@ -44,7 +44,7 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     steps.append({"step": "单位换算", "detail": conv["说明"], "定额量": conv["定额量"]})
 
     # 2) 装载消耗量
-    item = q17.load_norm(quota_code, qty=conv["定额量"], book=book)
+    item = q17.load_norm_any(quota_code, qty=conv["定额量"], book=book)
     if not item:
         return {"状态": "无消耗量", "说明": "子目 %s 在 %s 库中无消耗量" % (quota_code, book),
                 "步骤": steps}
