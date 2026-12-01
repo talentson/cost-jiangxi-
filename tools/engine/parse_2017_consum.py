@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""2017 定额消耗量重建（纯 OCR + 列坐标对齐）。
+"""2017 消耗量重建（v2）：文本层取「编号 + 单价 + 各子目数量」（精确），OCR 只补「名称/单位」。
 
-版式：编号行给出各子目列的 x 中心；材料行的 x<单价列 是「名称+单位」，
-其后按 x 对齐的数字依次为「单价」与各子目的消耗量。
+依据实测版式（文本层）：
+    y=99   1-1-109  1-1-110 ...            ← 子目列 x 中心
+    y=362  名称乱码(84) 单位(179) 854.78(215) 3.468(268) 4.131(315) ...  ← 单价 + 各列数量
 """
 from __future__ import annotations
 
@@ -30,75 +31,106 @@ STD = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
                    "standards", "jiangxi2017")
 CODE = re.compile(r"^\d{1,2}(?:-\d{1,3}){1,2}$")
 NUM = re.compile(r"^-?\d+(?:\.\d+)?$")
-UNIT = re.compile(r"^(工日|台班|kg|t|m|m2|m3|m²|m³|个|只|套|张|根|块|樘|组|处|座|副|桶|卷|m2·次)$")
+UNIT = re.compile(r"^(工日|台班|kg|t|m|m2|m3|m²|m³|个|只|套|张|根|块|樘|组|处|座|副|桶|卷|m2·次|100m2|100m3|10m3|km)$")
 
 
-def blocks(eng, page):
+def text_rows(page) -> dict[int, list[tuple[float, str]]]:
+    rows: dict[int, list] = {}
+    for b in page.get_text("dict")["blocks"]:
+        for ln in b.get("lines", []):
+            y = round(ln["bbox"][1])
+            for sp in ln.get("spans", []):
+                t = sp["text"].strip()
+                if t:
+                    rows.setdefault(y, []).append((round(sp["bbox"][0], 1), t))
+    return {y: sorted(v) for y, v in rows.items()}
+
+
+def ocr_by_y(eng, page) -> dict[int, list[tuple[float, str]]]:
     pix = page.get_pixmap(dpi=200)
     im = np.array(Image.open(io.BytesIO(pix.tobytes("png"))))
     res, _ = eng(im)
     sc = im.shape[0] / page.rect.height
-    out = []
+    out: dict[int, list] = {}
     for box, txt, _s in (res or []):
         cx = sum(p[0] for p in box) / 4 / sc
         cy = sum(p[1] for p in box) / 4 / sc
-        out.append({"x": cx, "y": cy, "t": txt.strip()})
+        out.setdefault(round(cy), []).append((round(cx, 1), txt.strip()))
     return out
 
 
 def parse_page(eng, page) -> list[dict]:
-    bs = blocks(eng, page)
-    # 编号行：同一 y 上出现 >=2 个编号
-    by_y: dict[int, list] = {}
-    for b in bs:
-        by_y.setdefault(round(b["y"] / 4) * 4, []).append(b)
+    trows = text_rows(page)
+    orows = ocr_by_y(eng, page)
+    # 编号行
     code_y, cols, codes = None, [], []
-    for y in sorted(by_y):
-        cs = [b for b in by_y[y] if CODE.match(b["t"])]
-        if len(cs) >= 2:
+    for y in sorted(trows):
+        cs = [(x, t) for x, t in trows[y] if CODE.match(t)]
+        if len(cs) >= 1:
+            cs.sort()
             code_y = y
-            cs_sorted = sorted(cs, key=lambda b: b["x"])
-            cols = [b["x"] for b in cs_sorted]
-            codes = [b["t"] for b in cs_sorted]
+            cols = [x for x, _ in cs]
+            codes = [t for _, t in cs]
+            # 列数不足时，用随后含最多数字的行（基价行）的 x 补齐列中心
+            for y2 in sorted(trows):
+                if y2 <= y or y2 - y > 60:
+                    continue
+                nums2 = [(x, t) for x, t in trows[y2] if NUM.match(t)]
+                if len(nums2) > len(cols):
+                    nums2.sort()
+                    cols = [x for x, _ in nums2]
+                    codes = codes + [""] * (len(cols) - len(codes))
+                    break
             break
     if not cols:
         return []
-    out = []
-    for y in sorted(by_y):
-        if y <= code_y:
+    res = []
+    for y in sorted(trows):
+        if y <= code_y + 10:
             continue
-        row = sorted(by_y[y], key=lambda b: b["x"])
-        units = [b for b in row if UNIT.match(b["t"])]
-        if not units:
+        cells = trows[y]
+        nums = [(x, float(t)) for x, t in cells if NUM.match(t)]
+        if len(nums) < 2:
             continue
-        u = units[0]
-        names = [b["t"] for b in row if b["x"] < u["x"] and not NUM.match(b["t"])]
-        nums = [b for b in row if b["x"] > u["x"] and NUM.match(b["t"])]
-        if not names or not nums:
+        # 单价 = 第一个数字且 x 在最左侧数字
+        nums.sort()
+        # 单价列必在子目列左侧 30pt 之外；否则该行是汇总行（基价/人工费/材料费）
+        if not nums or nums[0][0] > cols[0] - 30:
             continue
-        price = float(nums[0]["t"])
+        price_x, price = nums[0]
         qtys = {}
-        for nb in nums[1:]:
-            # 归到最近的子目列
-            j = min(range(len(cols)), key=lambda i: abs(cols[i] - nb["x"]))
-            if abs(cols[j] - nb["x"]) <= 45:
-                qtys[j] = float(nb["t"])
-        nm = "".join(names)[:24]
-        for pre in ("人工", "材料", "机械", "人", "材", "机"):
-            if nm.startswith(pre) and len(nm) > len(pre) + 1:
-                nm = nm[len(pre):]
-                break
-        out.append({"name": nm, "unit": u["t"], "price": price,
-                    "qtys": qtys, "cols": cols, "codes": codes})
-    return out
+        for x, v in nums[1:]:
+            j = min(range(len(cols)), key=lambda i: abs(cols[i] - x))
+            if abs(cols[j] - x) <= 45:
+                qtys[j] = v
+        if not qtys:
+            continue
+        # OCR 补名称/单位（同一 y ±4）
+        name, unit = "", ""
+        for oy in orows:
+            if abs(oy - y) > 5:
+                continue
+            for ox, t in sorted(orows[oy]):
+                if UNIT.match(t) and not unit:
+                    unit = t
+                elif ox < price_x and t and not NUM.match(t) and not UNIT.match(t) and not name:
+                    name = t
+            break
+        # 只保留真正的人材机行：名称≥3 字且带单位（排除基价/人工费/材料费汇总行）
+        if len(name) < 3 or not unit:
+            continue
+        res.append({"name": name[:24], "unit": unit, "price": price,
+                    "qtys": qtys, "codes": codes})
+    return res
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--pattern", default="*市政*第一册*.pdf")
-    ap.add_argument("--book", default="市政")
-    ap.add_argument("--start", type=int, default=28)
+    ap.add_argument("--book", default="市政一")
+    ap.add_argument("--start", type=int, default=1)
     ap.add_argument("--pages", type=int, default=8)
+    ap.add_argument("--no-write", action="store_true")
     a = ap.parse_args()
     files = glob.glob(os.path.join(STD, a.pattern))
     if not files:
@@ -115,12 +147,13 @@ def main() -> int:
                 code = g["codes"][j] if j < len(g["codes"]) else ""
                 rows.append((a.book, pno + 1, code, g["name"], g["unit"], g["price"], q))
         print("  p%-2d 材料行 %d" % (pno + 1, len(got)), flush=True)
-        if got:
+        if got and pno < a.start + 1:
             for g in got[:3]:
-                print("     ", g["name"], g["unit"], g["price"], list(g["qtys"].items())[:3])
+                print("     ", g["name"], "|", g["unit"], "|", g["price"], "|",
+                      [(g["codes"][j] if j < len(g["codes"]) else "", q) for j, q in list(g["qtys"].items())[:3]])
     doc.close()
     print("材料行 %d，展开 %d 条" % (mat, len(rows)))
-    if rows:
+    if not a.no_write and rows:
         con = sqlite3.connect(DB)
         con.execute("""CREATE TABLE IF NOT EXISTS quota_consum_2017(
             书 TEXT, 页 INT, 定额编号 TEXT, 材料名 TEXT, 单位 TEXT, 单价 REAL, 数量 REAL)""")
