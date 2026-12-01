@@ -95,7 +95,30 @@ def load_norm_legacy(code: str, qty: float = 1.0, *, db: str = DB) -> "calc.Norm
 
 
 def load_norm_any(code: str, qty: float = 1.0, *, book: str = "", db: str = DB):
-    """统一装载：先查广联达导出，查不到回退老库。"""
+    """统一装载：用 quota_index_merged 判定来源后定向加载（避免每次盲试两套库）。"""
+    src = None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            # 按「册 + 编号」定位；给了 book 就优先该册，未给则优先广联达 2017
+            if book:
+                row = con.execute(
+                    "SELECT 来源 FROM quota_index_merged WHERE 编号=? AND 册 LIKE ? LIMIT 1",
+                    (code, "%" + book + "%")).fetchone()
+            else:
+                row = con.execute(
+                    "SELECT 来源 FROM quota_index_merged WHERE 编号=? "
+                    "ORDER BY CASE WHEN 册 LIKE '%2017%' THEN 0 ELSE 1 END LIMIT 1",
+                    (code,)).fetchone()
+            src = row[0] if row else None
+        finally:
+            con.close()
+    except sqlite3.OperationalError:
+        src = None
+    if src == "老库":
+        it = load_norm_legacy(code, qty, db=db)
+        if it:
+            return it
     it = load_norm(code, qty, book=book, db=db)
     if it:
         return it
