@@ -271,6 +271,9 @@ def health() -> dict:
                       "out", "sjms_quota.sqlite")
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     try:
+        # 只读库上做 GROUP BY 时，部分 SQLite 构建（.venv 3.53.1）无法落临时文件；
+        # 内存临时表既避开该问题，也避免健康检查写盘。
+        con.execute("PRAGMA temp_store=MEMORY")
         prod = con.execute("SELECT COUNT(*) FROM quota_book").fetchone()[0]
         priced = con.execute("SELECT COUNT(*) FROM quota_book WHERE ifnull(基价,0)>0").fetchone()[0]
         cand = con.execute("SELECT COUNT(*) FROM quota_book_cand").fetchone()[0]
@@ -321,6 +324,14 @@ def health() -> dict:
                     full_name_ok += 1
         except sqlite3.OperationalError:
             pass
+        full_name_glodon = 0
+        try:
+            from tools.engine.quota_2017_source import counts as _q17_counts, note as _q17_note
+            full_name_glodon = int(_q17_counts(con)["from_glodon"])
+            q17_note = _q17_note(full_items, full_labor, full_name_glodon)
+        except (ImportError, sqlite3.OperationalError):
+            q17_note = ("2017/2023 全量条目 %d 条（其中 %d 条带人工费）：三费由 PDF 文本层直取并自校验；"
+                        "名称来源未统计" % (full_items, full_labor))
         import re as _re
         std_rows = con.execute("SELECT 定额编号 FROM std17_item_v2").fetchall()
         covered = 0
@@ -343,11 +354,10 @@ def health() -> dict:
                           "full_name_ok": full_name_ok,
                           "full_name_real": name_real,
                           "full_name_real_ratio": round(name_real / max(full_items, 1), 3),
+                          "full_name_from_glodon": full_name_glodon,
                           "usable": bool(full_labor / max(full_items, 1) > 0.5
                                          and name_real / max(full_items, 1) > 0.8),
-                          "note": ("2017/2023 全量条目 %d 条（其中 %d 条带人工费）：三费由 PDF 文本层直取并自校验；"
-                                   "名称取自同页 OCR，部分为片段，作候选使用"
-                                   % (full_items, full_labor))}}
+                          "note": q17_note}}
 
 
 def project_profile(pid: str) -> dict:
