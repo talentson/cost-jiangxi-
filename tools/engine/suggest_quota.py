@@ -24,8 +24,27 @@ def _clean(s: str) -> str:
     return t
 
 
+def template_hits(bill_name: str, db: str = DB) -> list[dict]:
+    """先查历史组价模板（同类清单曾用过的定额组合）。"""
+    import importlib.util as _iu
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        sp = _iu.spec_from_file_location("qt", os.path.join(here, "quota_templates.py"))
+        qt = _iu.module_from_spec(sp)
+        sp.loader.exec_module(qt)
+        hits = qt.lookup(bill_name, db=db)
+    except Exception:                                        # noqa: BLE001
+        return []
+    out = []
+    for h in hits:
+        out.append({"编号": ",".join(h["定额组合"]), "名称": "历史组价模板",
+                    "单位": "", "相似度": 100.0, "来源": "模板",
+                    "出现次数": h["出现次数"]})
+    return out
+
+
 def suggest(bill_name: str, prefix: str = "", topk: int = 5, db: str = DB) -> list[dict]:
-    """在 prefix 对应册里找名称最相似的定额。"""
+    """在 prefix 对应册里找名称最相似的定额（历史模板优先排在前面）。"""
     from rapidfuzz import fuzz, process
     if not os.path.isfile(db):
         return []
@@ -49,7 +68,7 @@ def suggest(bill_name: str, prefix: str = "", topk: int = 5, db: str = DB) -> li
     names = [_clean(r[1]) for r in rows]
     q = _clean(bill_name)
     hits = process.extract(q, names, scorer=fuzz.token_set_ratio, limit=topk)
-    out = []
+    out = template_hits(bill_name, db=db)
     for _n, score, idx in hits:
         code, name, unit, book = rows[idx]
         # 还原带前缀编号
