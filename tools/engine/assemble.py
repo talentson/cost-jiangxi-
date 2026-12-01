@@ -146,7 +146,13 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     total_quota = item.total                      # 定额量 × 基价
     manage = round(float(total_quota) * rate_manage / 100.0, 2)
     profit = round(float(total_quota) * rate_profit / 100.0, 2)
-    unit_price = round((float(total_quota) + manage + profit) / max(bill.get("工程量", 0) or 1, 1e-9), 2)
+    bill_qty = max(float(bill.get("工程量", 0) or 0), 1e-9)
+    unit_price = round((float(total_quota) + manage + profit) / bill_qty, 2)
+    # 双口径单价：清单自然单位 vs 定额扩大单位
+    quota_qty = float(conv["定额量"] or 0)
+    price_per_quota_unit = round(float(total_quota) / quota_qty, 2) if quota_qty else None
+    from_unit = cv.unit_factor(item.unit or "")
+    per_natural = round(price_per_quota_unit / from_unit[0], 2) if price_per_quota_unit else None
     steps.append({"step": "计价", "detail": "合价 %.2f + 管理费 %.2f + 利润 %.2f" %
                   (total_quota, manage, profit), "综合单价": unit_price})
 
@@ -157,7 +163,11 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
             "人工费": c["人工费"], "材料费": c["材料费"], "机械费": c["机械费"],
             "合价": round(float(total_quota), 2), "管理费": manage, "利润": profit,
             "综合单价": unit_price, "换算": applied, "步骤": steps,
-            "材料价差": round(diff_total, 2), "价差明细": diff_rows}
+            "材料价差": round(diff_total, 2), "价差明细": diff_rows,
+            "定额单位": item.unit, "定额单位系数": from_unit[0],
+            "每定额单位基价": price_per_quota_unit,
+            "每自然单位基价": per_natural,
+            "自然单位": from_unit[1]}
 
 
 def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,

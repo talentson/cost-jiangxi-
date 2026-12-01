@@ -784,7 +784,13 @@ def api_cost_units(name: str = ""):
     if not name:
         raise HTTPException(status_code=400, detail="缺少清单名称")
     mod = _load_tool("unit_options.py", "unit_options")
-    return {"清单": name, "单位选项": mod.lookup_units(name)}
+    us = mod.lookup_units(name)
+    for u in us:
+        info = mod.unit_info(u["单位"])
+        u["基本单位"] = info["基本单位"]
+        u["系数"] = info["系数"]
+        u["需换算系数"] = bool(info.get("需换算系数"))
+    return {"清单": name, "单位选项": us}
 
 
 @app.post("/api/cost/qty")
