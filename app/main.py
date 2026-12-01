@@ -506,8 +506,11 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
       <select id="std"><option value="2017">2017（江西费用定额）</option><option value="2024">2024（GB/T 50500-2024）</option></select>
     </label>
     <label>计税 <select id="tax"><option>一般计税</option><option>简易计税</option></select></label>
-    <label>税率(%) <input id="rate" type="number" step="0.01" placeholder="默认 9 / 3.36"></label>
+    <label>税率(%) <input id="rate" type="number" step="0.01" placeholder="留空=定额表(11/3)"></label>
     <label>下浮率(%) <input id="down" type="number" step="0.01" value="0"></label>
+    <label>让利率(%) <input id="conc" type="number" step="0.01" value="0"></label>
+    <label>让利金额 <input id="concAmt" type="number" step="0.01" value="0"></label>
+    <span class="k" style="font-size:12px;max-width:220px">税率留空按定额表（2017 一般 11%、简易 3%）；现行增值税 9%，可在此按实际填</span>
     <label>从工程导入 <select id="imp"><option value="">—</option></select></label>
     <button class="ghost" onclick="doImport()">导入</button>
     <label style="white-space:nowrap"><input type="checkbox" id="usip" style="width:auto"> 按信息价换钢价</label>
@@ -748,7 +751,9 @@ function rows(){
 function f(x){ return (x==null?'-':(+x).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})); }
 function calc(){
   const body={标准:document.getElementById('std').value, 计税:document.getElementById('tax').value,
-    下浮率:+document.getElementById('down').value||0, 单位工程:rows(),
+    下浮率:+document.getElementById('down').value||0,
+    让利率:+document.getElementById('conc').value||0,
+    让利金额:+document.getElementById('concAmt').value||0, 单位工程:rows(),
     其他项目:typeof otherItems==='function'?otherItems():[]};
   const rr=document.getElementById('rate').value;
   if(rr) body.税率=+rr;
@@ -757,8 +762,10 @@ function calc(){
      const o=document.getElementById('out'); o.style.display='block';
      let h='<div class="big">工程总造价 '+f(d['费用合计']||d['工程总造价'])+' 元</div>';
      if(d['下浮后总造价']!=null) h+='<div class="k">下浮 '+(d['下浮率%']||0)+'% 后 '+f(d['下浮后总造价'])+' 元</div>';
+     if(d['让利金额']) h+='<div class="k">让利 '+f(d['让利金额'])+' 元 → 让利后 '+f(d['让利后总造价'])+' 元</div>';
      h+='<table style="margin-top:10px"><tbody>';
-     [['分部分项','分部分项'],['总价措施费','总价措施费'],['其他项目','其他项目'],
+     [['分部分项','分部分项'],['单价措施(脚手架/模板/垂直运输)','单价措施合计'],
+      ['组织措施(安全文明/临设等)','组织措施合计'],['总价措施费','总价措施费'],['其他项目','其他项目'],
       ['企业管理费','企业管理费'],['利润','利润'],['规费','规费'],
       ['计税扣除(专业暂估)','计税扣除'],['税前工程造价','税前工程造价'],['税金','税金']].forEach(([k,kk])=>{
         if(d[kk]!=null) h+='<tr><td class="k">'+k+'</td><td class="num">'+f(d[kk])+'</td></tr>';

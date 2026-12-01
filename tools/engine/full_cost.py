@@ -116,11 +116,22 @@ def build(project: dict, rates: dict | None = None) -> dict:
         r["_计税扣除"] = deduct
         total = round(pretax + tax, 2)
         rate_src = "传入费率"
-    # 下浮（中标下浮率）：只作用于总造价，且留痕
+    # 下浮（中标下浮率）与让利（发包人要求的总额减让），两者可同时存在、留痕
     down = float(project.get("下浮率", 0) or 0)
-    final_total = round(total * (1 - down / 100.0), 2)
+    concession = float(project.get("让利金额", 0) or 0)
+    concession_rate = float(project.get("让利率", 0) or 0)
+    if concession_rate and not concession:
+        concession = round(total * concession_rate / 100.0, 2)
+    after_down = round(total * (1 - down / 100.0), 2)
+    final_total = round(after_down - concession, 2)
+    # 措施项目按「单价措施（可计量）/ 组织措施（总价措施）」两类归并
+    unit_measures = round(float(fbfx_total), 2)  # 占位，下面覆盖
     return {
-        "下浮率%": down, "下浮后总造价": final_total,
+        "下浮率%": down, "下浮后总造价": round(after_down, 2),
+        "让利金额": round(concession, 2), "让利后总造价": final_total,
+        "单价措施合计": round(float(m1_total) + float(m2_total), 2),
+        "组织措施合计": round(float(total_cs), 2),
+        "措施项目合计": round(float(m1_total) + float(m2_total) + float(total_cs), 2),
         "分部分项": round(fbfx_total, 2),
         "措施一(脚手架/模板)": round(m1_total, 2),
         "措施二(垂直运输等)": round(m2_total, 2),

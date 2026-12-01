@@ -43,8 +43,16 @@ def run(project: dict) -> dict:
                                 tax_rate_override=rates.get("税率"),
                                 other_items=project.get("其他项目"))
         down = float(project.get("下浮率", 0) or 0)
+        concession = float(project.get("让利金额", 0) or 0)
+        crate = float(project.get("让利率", 0) or 0)
+        base = float(res["费用合计"])
+        if crate and not concession:
+            concession = round(base * crate / 100.0, 2)
+        after_down = round(base * (1 - down / 100.0), 2)
         res["下浮率%"] = down
-        res["下浮后总造价"] = round(res["费用合计"] * (1 - down / 100.0), 2)
+        res["下浮后总造价"] = after_down
+        res["让利金额"] = round(concession, 2)
+        res["让利后总造价"] = round(after_down - concession, 2)
         return res
     # 单专业
     return fc.build(project, project.get("费率", {}))
@@ -63,8 +71,8 @@ def main() -> int:
         out = sys.argv[sys.argv.index("--out") + 1]
         with open(out, "w", encoding="utf-8") as fh:
             json.dump(r, fh, ensure_ascii=False, indent=2)
-    keys = ("工程总造价", "费用合计", "下浮后总造价", "税前工程造价", "规费", "税金",
-            "企业管理费", "利润", "总价措施费")
+    keys = ("工程总造价", "费用合计", "下浮率%", "下浮后总造价", "让利金额", "让利后总造价",
+            "税前工程造价", "规费", "税金", "企业管理费", "利润", "总价措施费")
     for k in keys:
         if k in r:
             v = r[k]
