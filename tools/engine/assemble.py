@@ -94,6 +94,19 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
             applied.append({"规则": rule, "结果": "异常：%s" % e})
     steps.append({"step": "换算", "detail": applied})
 
+    # 3.5) 材料价差（可选）：按价差表口径单独列示，不进综合单价
+    diff_rows, diff_total = [], 0.0
+    if bill.get("算价差"):
+        try:
+            pdt = _load("pdt", "price_diff_table.py")
+            r = pdt.build_diff([quota_code], {quota_code: conv["定额量"]}, book=book or "2017")
+            diff_rows = [x for x in r["明细"] if x.get("价差金额") is not None]
+            diff_total = r["价差合计"]
+            steps.append({"step": "材料价差", "detail": "可调 %d 行，价差合计 %.2f（只计税金）"
+                          % (len(diff_rows), diff_total)})
+        except Exception as e:                               # noqa: BLE001
+            steps.append({"step": "材料价差", "detail": "计算失败：%s" % e})
+
     # 4) 算价
     c = item.cost()
     total_quota = item.total                      # 定额量 × 基价
@@ -109,7 +122,8 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
             "定额量": conv["定额量"], "基价": c["定额基价"],
             "人工费": c["人工费"], "材料费": c["材料费"], "机械费": c["机械费"],
             "合价": round(float(total_quota), 2), "管理费": manage, "利润": profit,
-            "综合单价": unit_price, "换算": applied, "步骤": steps}
+            "综合单价": unit_price, "换算": applied, "步骤": steps,
+            "材料价差": round(diff_total, 2), "价差明细": diff_rows}
 
 
 def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,

@@ -1,0 +1,236 @@
+# -*- coding: utf-8 -*-
+"""材料价差表：区分「定额基准价」与「信息价」，按子目/工程汇总价差。
+
+造价口径（江西各版一致）：
+    某材料价差 = （信息价 − 定额基准价）× 该材料用量
+    价差只计取税金，不计管理费/利润/规费。
+
+关键区分：
+  · 纯人工子目（无材料）→ 不参与材料价差；
+  · 有材料但信息价缺失 → 标「待询价」，**不按 0 处理**，不计入价差合计；
+  · 单位不一致 → 不强行换算，标「单位不符」跳过。
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ.get(
+    "PRICING_ROOT",
+    os.path.join(os.path.dirname(os.path.dirname(HERE)), "out"))
+DB = os.path.join(ROOT, "sjms_quota.sqlite")
+OUT_XLSX = os.path.join(ROOT, "造价资料采集-江西", "00_清单", "材料价差调整表.xlsx")
+
+
+def _ip():
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("ip", os.path.join(HERE, "info_price.py"))
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return m
+
+
+def _fuzzy_index():
+    """信息价名称索引（用于规格差异的模糊回退）。"""
+    sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
+    from rapidfuzz import fuzz, process
+    ip = _ip()
+    if not os.path.isfile(ip.DB):
+        return None, None, None
+    con = sqlite3.connect(f"file:{ip.DB}?mode=ro", uri=True)
+    names, idx = [], {}
+    try:
+        for nm, unit, price, period in con.execute(
+                "SELECT name, ifnull(unit,''), price, period FROM info_price "
+                "WHERE ifnull(usable,0)=1 AND price>0 GROUP BY name, unit"):
+            names.append(nm)
+            idx.setdefault((nm, unit), (price, period))
+    finally:
+        con.close()
+    return names, idx, (fuzz, process)
+
+
+import re as _re
+
+# 名称归一化：去掉规格、材质前缀，保留主词
+_STRIP = ('热轧', '冷轧', '镀锌', '不锈钢', '普通', '优质', '综合', '中', '簿', '薄')
+
+
+def _core(name: str) -> str:
+    t = _re.sub(r"[（(][^）)]{0,24}[)）]", "", str(name or ""))
+    t = _re.sub(r"[A-Za-zα-ωΑ-Ω]*[\d]+[\d.\-~～]*(?:mm|cm|m|kg|t|kW|#)?", "", t)
+    t = _re.sub(r"[\s　].*$", "", t)
+    return t.strip() or str(name or "")
+
+
+# 单价换算：元/t → 元/kg 要除以 1000（1t = 1000kg）
+UNIT_CONV = {("t", "kg"): 0.001, ("kg", "t"): 1000.0}
+
+
+def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
+    """先精确（含单位），再按主词模糊（阈值 72），并在单位可换算时换算。"""
+    hit = ip.latest(name, unit=unit or "")
+    if hit and hit.get("price"):
+        return hit, "精确"
+    if not fz:
+        return None, ""
+    names, idx, (fuzz, process) = fz
+    # 用主词匹配（避免规格串干扰）
+    core = _core(name)
+    cand = process.extractOne(core, [_core(n) for n in names], scorer=fuzz.token_set_ratio)
+    if not cand or cand[1] < threshold:
+        return None, ""
+    nm = names[cand[2]] if isinstance(cand[2], int) else cand[0]
+    # 优先同单位，其次可换算单位
+    v = idx.get((nm, unit or ""))
+    used_unit = unit or ""
+    if v is None:
+        for (n2, u2), x in idx.items():
+            if n2 != nm:
+                continue
+            conv = UNIT_CONV.get((u2, unit or ""))
+            if conv:
+                v = (x[0] * conv, x[1])
+                used_unit = unit
+                break
+            if u2 == "" or not unit:
+                v = x
+                used_unit = u2
+                break
+    if v is None:
+        return None, ""
+    return {"price": v[0], "period": v[1], "unit": used_unit, "matched_name": nm,
+            "score": cand[1]}, "模糊%.0f" % cand[1]
+
+
+def composition(code: str, book: str = "2017", db: str = DB) -> dict:
+    """判断子目构成：纯人工 / 含材料 / 含机械 等。"""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = con.execute(
+            "SELECT DISTINCT 类别 FROM quota_consum_full WHERE 子目编号=? "
+            "AND 册 LIKE ?", (code, "%" + book + "%")).fetchall()
+    finally:
+        con.close()
+    kinds = {str(r[0]) for r in rows}
+    label = ("人工" if "1" in kinds else "") + ("材料" if "2" in kinds else "") \
+            + ("机械" if "3" in kinds else "")
+    return {"构成": label or "空", "有人工": "1" in kinds, "有材料": "2" in kinds,
+            "有机械": "3" in kinds, "可做材料价差": "2" in kinds}
+
+
+def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
+               db: str = DB) -> dict:
+    """对若干子目生成材料价差明细。
+
+    codes: 子目编号列表；qty_map: {编号: 定额工程量}（缺省 1）
+    """
+    ip = _ip()
+    fz = _fuzzy_index()
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    rows_all = []
+    skipped_no_mat, skipped_pending, unit_bad = [], [], []
+    for code in codes:
+        comp = composition(code, book=book, db=db)
+        if not comp["可做材料价差"]:
+            skipped_no_mat.append({"编号": code, "构成": comp["构成"],
+                                   "原因": "无材料，不参与材料价差"})
+            continue
+        q = float((qty_map or {}).get(code, 1.0))
+        rows = con.execute(
+            "SELECT 人材机名称, 人材机单位, 单价, 消耗量 FROM quota_consum_full "
+            "WHERE 子目编号=? AND 册 LIKE ? AND 类别='2'",
+            (code, "%" + book + "%")).fetchall()
+        # 同编号多册只取一册
+        seen = set()
+        for name, unit, base_price, use in rows:
+            key = (name, unit, base_price)
+            if key in seen:
+                continue
+            seen.add(key)
+            usage = float(use or 0) * q
+            hit, how = _match(name, unit or "", ip, fz)
+            rec = {"子目编号": code, "材料": name, "单位": unit,
+                   "定额基准价": round(float(base_price or 0), 4),
+                   "用量": round(usage, 4), "信息价": None, "价差单价": None,
+                   "价差金额": None, "期数": "", "状态": ""}
+            if not (hit and hit.get("price")):
+                rec["状态"] = "待询价"
+                skipped_pending.append(rec)
+                rows_all.append(rec)
+                continue
+            iu = str(hit.get("unit") or "").strip().lower()
+            cu = str(unit or "").strip().lower()
+            if iu and cu and iu != cu:
+                rec["状态"] = "单位不符(%s≠%s)" % (cu, iu)
+                rec["信息价"] = round(float(hit["price"]), 4)
+                unit_bad.append(rec)
+                rows_all.append(rec)
+                continue
+            ip_price = float(hit["price"])
+            base_p = rec["定额基准价"]
+            # 倍数守卫：信息价与定额基准价相差 3 倍以上，判口径异常不计价差
+            if base_p > 0 and (ip_price / base_p > 3 or ip_price / base_p < 1 / 3):
+                rec.update({"信息价": round(ip_price, 4), "状态": "倍数异常(%.1f×)，需人工核"
+                            % (ip_price / base_p)})
+                unit_bad.append(rec)
+                rows_all.append(rec)
+                continue
+            d = round(ip_price - base_p, 4)
+            rec.update({"信息价": round(ip_price, 4), "价差单价": d,
+                        "价差金额": round(d * usage, 2), "期数": hit.get("period", ""),
+                        "状态": ("已调整" if abs(d) > 1e-9 else "无价差")
+                                 + ("·" + str(hit.get("matched_name") or how)[:18] if how and how != "精确" else "")})
+            rows_all.append(rec)
+    con.close()
+    total = round(sum(r["价差金额"] for r in rows_all if r["价差金额"] is not None), 2)
+    return {"明细": rows_all, "价差合计": total,
+            "可调整行": sum(1 for r in rows_all if r["价差金额"] is not None),
+            "待询价行": len(skipped_pending), "单位不符行": len(unit_bad),
+            "无材料子目": skipped_no_mat}
+
+
+def export(result: dict, path: str = OUT_XLSX) -> str:
+    from openpyxl import Workbook
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from tools.engine.cost_collect import _sheet
+    wb = Workbook()
+    wb.remove(wb.active)
+    cols = ["子目编号", "材料", "单位", "定额基准价", "信息价", "价差单价", "用量",
+            "价差金额", "期数", "状态"]
+    _sheet(wb, "价差明细", result["明细"], cols)
+    _sheet(wb, "待询价", [r for r in result["明细"] if r["状态"] == "待询价"], cols)
+    _sheet(wb, "单位不符", [r for r in result["明细"] if str(r["状态"]).startswith("单位不符")], cols)
+    _sheet(wb, "无材料子目", result["无材料子目"], ["编号", "构成", "原因"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wb.save(path)
+    return path
+
+
+def main() -> int:
+    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    codes = [r[0] for r in con.execute(
+        "SELECT DISTINCT 子目编号 FROM quota_consum_full WHERE 册 LIKE '%2017%' "
+        "AND 类别='2' LIMIT 60")]
+    pure_labor = [r[0] for r in con.execute(
+        "SELECT 子目编号 FROM quota_consum_full WHERE 册 LIKE '%2017%' GROUP BY 子目编号 "
+        "HAVING SUM(CASE WHEN 类别='2' THEN 1 ELSE 0 END)=0 LIMIT 5")]
+    con.close()
+    r = build_diff(codes + pure_labor)
+    p = export(r)
+    print("价差明细 %d 行｜价差合计 %s｜待询价 %d｜单位不符 %d｜无材料子目 %d"
+          % (len(r["明细"]), format(r["价差合计"], ",.2f"), r["待询价行"],
+             r["单位不符行"], len(r["无材料子目"])))
+    for x in r["明细"][:5]:
+        print("   %-10s %-16s 基准%8.2f 信息价%8s 价差%9s %s"
+              % (x["子目编号"], str(x["材料"])[:14], x["定额基准价"],
+                 x["信息价"], x["价差金额"], x["状态"]))
+    print("   → %s" % p)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
