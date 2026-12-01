@@ -519,6 +519,16 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
   <th>分部分项</th><th>人工费</th><th>机械费</th><th>材料费</th><th>人工费调整</th><th>其他项目</th><th></th></tr></thead>
   <tbody></tbody></table>
 </div>
+<div class="card">
+  <b>工程量计算</b> <span class="k">清单量与定额量可分别算；# 后可写备注</span>
+  <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:end">
+    <label style="flex:2">清单量计算式 <input id="qBill" placeholder="如 3.5*2.4*2 # 首层地面"></label>
+    <label style="flex:2">定额量计算式（可空） <input id="qQuota" placeholder="留空则按定额单位系数换算"></label>
+    <label style="width:120px">定额单位系数 <input id="qFac" type="number" step="0.01" value="1"></label>
+    <button class="ghost" onclick="calcQty()">计算</button>
+  </div>
+  <div id="qOut" class="k" style="margin-top:8px"></div>
+</div>
 <div class="card" id="bills" style="display:none">
   <b>清单级组价</b> <span class="k" id="bhint"></span>
   <table id="btb" style="margin-top:8px"><thead><tr><th>编码</th><th>名称</th><th>单位</th>
@@ -590,6 +600,7 @@ function showBills(list){
         return '<span '+cls+' title="'+tip+'">'+label+'</span>';
       }).join(', ')||'—')+'</td>'+
       '<td><button class="ghost" onclick="sugBill('+i+')">推荐</button> '+
+      '<button class="ghost" onclick="unitsOf('+i+')">单位</button> '+
       '<button class="ghost" onclick="calcBill('+i+')">试算</button></td>';
     tr.dataset.json=JSON.stringify(b); tb.appendChild(tr);
   });
@@ -602,6 +613,22 @@ function expCost(){
    .then(r=>r.json()).then(d=>{
      if(d['状态']==='OK') alert('已导出：'+d['路径']); else alert('导出失败：'+(d['detail']||''));
    }).catch(e=>alert('导出失败：'+e));
+}
+function calcQty(){
+  const body={清单式:document.getElementById('qBill').value,
+              定额式:document.getElementById('qQuota').value,
+              定额单位系数:+document.getElementById('qFac').value||1};
+  fetch('/api/cost/qty',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+   .then(r=>r.json()).then(d=>{
+     const b=d['清单量']||d, q=d['定额量'];
+     let h='清单量 <b>'+(b['结果']==null?'—':b['结果'])+'</b>';
+     if(b['计算式']) h+='（'+b['计算式']+'）';
+     if(b['备注']) h+=' <span class="k">#'+b['备注']+'</span>';
+     if(b['状态']&&b['状态']!=='OK') h+=' <span style="color:#c00">'+b['状态']+'</span>';
+     if(q){ h+='　定额量 <b>'+(q['结果']==null?'—':q['结果'])+'</b>';
+            if(q['计算式']) h+='（'+q['计算式']+'）'; }
+     document.getElementById('qOut').innerHTML=h;
+   }).catch(e=>document.getElementById('qOut').textContent='计算出错：'+e);
 }
 function sugBill(i){
   const tr=document.querySelectorAll('#btb tbody tr')[i];
@@ -622,6 +649,23 @@ function sugBill(i){
 }
 let PICKED=null;
 function pickQuota(code){ PICKED=code; alert('已选中 '+code+'，点「试算」将用该定额'); }
+function unitsOf(i){
+  const tr=document.querySelectorAll('#btb tbody tr')[i];
+  const b=JSON.parse(tr.dataset.json);
+  fetch('/api/cost/units?name='+encodeURIComponent(b['名称']))
+   .then(r=>r.json()).then(d=>{
+     const o=document.getElementById('bout'); o.style.display='block';
+     const us=d['单位选项']||[];
+     let h='<b>'+b['名称']+'</b> 的可选计量单位（当前：'+(b['单位']||'—')+'，共 '+us.length+' 个）<br>';
+     if(!us.length){ h+='<span class="k">历史清单库中未找到该名称的其他单位</span>'; }
+     else{
+       h+='<table style="margin-top:8px"><thead><tr><th>单位</th><th>类型</th><th>所属规范</th><th>计量规则</th></tr></thead><tbody>';
+       us.forEach(u=>{ h+='<tr'+(u['单位']===b['单位']?' style="background:#eef7ee"':'')+'><td>'+u['单位']+'</td><td>'+u['类型']+'</td><td class="k">'+u['规范']+'</td><td class="k">'+(u['计量规则']||'')+'</td></tr>'; });
+       h+='</tbody></table><div class="k">换单位会改变工程量口径，须同步改计算式</div>';
+     }
+     o.innerHTML=h;
+   }).catch(e=>alert('查询失败：'+e));
+}
 function calcBill(i){
   const tr=document.querySelectorAll('#btb tbody tr')[i];
   const b=JSON.parse(tr.dataset.json);
@@ -732,6 +776,29 @@ async def api_cost_bill(payload: dict):
         return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
+
+
+@app.get("/api/cost/units")
+def api_cost_units(name: str = ""):
+    """清单项可选计量单位（含所属规范与计量规则）。"""
+    if not name:
+        raise HTTPException(status_code=400, detail="缺少清单名称")
+    mod = _load_tool("unit_options.py", "unit_options")
+    return {"清单": name, "单位选项": mod.lookup_units(name)}
+
+
+@app.post("/api/cost/qty")
+async def api_cost_qty(payload: dict):
+    """工程量计算式求值：清单量与定额量可分别算。"""
+    mod = _load_tool("quantity_expr.py", "quantity_expr")
+    try:
+        if payload.get("定额式") is not None or payload.get("定额单位系数"):
+            return mod.dual_qty(str(payload.get("清单式") or ""),
+                                str(payload.get("定额式") or ""),
+                                float(payload.get("定额单位系数") or 1))
+        return mod.evaluate(str(payload.get("式") or ""))
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="计算式解析失败：%s" % e) from e
 
 
 @app.post("/api/cost/export")

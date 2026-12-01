@@ -38,6 +38,28 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     steps = []
     if not (quota_code or "").strip():
         return {"状态": "无定额编号", "说明": "定额编号为空", "步骤": steps}
+    # 计算式优先：给了清单式计算式则以它求值，并留痕
+    expr = bill.get("清单式计算式") or bill.get("计算式")
+    if expr:
+        qe = _load("qe", "quantity_expr.py")
+        ev = qe.evaluate(str(expr))
+        if ev["结果"] is None:
+            return {"状态": "计算式无效", "说明": ev["状态"], "步骤": steps}
+        bill = dict(bill)
+        bill["工程量"] = ev["结果"]
+        steps.append({"step": "清单量计算式", "detail": "%s = %g%s"
+                      % (ev["计算式"], ev["结果"], (" #" + ev["备注"]) if ev["备注"] else "")})
+    # 定额量计算式（给了就直接用，不再走单位换算）
+    if bill.get("定额式计算式"):
+        qe = _load("qe", "quantity_expr.py")
+        ev2 = qe.evaluate(str(bill["定额式计算式"]))
+        if ev2["结果"] is None:
+            return {"状态": "定额计算式无效", "说明": ev2["状态"], "步骤": steps}
+        bill = dict(bill)
+        bill["工程量"] = ev2["结果"]
+        bill["已是定额量"] = True
+        steps.append({"step": "定额量计算式", "detail": "%s = %g"
+                      % (ev2["计算式"], ev2["结果"])})
     # 1) 单位换算（若调用方已给出定额量，则跳过换算，避免重复除以系数）
     if bill.get("已是定额量"):
         conv = {"定额量": float(bill.get("工程量", 0) or 0),
