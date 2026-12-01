@@ -18,6 +18,9 @@ DB = os.path.join(ROOT, "信息价", "info_price.sqlite")
 
 def _con() -> sqlite3.Connection:
     con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    # 只读连接做排序/分组时，部分 SQLite 构建（.venv 3.53.1）落临时文件会 CANTOPEN；
+    # 内存临时表避开该问题，也不改数据侧分毫。
+    con.execute("PRAGMA temp_store=MEMORY")
     con.row_factory = sqlite3.Row
     return con
 
