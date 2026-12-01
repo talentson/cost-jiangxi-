@@ -2267,7 +2267,7 @@ def onboarding():
                      "default": DEFAULT_PROJECT},
         "new_project": {"root": LOCAL_ROOT, "boq": ["2013", "2024"], "tax": ["一般", "简易"]},
         "caliber": CALIBER,
-        "caliber_notes": ["2013 清单 / 2017 费用定额：可用",
+        "caliber_notes": ["2013 清单 / 2017 费用定额：待核实",
                           "2024 清单（GB/T 50500-2024）：待核实，不出审定件",
                           "2017 单价：源自源表·未复算（SRC_COPIED）",
                           "无价材料：待询价，不进合计"],
