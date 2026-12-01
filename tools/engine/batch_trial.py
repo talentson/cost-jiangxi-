@@ -100,7 +100,8 @@ def run(pid_or_path: str, manage: float = 8.0, profit: float = 5.0,
                 continue
             qty = _num(q.get("qty"))
             ratio = (qty / _num(b.get("qty"))) if _num(b.get("qty")) else 1.0
-            quotas.append({"编号": code, "book": "2004", "系数": round(ratio, 6)})
+            quotas.append({"编号": code, "book": "2004", "系数": round(ratio, 6),
+                           "已是定额量": True})
         if not quotas:
             skip += 1
             rows.append({"清单编码": b.get("code"), "名称": b.get("name"),

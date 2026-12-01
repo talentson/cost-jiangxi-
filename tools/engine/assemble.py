@@ -36,9 +36,13 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
              rate_profit: float = 0.0) -> dict:
     """清单项组价。bill={"名称","单位","工程量"}；swaps=[{"规则":"混凝土换等级","参数":"C30"},…]"""
     steps = []
-    # 1) 单位换算
-    qunit = cv.quota_unit_of(quota_code, book=book)
-    conv = cv.to_quota_qty(bill.get("工程量", 0), bill.get("单位", ""), qunit)
+    # 1) 单位换算（若调用方已给出定额量，则跳过换算，避免重复除以系数）
+    if bill.get("已是定额量"):
+        conv = {"定额量": float(bill.get("工程量", 0) or 0),
+                "说明": "已是定额量，跳过单位换算"}
+    else:
+        qunit = cv.quota_unit_of(quota_code, book=book)
+        conv = cv.to_quota_qty(bill.get("工程量", 0), bill.get("单位", ""), qunit)
     if conv["定额量"] is None:
         return {"状态": "无法换算", "说明": conv["说明"], "步骤": steps}
     steps.append({"step": "单位换算", "detail": conv["说明"], "定额量": conv["定额量"]})
@@ -112,8 +116,9 @@ def assemble_multi(bill: dict, quotas: list, *, rate_manage: float = 0.0,
     total = 0.0
     for q in quotas:
         code = q.get("定额") or q.get("编号") or ""
+        qty = float(bill.get("工程量", 0)) * float(q.get("系数", 1.0))
         sub = assemble({"名称": bill.get("名称", ""), "单位": bill.get("单位", ""),
-                        "工程量": float(bill.get("工程量", 0)) * float(q.get("系数", 1.0))},
+                        "工程量": qty, "已是定额量": bool(q.get("已是定额量"))},
                        code, book=q.get("book", "2017"), swaps=q.get("swaps"),
                        rate_manage=0.0, rate_profit=0.0)
         sub["角色"] = q.get("角色", "")

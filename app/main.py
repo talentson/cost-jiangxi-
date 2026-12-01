@@ -581,7 +581,13 @@ function showBills(list){
     const tr=document.createElement('tr');
     tr.innerHTML='<td>'+b['编码']+'</td><td>'+b['名称']+'</td><td>'+b['单位']+'</td>'+
       '<td class="num">'+(b['工程量']||0)+'</td><td class="num">'+f(b['合价'])+'</td>'+
-      '<td class="k">'+((b['定额']||[]).map(q=>q['编号']).join(', ')||'—')+'</td>'+
+      '<td class="k">'+((b['定额']||[]).map(q=>{
+        const st=q['前缀状态']||'';
+        const tip=q['前缀建议']||((q['候选册']||[]).map(c=>c['前缀']).join('/')||'');
+        const cls=st==='ambiguous'?'style="background:#fff3cd"':(st==='suggest'?'style="background:#fff3cd"':'');
+        const label=(q['前缀建议']||q['编号'])+(st==='ambiguous'?' ⚠歧义':'');
+        return '<span '+cls+' title="'+tip+'">'+label+'</span>';
+      }).join(', ')||'—')+'</td>'+
       '<td><button class="ghost" onclick="calcBill('+i+')">试算</button></td>';
     tr.dataset.json=JSON.stringify(b); tb.appendChild(tr);
   });
@@ -590,7 +596,7 @@ function calcBill(i){
   const tr=document.querySelectorAll('#btb tbody tr')[i];
   const b=JSON.parse(tr.dataset.json);
   const quotas=(b['定额']||[]).filter(q=>q['编号']).map(q=>{
-    const r={编号:q['编号'], book:'2004'};
+    const r={编号:q['前缀建议']||q['编号'], book:'2004'};
     // 定额量比例：源表给了定额工程量则按 定额量/清单量 折算系数
     const qq=parseFloat(q['工程量']);
     if(!isNaN(qq) && b['工程量']){ r['系数']=+(qq/(+b['工程量'])).toFixed(6); }

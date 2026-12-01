@@ -710,6 +710,53 @@ def pipeline(pid: str, profession: str = "建筑工程", formats: tuple[str, ...
     return {"project": pid, "total": trace["total"], "balanced": trace["balanced"],
             "files": outs}
 
+def _annotate_prefix(bills: list) -> None:
+    """给清单定额补「专业前缀 / 候选册 / 歧义」标注（原地修改）。
+
+    - 已带前缀：标为 exact；
+    - 唯一命中：自动补前缀建议；
+    - 多册同名编号：标 ambiguous 并列出候选，绝不擅自选一个。
+    """
+    import importlib.util as _iu
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        spec = _iu.spec_from_file_location("qp", os.path.join(here, "tools", "engine", "quota_prefix.py"))
+        qp = _iu.module_from_spec(spec)
+        spec.loader.exec_module(qp)
+    except Exception:                                        # noqa: BLE001
+        return
+    for b in bills:
+        for q in b.get("定额") or []:
+            code = str(q.get("编号") or "")
+            if not code:
+                continue
+            info = qp.resolve(code)
+            if info.get("状态") == "OK":
+                q["前缀状态"] = "exact"
+                q["前缀建议"] = code
+                continue
+            cands = info.get("候选") or []
+            if len(cands) == 1:
+                pre = qp.book_prefix(cands[0]["册"])
+                q["前缀状态"] = "suggest"
+                q["前缀建议"] = pre + "-" + code
+                q["册"] = cands[0]["册"]
+            elif len(cands) > 1:
+                names = {(c.get("名称") or "").strip() for c in cands}
+                if len(names) == 1:
+                    # 同名多来源（广联达导出 + 老库重复），不是真歧义，取广联达优先
+                    pref = next((c for c in cands if not str(c["册"]).startswith("老库")), cands[0])
+                    q["前缀状态"] = "duplicate"
+                    q["前缀建议"] = qp.book_prefix(pref["册"]) + "-" + code
+                    q["册"] = pref["册"]
+                else:
+                    q["前缀状态"] = "ambiguous"
+                    q["候选册"] = [{"册": c["册"], "名称": c["名称"],
+                                    "前缀": qp.book_prefix(c["册"])} for c in cands[:5]]
+            else:
+                q["前缀状态"] = "unknown"
+
+
 def project_cost_basis(pid: str) -> dict:
     """从工程库取「造价取费基数」：分部分项合价、清单条数、可用的定额清单。
 
@@ -777,6 +824,7 @@ def project_cost_basis(pid: str) -> dict:
                     "定额": [{"编号": str(q.get("no") or ""), "名称": str(q.get("name") or ""),
                               "工程量": str(q.get("qty") or "")} for q in (b.get("quotas") or [])],
                 })
+    _annotate_prefix(bills_out)
     return {"状态": "OK", "工程": d.get("project_id", pid),
             "清单": bills_out,
             "名称": d.get("project", {}).get("name", ""),
