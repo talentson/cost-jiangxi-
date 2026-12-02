@@ -13,13 +13,29 @@ from __future__ import annotations
 
 import re
 
-DEFAULT_RATES = {"材料": 13.0, "机械": 9.0, "砂土石": 3.0, "其他": 13.0}
+# 计价内材料用「综合税率」（含附加、考虑可抵扣），不是名义增值税率
+#   一般材料 12.75%（≠13%）、砂土石/简易征收品目 3.03%（≠3%）、机械 9.09%
+# 商品混凝土：传统按 3.03%（简易征收）；2024 年后部分地区/企业改一般计税 12.75%
+COMPOSITE_RATES = {
+    "一般材料": 12.75,
+    "砂土石": 3.03,
+    "商品混凝土": 3.03,
+    "商品混凝土(一般计税)": 12.75,
+    "机械": 9.09,
+    "其他": 12.75,
+}
+DEFAULT_RATES = COMPOSITE_RATES
+
+
+def composite_rate(kind: str) -> float:
+    """取某类材料的综合税率。"""
+    return float(COMPOSITE_RATES.get(kind, COMPOSITE_RATES["一般材料"]))
 
 
 def parse_rate(tax) -> float:
-    """从「13%」「13」「/13%」等写法取百分数。"""
+    """从「13%」「3.03」「/13%」等写法取百分数；空值按一般材料综合税率。"""
     m = re.search(r"(\d+(?:\.\d+)?)", str(tax or ""))
-    return float(m.group(1)) if m else 0.0
+    return float(m.group(1)) if m else COMPOSITE_RATES["一般材料"]
 
 
 def ex_tax(price_incl: float, tax) -> float:
@@ -76,12 +92,15 @@ def tax_base_note(tax_mode: str) -> str:
 
 
 def main() -> int:
+    print("=== 综合税率表（计价口径）===")
+    for k, v in COMPOSITE_RATES.items():
+        print("   %-22s %g%%" % (k, v))
     print("=== 含税↔除税 ===")
-    for p, t in ((100, "13%"), (100, "9%"), (100, "3%"), (5000, "13")):
+    for p, t in ((100, "12.75"), (100, "3.03"), (100, "9.09"), (100, 13), (5000, "12.75")):
         print("   含税 %8.2f 税率 %-4s → 除税 %8.4f" % (p, t, ex_tax(p, t)))
     print("=== 两计税口径对比 ===")
-    items = [{"名称": "钢筋", "单位": "t", "数量": 10, "含税价": 5000, "税率": "13%"},
-             {"名称": "混凝土", "单位": "m3", "数量": 100, "含税价": 467.33, "税率": "3%"}]
+    items = [{"名称": "钢筋", "单位": "t", "数量": 10, "含税价": 5000, "税率": "12.75"},
+             {"名称": "混凝土", "单位": "m3", "数量": 100, "含税价": 467.33, "税率": "3.03"}]
     for mode in ("一般计税", "简易计税"):
         r = summarize(items, mode)
         print("   %-6s 含税 %12s 除税 %12s 采用 %12s"
