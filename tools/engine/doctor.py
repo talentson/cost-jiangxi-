@@ -56,6 +56,9 @@ TEMP_ENV_VARS = ("TEMP", "TMP")
 
 MISSING = "缺失"
 
+#: 用法提示（main 遇到未知参数时打印；退出码 2，与 AGENTS §5 的「2=用法错误」一致）
+USAGE = "用法: python -m tools.engine.doctor   # 无参数即自检；0=全绿 1=有硬项失败 2=用法错误"
+
 
 def _interpreter() -> dict:
     """解释器版本、路径、是否满足下限。"""
@@ -164,7 +167,11 @@ def check(db_paths=None) -> dict:
 
 
 def main(argv=None) -> int:
-    """CLI 入口：打印 JSON 读数，全绿返回 0，否则 1。"""
+    """CLI 入口：打印 JSON 读数，全绿返回 0，否则 1；未知参数打印用法返回 2。"""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args:
+        print(USAGE, file=sys.stderr)
+        return 2
     result = check()
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result["全绿"] else 1

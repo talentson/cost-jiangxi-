@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib
 import json
 
+import pytest
+
 # 基线实测可 import 的五个库（键名按 brief 的写法）
 LIBRARY_KEYS = ("rapidfuzz", "openpyxl", "pymupdf", "python-docx", "rapidocr_onnxruntime")
 
@@ -23,6 +25,18 @@ DB_KEYS = {
 
 def _doctor():
     return importlib.import_module("tools.engine.doctor")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_temp(monkeypatch, tmp_path):
+    """把 TEMP/TMP 钉在 pytest 的 tmp_path 上。
+
+    评审 Important 1：原先用例断言的是「ambient TEMP 可写」，不带 TEMP 的 runner
+    （IDE / CI / 别人跑全量回归）会误红。doctor 的读数是环境相关量，测试必须先
+    把环境钉住，再去断言读数。
+    """
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMP", str(tmp_path))
 
 
 def test_doctor_reports_all_green():
@@ -58,9 +72,9 @@ def test_four_databases_are_all_openable():
     assert all(v is True for v in dbs.values()), dbs
 
 
-def test_temp_dir_is_reported_writable():
+def test_temp_dir_is_reported_writable(tmp_path):
     t = _doctor().check()["临时目录"]
-    assert t["路径"]
+    assert t["路径"] == str(tmp_path), t["路径"]
     assert t["可写"] is True
 
 
@@ -84,3 +98,31 @@ def test_main_prints_json_and_exits_zero(capsys):
     assert doctor.main([]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["全绿"] is True
+
+
+def test_unwritable_temp_dir_turns_red(monkeypatch, tmp_path):
+    """Important 2①：临时目录不可写必须拉红「全绿」，且读数如实标记。"""
+    doctor = _doctor()
+    missing = tmp_path / "__no_such_temp_dir__"
+    monkeypatch.setenv("TEMP", str(missing))
+    monkeypatch.setenv("TMP", str(missing))
+    r = doctor.check()
+    assert r["临时目录"]["可写"] is False, r["临时目录"]
+    assert r["全绿"] is False
+
+
+def test_below_python_floor_turns_red(monkeypatch):
+    """Important 2②：解释器不满足下限必须拉红「全绿」（不写版本等值断言）。"""
+    doctor = _doctor()
+    monkeypatch.setattr(doctor, "MIN_PYTHON", (99, 0))
+    r = doctor.check()
+    assert r["解释器"]["满足下限"] is False
+    assert r["全绿"] is False
+
+
+def test_unknown_argument_is_usage_error(capsys):
+    """Minor 1：未知参数不许静默全绿；打印用法并返回 2。"""
+    doctor = _doctor()
+    assert doctor.main(["--bad"]) == 2
+    out = capsys.readouterr()
+    assert "用法" in out.err, out
