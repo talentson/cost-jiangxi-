@@ -200,7 +200,47 @@ def _basic_match(name: str, unit: str, city: str) -> dict | None:
     return None
 
 
-def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
+def _unit_of(nm: str, idx: dict) -> str:
+    for (n2, u), _v in idx.items():
+        if n2 == nm:
+            return u
+    return ""
+
+
+def _price_of(nm: str, idx: dict):
+    for (n2, _u), v in idx.items():
+        if n2 == nm:
+            return v[0]
+    return None
+
+
+def _period_of(nm: str, idx: dict) -> str:
+    for (n2, _u), v in idx.items():
+        if n2 == nm:
+            return v[1]
+    return ""
+
+
+def _ratio_ok(price: float, ref_base: float) -> bool:
+    """倍数守卫：与定额基准价相差 3 倍以上视为口径不同，不予采用。"""
+    if not ref_base:
+        return True
+    return 1 / 3 <= (price / ref_base) <= 3
+
+
+def _unit_ok(ip_unit: str, want_unit: str) -> tuple[bool, float]:
+    """单位可比性：一致或 t↔kg 可换算。"""
+    a = _norm_unit(ip_unit)
+    b = _norm_unit(want_unit)
+    if a and b and a == b:
+        return True, 1.0
+    f = UNIT_CONV.get((a, b))
+    if f:
+        return True, f
+    return False, 0.0
+
+
+def _match(name: str, unit: str, ip, fz, threshold: float = 72.0, ref_base: float = 0.0):
     """先精确（含单位），再按主词模糊（阈值 72），并在单位可换算时换算。"""
     hit = ip.latest(name, unit=unit or "")
     if hit and hit.get("price"):
@@ -209,8 +249,24 @@ def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
         return None, ""
     pack, _none, (fuzz, process) = fz
     names, idx, buckets = pack["names"], pack["idx"], pack["buckets"]
-    # 用主词匹配（避免规格串干扰）
+    # ① 主词包含（C 类）：主词长度≥2 且为某信息价名称的子串或被包含
     core = _core(name)
+    if len(core) >= 2:
+        for nm in names:
+            c2 = _core(nm)
+            if not c2 or len(c2) < 2:
+                continue
+            if core == c2 or (core in c2 and len(core) >= len(c2) * 0.6):
+                ok, conv = _unit_ok(_unit_of(nm, idx), unit)
+                if ok:
+                    pr = _price_of(nm, idx)
+                    if pr is None:
+                        continue
+                    cand = {"price": pr * conv, "period": _period_of(nm, idx),
+                            "unit": unit, "matched_name": nm, "by": "主词包含"}
+                    if _ratio_ok(cand["price"], ref_base):
+                        return cand, "主词包含"
+    # ② 模糊
     pool = names
     cand = process.extractOne(core, [_core(n) for n in pool], scorer=fuzz.token_set_ratio)
     if not cand or cand[1] < threshold:
@@ -329,7 +385,7 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                     hit = _basic_match(name, unit or "", DEFAULT_CITY)
                     how = "基础材料(地区)" if hit else ""
                 else:
-                    hit, how = _match(name, unit or "", ip, fz)
+                    hit, how = _match(name, unit or "", ip, fz, ref_base=float(base_price or 0))
             unit = _clean_unit(unit, name)
             rec = {"子目编号": _code0, "材料": name, "单位": unit,
                    "定额基准价": round(float(base_price or 0), 4),
