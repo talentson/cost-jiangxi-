@@ -112,6 +112,16 @@ def export(result: dict, path: str) -> str:
 #   2. 每表最后一行是合计，其 source 写「合计」——下游按 source 过滤数据行时
 #      不会把同一笔钱再加一遍（与 provenance.summary() 排除汇总层级同一纪律）；
 #   3. 一行里只要混进一笔 copied_from_source，该行就不能标 computed（见 _std_merge）。
+#
+# 终审 fix 1（表-04/09 的假 0.00）：多专业工程没有逐条清单明细时，这两张表原先只写
+# 一行「合计 0.00」——而同本成果书表-08 的分部分项是 9,083,195.18，两表直接矛盾，
+# 客户翻到表-04 会读成「分部分项为零/漏算」。**「没有明细」不是「金额为零」**，所以
+# 明细缺失时金额列一律写 ``NO_AMOUNT``（全表统一用同一个占位符），并加一行说明指向
+# 表-08。说明行不带金额，故其 ``source`` 留空（不参与来源统计，也不另造第三个取值）。
+#
+# 终审 fix 2（表-13 税金丢 depends_on_source）：金额由引擎按税率算出、但计税基数里
+# 混进了源表值时，只有 ``source=computed`` 会把它读成「全部由引擎复算」。这类行
+# 在 ``含源表依赖`` 列标 True（结构化，可机检），source 列仍只装两个取值。
 # ---------------------------------------------------------------------------
 
 #: 五张表的 sheet 名（一字不改，测试与下游按名取表）
@@ -123,6 +133,13 @@ TOTAL_ROW = "合计"
 
 COMPUTED = "computed"
 COPIED = "copied_from_source"
+
+#: 「这个金额没有值」的统一占位符。**不许用 0.00 冒充**：0.00 是「引擎算出来就是零」，
+#: 与「本表没有明细/没有取到值」是两件事。全表用同一个符号，读者一眼能分。
+NO_AMOUNT = "—"
+
+#: 「金额虽由引擎重算，但计算基数里混进源表值」的列名（表-08/表-13 共用）
+DEPENDS_COL = "含源表依赖"
 
 
 def _std_merge(sources) -> str:
@@ -155,6 +172,32 @@ def _std_amount(x, *keys) -> dict:
         return item
     item["金额"] = float(x)
     return item
+
+
+def _std_depends(result: dict) -> bool:
+    """项目级「含源表依赖」：金额由引擎重算，但计算基数里混进了源表值。
+
+    取数顺序（先说清用的是哪一层，别让读者猜）：
+
+    1. ``result["provenance"]``——fee_engine 在算的时候打的标记，**唯一权威**；
+    2. 顶层金额块自带的 ``depends_on_source``（`provenance.mark()` 的产出形态）；
+    3. 都没有时才看 ``措施费覆盖``：源表覆盖一旦用了，下游必然含源表值。
+
+    三条都取不到就返回 False——不替调用方猜「这大概算个依赖」，
+    凭空造一笔污染指控和凭空洗白一样坏。
+    """
+    prov = result.get("provenance")
+    if isinstance(prov, dict) and prov:
+        for key in ("税前工程造价", "税金", "费用合计"):
+            block = prov.get(key)
+            if isinstance(block, dict) and block.get("depends_on_source"):
+                return True
+        return False
+    for key in ("税前造价", "税前工程造价", "税金", "工程总造价", "费用合计"):
+        block = result.get(key)
+        if isinstance(block, dict) and block.get("depends_on_source"):
+            return True
+    return result.get("措施费覆盖") is not None
 
 
 def _std_bills(result: dict) -> list[dict]:
@@ -261,10 +304,17 @@ def _std_measures(result: dict) -> list[dict]:
 
 
 def _std_tax_rows(result: dict) -> list[dict]:
-    """税金一行：计税基数 / 税率 / 税金 / 合计。合计由基数+税金推出，不手填。"""
+    """税金一行：计税基数 / 税率 / 税金 / 合计。合计由基数+税金推出，不手填。
+
+    每行另带 ``含源表依赖``（终审 fix 2）：税金的金额确实是引擎按税率算的，但计税
+    基数里混进源表覆盖值时，只看 ``source=computed`` 会把这张表读成「税金全部由
+    引擎独立复算」。依赖与否单列一列，source 列仍只装 computed / copied_from_source。
+    """
     tax = result.get("税金")
     pre = _std_amount(result.get("税前造价") if result.get("税前造价") is not None
                       else result.get("税前工程造价"))
+    # 项目级依赖：计税基数 = 税前工程造价，税前含源表值时税金必然跟着含
+    proj_dep = _std_depends(result)
     if isinstance(tax, dict):
         base = tax.get("计税基数")
         base = pre["金额"] if base is None else float(base)
@@ -276,6 +326,7 @@ def _std_tax_rows(result: dict) -> list[dict]:
         amount = 0.0 if amount is None else float(amount)
         total = tax.get("合计")
         total = base + amount if total is None else float(total)
+        depends = bool(tax.get("depends_on_source")) or pre["depends_on_source"] or proj_dep
         return [{"序号": 1,
                  "计税依据": tax.get("计税依据") or "税前工程造价",
                  "计税基数": round(base, 2),
@@ -283,6 +334,7 @@ def _std_tax_rows(result: dict) -> list[dict]:
                  "税金": round(amount, 2),
                  "合计": round(total, 2),
                  "备注": tax.get("note") or "",
+                 DEPENDS_COL: depends,
                  "source": tax.get("source") or COMPUTED}]
     if tax is None:
         return []
@@ -290,11 +342,12 @@ def _std_tax_rows(result: dict) -> list[dict]:
     if rate is None:
         rate = result.get("税率")
     amount = float(tax)
+    depends = pre["depends_on_source"] or proj_dep
     return [{"序号": 1, "计税依据": "税前工程造价",
              "计税基数": round(pre["金额"], 2),
              "税率%": 0.0 if rate is None else float(rate),
              "税金": round(amount, 2), "合计": round(pre["金额"] + amount, 2),
-             "备注": "", "source": COMPUTED}]
+             "备注": "", DEPENDS_COL: depends, "source": COMPUTED}]
 
 
 def _std_summary_rows(result: dict, bills: list[dict],
@@ -352,6 +405,8 @@ def _std_summary_rows(result: dict, bills: list[dict],
                 # 税金按项目汇总计，专业级没有就留空 —— 不拿 0 冒充「这个专业没税」
                 "税金": "" if tax_u is None else round(float(tax_u), 2),
                 "合计": "" if total_u is None else round(float(total_u), 2),
+                # 专业级：该专业自己有没有混进源表值，由分专业行自己说（不替它猜）
+                DEPENDS_COL: bool(p.get("depends_on_source")),
                 "source": p.get("source") or COMPUTED,
                 "行类型": "unit",
             })
@@ -374,6 +429,7 @@ def _std_summary_rows(result: dict, bills: list[dict],
             "未归属差额": 0.0 if abs(sub_gap) <= 0.02 else sub_gap,
             "税前工程造价": subtotal_pre,
             "税金": "", "合计": "",
+            DEPENDS_COL: any(bool(r.get(DEPENDS_COL)) for r in rows),
             "source": _std_merge([r["source"] for r in rows]),
             "行类型": "subtotal",
         })
@@ -402,6 +458,8 @@ def _std_summary_rows(result: dict, bills: list[dict],
                     "措施项目": measure_col, "其他项目": 0.0, "规费": 0.0,
                     "未归属差额": residual, "税前工程造价": adj,
                     "税金": "", "合计": "",
+                    # 调整行本身就是「用源表覆盖值凑出来的」，必然含源表依赖
+                    DEPENDS_COL: True,
                     "source": COPIED,
                     "行类型": "adjust",
                 })
@@ -448,6 +506,9 @@ def _std_summary_rows(result: dict, bills: list[dict],
         "税前工程造价": round(pre_amount, 2),
         "税金": round(tax["金额"], 2),
         "合计": round(total_amount, 2),
+        # 整册一行：任一计入金额的块被标了 depends_on_source，这一行就含源表依赖
+        DEPENDS_COL: bool(pre["depends_on_source"] or tax["depends_on_source"] or
+                          tot["depends_on_source"] or _std_depends(result)),
         "source": _std_merge(sources),
     }]
 
@@ -494,11 +555,13 @@ def _std_summary_total(result: dict, rows: list[dict]) -> dict:
         grand = result.get("工程总造价")
     if grand is not None:
         total["合计"] = round(float(grand), 2)
+    total[DEPENDS_COL] = _std_depends(result)
     return total
 
 
 _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特征": 40,
                "单位": 8, "工程量": 11, "综合单价": 13, "合价": 15, "source": 20,
+               DEPENDS_COL: 12,
                "单位工程": 32, "清单项数": 10, "分部分项": 15, "材料价差": 14,
                "管理费与利润": 16, "措施项目": 15, "未归属差额": 14,
                "其他项目": 13, "规费": 13, "税前工程造价": 16, "税金": 14,
@@ -506,23 +569,47 @@ _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特�
                "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34}
 
 
-def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None):
+def _std_no_detail_note(title: str) -> str:
+    """表-04/09 明细缺失时的说明行文本（写清「没有明细」，而不是「金额为零」）。"""
+    return ("%s：本工程为多专业汇总，无逐条清单明细，分部分项合计见表-08"
+            % ("分部分项明细" if "04" in title else "综合单价明细"))
+
+
+def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
+               no_detail: bool = False):
     """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。
 
     ``total`` 给定时覆盖合计行对应列的默认求和值（多专业表-08 用项目级权威值，
     见 `_std_summary_total`）；其余列仍按 ``amounts`` 求和。
+
+    ``no_detail=True``（表-04/09 无逐条清单明细）：不求和、不写 0.00。金额列一律
+    写 ``NO_AMOUNT``，并先插一行说明——「没有明细」与「金额为零」必须一眼分得开。
+    说明行不带金额，``source`` 留空，不参与来源统计。
     """
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
     ws = wb.create_sheet(title)
     ws.append(list(cols))
+    if no_detail:
+        note = {c: "" for c in cols}
+        if "序号" in cols:
+            note["序号"] = NO_AMOUNT
+        label = "清单名称" if "清单名称" in cols else cols[min(1, len(cols) - 1)]
+        note[label] = _std_no_detail_note(title)
+        for c in amounts:
+            note[c] = NO_AMOUNT
+        ws.append([note.get(c, "") for c in cols])
     for r in rows:
         ws.append([r.get(c, "") for c in cols])
 
     row_total = {c: "" for c in cols}
     row_total[cols[0]] = TOTAL_ROW
     for c in amounts:
-        row_total[c] = round(sum(float(r.get(c) or 0) for r in rows), 2)
+        row_total[c] = NO_AMOUNT if no_detail else round(
+            sum(float(r.get(c) or 0) for r in rows), 2)
+    if DEPENDS_COL in cols:
+        # 合计行自己也要表态：任一行含源表依赖，这笔钱的基数里就混了源表值
+        row_total[DEPENDS_COL] = any(bool(r.get(DEPENDS_COL)) for r in rows)
     for k, v in (total or {}).items():
         if k in row_total:
             row_total[k] = v
@@ -583,19 +670,25 @@ def export_standard(result: dict, path: str) -> str:
                  "综合单价", "合价", "source"]
     summary_cols = ["序号", "单位工程", "清单项数", "分部分项", "材料价差",
                     "管理费与利润", "措施项目", "其他项目", "规费", "未归属差额",
-                    "税前工程造价", "税金", "合计", "source"]
+                    "税前工程造价", "税金", "合计", DEPENDS_COL, "source"]
     unit_cols = ["序号", "清单编码", "清单名称", "单位", "工程量", "综合单价",
                  "合价", "source"]
     measure_cols = ["序号", "项目名称", "单位", "工程量", "计算基础", "费率%",
                     "合价", "依据", "source"]
-    tax_cols = ["序号", "计税依据", "计税基数", "税率%", "税金", "合计", "备注", "source"]
+    tax_cols = ["序号", "计税依据", "计税基数", "税率%", "税金", "合计", "备注",
+                DEPENDS_COL, "source"]
 
+    # 表-04/09 没有逐条清单明细时：不写「合计 0.00」，改插说明行 + 金额占位符。
+    # 这两张表与表-08 是同一本成果书，写 0.00 等于对客户说「分部分项为零」。
+    no_detail = not bills
     wb = Workbook()
     wb.remove(wb.active)
-    _std_sheet(wb, STANDARD_SHEETS[0], bill_cols, bills, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[0], bill_cols, bills, amounts=("合价",),
+               no_detail=no_detail)
     _std_sheet(wb, STANDARD_SHEETS[1], summary_cols, summary, amounts=("合计",),
                total=summary_total)
-    _std_sheet(wb, STANDARD_SHEETS[2], unit_cols, bills, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[2], unit_cols, bills, amounts=("合价",),
+               no_detail=no_detail)
     _std_sheet(wb, STANDARD_SHEETS[3], measure_cols, measures, amounts=("合价",))
     _std_sheet(wb, STANDARD_SHEETS[4], tax_cols, tax_rows,
                amounts=("计税基数", "税金", "合计"))

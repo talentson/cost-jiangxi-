@@ -194,7 +194,12 @@ def test_negative_m2_result_is_successful_probe(tmp_path: Path, capsys: pytest.C
         "pricing_run_table", "source_identity_table", "boq_exact_qty_columns",
         "subitem_line_no_column", "subitem_exact_content_columns",
     }
-    assert result["interpreter"] == sys.executable
+    # 探针写的是「解析后的解释器路径」（tools/qa/a0_3_precheck_probes._interpreter）。
+    # 直接用 sys.executable 比会随调用方式漂：`./.venv/Scripts/python.exe` 这种相对
+    # 调用会在里面留下 `软件\.\.venv\...` 的 `\.` 段，绝对路径调用则没有——
+    # 同一台机器同一条用例一时红一时绿。比较前先归一，断言的仍是「同一个解释器」。
+    assert result["interpreter"] == str(Path(sys.executable).resolve())
+    assert Path(result["interpreter"]).samefile(Path(sys.executable))
     assert Path(result["sample_db"]).parts[-5:] == (
         "out", "projects", "real", "白改黑-合盛路", "project.db")
     assert not (tmp_path / "out").exists()

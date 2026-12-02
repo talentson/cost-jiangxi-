@@ -147,6 +147,87 @@ def test_table13_tax_fields(tmp_path):
     assert total["税金"] == pytest.approx(1218.60)
 
 
+def test_table13_flags_source_dependency(tmp_path):
+    """终审 fix 2：税金「source=computed」但计税基数含源表覆盖值，必须另有标记。
+
+    单独拿表-13 给审计看时，``source=computed`` 会被读成「税金全部由引擎复算」。
+    夹具里税前造价带 ``depends_on_source=True``（计税基数混进了源表的措施费），
+    金额确实是引擎按 9% 算的，所以 source 仍应是 computed —— 但必须有一列把
+    「含源表依赖」说出来，否则这张表的读者无从分辨。
+    """
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-13税金"])
+    assert "含源表依赖" in header, header
+    assert header[-1] == "source"                        # source 仍是最后一列
+    data, total = rows[:-1], rows[-1]
+    assert data[0]["source"] == "computed"               # 金额是引擎算的，不改口径
+    assert data[0]["含源表依赖"] is True                  # 但基数里有源表值
+    assert total["含源表依赖"] is True                    # 合计行也要表态
+
+
+def test_table08_flags_source_dependency(tmp_path):
+    """表-08 同样：合计行必须把「含源表依赖」带出来（结构化、可机检）。"""
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-08清单汇总"])
+    assert "含源表依赖" in header, header
+    assert header[-1] == "source"
+    data, total = rows[:-1], rows[-1]
+    assert data[0]["含源表依赖"] is True
+    assert total["含源表依赖"] is True
+
+
+def test_table13_dependency_false_when_no_source_override(tmp_path):
+    """没有任何源表依赖时不许乱标 True——凭空造污染指控和凭空洗白一样坏。"""
+    result = {"税金": {"计税基数": 1000.00, "税率%": 9.0, "税金": 90.00,
+                       "合计": 1090.00, "source": "computed"},
+              "税前造价": {"金额": 1000.00, "source": "computed"}}
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-13税金"])
+    assert rows[0]["含源表依赖"] is False
+    assert rows[0]["source"] == "computed"
+
+
+def test_no_item_detail_writes_no_fake_zero(tmp_path):
+    """终审 fix 1：多专业工程没有逐条清单明细时，表-04/09 不许写「合计 0.00」。
+
+    0.00 会被读成「分部分项为零/漏算」，而同本成果书表-08 的分部分项是
+    9,083,195.18 —— 两表直接矛盾。没有明细就写「没有明细」：金额列占位符 +
+    一行说明指向表-08。
+    """
+    from tools.engine import full_cost  # noqa: F401  （确保同包可导入）
+    result = {
+        "分专业": [{"单位工程": "市政建筑", "分部分项": 9083195.18,
+                    "总价措施费": 115821.65, "规费": 217391.32,
+                    "税前工程造价": 9416408.15}],
+        "总价措施费": 115821.65, "规费": 217391.32, "其他项目": 0.0,
+        "税前工程造价": 9416408.15, "税金": 847476.73, "费用合计": 10263884.88,
+    }
+    wb = _wb(result=result, tmp_path=tmp_path)
+    for name, amount_col in (("表-04分部分项", "合价"), ("表-09综合单价", "合价")):
+        header, rows = _rows(wb[name])
+        total = rows[-1]
+        assert total["source"] == "合计"
+        # 金额不是数字 0，也不是 0.00 的字符串
+        assert not isinstance(total[amount_col], (int, float)), (name, total)
+        assert str(total[amount_col]).strip() not in ("0", "0.00", ""), (name, total)
+        assert str(total[amount_col]).strip() == "—"
+        # 说明行必须在：让人看出「没有明细」而不是「金额为零」
+        note = [r for r in rows[:-1] if "无逐条清单明细" in str(r.get("清单名称") or "")]
+        assert len(note) == 1, (name, rows)
+        assert note[0][amount_col] == "—"
+        assert "表-08" in note[0]["清单名称"]
+        # 说明行没有金额，不参与来源统计
+        assert note[0]["source"] in ("", None)
+
+
+def test_item_detail_present_keeps_numeric_total(tmp_path):
+    """有明细时合计照旧是真数字——占位符不许把正常表也变成「—」。"""
+    wb = _wb(tmp_path=tmp_path)
+    for name in ("表-04分部分项", "表-09综合单价"):
+        _, rows = _rows(wb[name])
+        assert rows[-1]["合价"] == pytest.approx(6840.00), name
+
+
 def test_missing_source_defaults_to_computed(tmp_path):
     """未标来源的行不许静默变成「引用源表」（那会凭空造出污染指控）。"""
     result = {"清单明细": [{"清单编码": "A", "清单名称": "未标来源项", "单位": "m2",

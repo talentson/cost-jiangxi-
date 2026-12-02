@@ -19,10 +19,30 @@
 3. 项名含「措施」→ ``取费基数不同``（措施费按费率 × 取费基数计取）
 4. 项名含「税金」→ ``单价口径不同``（税率 / 计税基数口径）
 5. 项名含「规费」→ ``取费基数不同``（规费按（人工费 + 机械费）× 费率计取）
-6. 其余 → ``待核``
+6. **``派生差异``**（Ruling 220）：本项差额能由**其他项**的差额经简单运算精确解释
+7. 其余 → ``待核``
 
 顺序是硬约束：措施费只差一分钱时必须判 ``舍入`` 而不是 ``取费基数不同``，
 否则「一致」会被误报成「口径错误」。
+
+## 派生差异（第六个值，插在「待核」之前）
+
+为什么要有它：合盛路全复算下 ``税前工程造价`` 差 18,708.75、``费用合计`` 差
+20,392.54，两者原先都判 ``待核``。但::
+
+    税前工程造价 = 措施费差额 18,708.75（同额传导，税前不含税）
+    费用合计     = 措施费差额 18,708.75 + 税金差额 1,683.79 = 20,392.54  ✓ 逐分闭合
+
+它们**不是两笔不明差额**，是措施费那一笔被 9% 税金放大后的派生结果。把已解的问题
+报成未解，审计组长会白追一轮。所以：能精确闭环的判 ``派生差异``，``证据`` 里写明
+「等于哪几项、怎么加出来的、残差多少」。
+
+**只做能精确闭环的**（残差 ≤ 0.01）：候选算式只有「其他项的差额之和」，1～3 项，
+系数全为 +1。不做「看起来像某个税率」的乘数猜测：能被精确解释的乘数放大，其放大
+那一笔（税金）本身就是对账表里的一行，因此已经落在求和里；它不在表里时，税率只是
+一个猜测，按纪律仍判 ``待核``。
+
+候选不取同名行（同名行不是「其他项」的证据），也不取差额为 0 的行（0 不解释任何事）。
 
 ## 诚实边界（必须知道，别当成 bug）
 
@@ -55,12 +75,16 @@ __all__ = [
     "PRICE",
     "QUANTITY",
     "BASE",
+    "DERIVED",
 ]
 
 #: 舍入阈值：|差额| / |目标| 落在 0.1%（含等号）以内判「舍入」
 TOLERANCE = 0.001
 
-#: 归因枚举（五值，闭集；新词会破坏下游报表口径）
+#: 派生差异的闭环容差：几笔差额相加后与本项差额的差必须 ≤ 一分钱
+DERIVED_TOL = 0.01
+
+#: 归因枚举（六值，闭集；新词会破坏下游报表口径）
 ROUNDING = "舍入"
 PRICE = "单价口径不同"
 #: 保留为下游口径统一，**当前未启用**：``reconcile()`` 的输出只有金额层级，
@@ -69,8 +93,11 @@ PRICE = "单价口径不同"
 #: 遍历探测钉住）。将来要启用，先让输入带上工程量证据，再改那条测试。
 QUANTITY = "工程量不同"
 BASE = "取费基数不同"
+#: 本项差额由其他项差额精确解释（如「措施费差额 + 其税金放大」），不是独立差异源。
+#: 判定要用整表证据，所以只在 ``explain()`` 拿得到其他行时才可能命中。
+DERIVED = "派生差异"
 PENDING = "待核"
-REASONS = (ROUNDING, PRICE, QUANTITY, BASE, PENDING)
+REASONS = (ROUNDING, PRICE, QUANTITY, BASE, DERIVED, PENDING)
 
 #: 每种可能原因的下一步（都可执行，不含「大概就是这样」）
 SUGGESTIONS = {
@@ -80,6 +107,8 @@ SUGGESTIONS = {
     QUANTITY: "退回清单层核对工程量与定额消耗量，按单位工程逐条比对综合单价合价。",
     BASE: "核对取费基数与费率：按专业拆分基数（人工费/人工费+机械费/是否含管理费利润），"
           "与源表费率表逐条比对，确认基数口径差异落在哪个专业。",
+    DERIVED: "无需单独追因：该项差额已由证据列出的其他项逐分解释，按那些项的结论处理即可；"
+             "若那些项本身尚未定性，先定性它们。",
     PENDING: "补证据再定性：取源表该项的单价、工程量、取费基数明细后重算；"
              "证据不足前不要按金额接近选一个原因。",
 }
@@ -135,11 +164,58 @@ def _threshold_text(ratio: float | None) -> str:
     return "差异率 %s" % _pct(ratio)
 
 
+# ============================================================ 派生差异
+
+
+def _find_derivation(diff: float, others) -> tuple[str, float] | None:
+    """在「其他项的差额」里找一条能精确加出本项差额的算式。
+
+    返回 ``(算式文本, 残差)``；找不到返回 ``None``。候选只有「1～3 项之和」，
+    系数全为 +1，残差必须 ≤ ``DERIVED_TOL``（一分钱）。
+
+    为什么不做「× 税率」：能被精确解释的乘数放大，放大出来的那一笔（税金）本身
+    就是对账表里的一行，因此已经落在求和里（20,392.54 = 18,708.75 + 1,683.79）；
+    它在表里不存在时，税率只能靠猜，按纪律不做。
+    """
+    cands = [(n, d) for n, d in others
+             if d is not None and abs(float(d)) > DERIVED_TOL and n]
+    n = len(cands)
+    for i in range(n):
+        nm, d = cands[i]
+        if abs(diff - d) <= DERIVED_TOL:
+            return ("%s（%s）" % (_money(d), nm), round(diff - d, 2))
+    for i in range(n):
+        n1, d1 = cands[i]
+        for j in range(i + 1, n):
+            n2, d2 = cands[j]
+            total = d1 + d2
+            if abs(diff - total) <= DERIVED_TOL:
+                return ("%s（%s）+ %s（%s）" % (_money(d1), n1, _money(d2), n2),
+                        round(diff - total, 2))
+    for i in range(n):
+        n1, d1 = cands[i]
+        for j in range(i + 1, n):
+            n2, d2 = cands[j]
+            for k in range(j + 1, n):
+                n3, d3 = cands[k]
+                total = d1 + d2 + d3
+                if abs(diff - total) <= DERIVED_TOL:
+                    return ("%s（%s）+ %s（%s）+ %s（%s）"
+                            % (_money(d1), n1, _money(d2), n2, _money(d3), n3),
+                            round(diff - total, 2))
+    return None
+
+
 # ============================================================ 单行归因
 
 
-def classify(name: str, diff: float | None, target: float | None) -> tuple[str, str]:
-    """单行归因 → ``(可能原因, 证据)``。规则顺序见模块文档，先命中先返回。"""
+def classify(name: str, diff: float | None, target: float | None,
+             others=None) -> tuple[str, str]:
+    """单行归因 → ``(可能原因, 证据)``。规则顺序见模块文档，先命中先返回。
+
+    ``others`` 是整表里「其他项」的 ``[(项名, 差额), ...]``，只用于规则 6
+    （派生差异）；不给就跳过该规则（单行输入没有别人的差额，本来就解释不了）。
+    """
     name = (name or "").strip()
 
     # —— 规则 1：未对账。没有目标值就没有差异率，任何判断都是猜。
@@ -184,10 +260,24 @@ def classify(name: str, diff: float | None, target: float | None) -> tuple[str, 
         return BASE, ("%s，%s；项名「%s」含「规费」，规费按（人工费+机械费）×费率计取，"
                       "按取费基数/费率口径差异归因。" % (head, gate, name))
 
-    # —— 规则 6：证据不足。reconcile 只有金额层级，分不出单价还是工程量。
-    return PENDING, ("%s，%s；项名「%s」不在措施/税金/规费之列，而 reconcile 输出只有"
-                     "金额层级、没有单价与工程量明细，无法区分单价口径与工程量差异，"
-                     "证据不足记待核。" % (head, gate, name))
+    # —— 规则 6：派生差异。本项差额若能由**其他项**的差额精确加出来，就不是独立
+    #     差异源（合盛路：税前 = 措施费差；费用合计 = 措施费差 + 税金差）。
+    #     判「待核」等于把已解的问题报成未解，审计组长会白追一轮。
+    #     只认逐分闭合的算式，验不出来的继续往下走判待核。
+    if others:
+        found = _find_derivation(diff, others)
+        if found is not None:
+            expr, residual = found
+            return DERIVED, (
+                "%s，%s；本项差额 %s 可由其他项差额精确加出：%s = %s（残差 %s ≤ %.2f），"
+                "判「派生差异」——它不是独立的差异源，各项自身的结论才是要追的。"
+                % (head, gate, _money(diff), expr, _money(diff), _money(residual),
+                   DERIVED_TOL))
+
+    # —— 规则 7：证据不足。reconcile 只有金额层级，分不出单价还是工程量。
+    return PENDING, ("%s，%s；项名「%s」不在措施/税金/规费之列、差额也不能由其他项"
+                     "精确加出，而 reconcile 输出只有金额层级、没有单价与工程量明细，"
+                     "无法区分单价口径与工程量差异，证据不足记待核。" % (head, gate, name))
 
 
 # ============================================================ 入口
@@ -213,12 +303,20 @@ def explain(result: dict) -> list[dict]:
     传空/缺键/非 dict 时返回空表；不改动 ``result``。
     """
     out = []
-    for row in _pick_rows(result):
-        name = str(row.get("项") or "").strip()
-        raw_diff = _num(row.get("差额"))
-        diff = None if raw_diff is None else round(raw_diff, 2)
+    rows = _pick_rows(result)
+    # 整表差额快照（先都算好，避免逐行重复解析）
+    snapshot = []
+    for r in rows:
+        raw = _num(r.get("差额"))
+        snapshot.append((str(r.get("项") or "").strip(),
+                         None if raw is None else round(raw, 2)))
+    for idx, row in enumerate(rows):
+        name, diff = snapshot[idx]
         target = _num(row.get("目标"))
-        reason, evidence = classify(name, diff, target)
+        # 「其他项」：不同名、不同行。同名行不算证据（对账表里项名本就唯一，
+        # 探针里重复同名时更不能互相解释成派生）。
+        others = [p for k, p in enumerate(snapshot) if k != idx and p[0] != name]
+        reason, evidence = classify(name, diff, target, others=others)
         out.append({
             "项": name,
             "差额": diff,

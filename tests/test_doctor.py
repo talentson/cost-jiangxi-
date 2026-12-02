@@ -111,6 +111,42 @@ def test_unwritable_temp_dir_turns_red(monkeypatch, tmp_path):
     assert r["全绿"] is False
 
 
+def test_temp_dir_falls_back_to_system_default_when_unset(monkeypatch):
+    """终审 fix 3：TEMP/TMP 都没设时回落 ``tempfile.gettempdir()``。
+
+    没设环境变量不等于临时目录不可用。原先只读 TEMP/TMP，没设的机器上第一步就
+    判「临时目录不可写」，整条演示死在第 1 步。
+    """
+    import tempfile
+
+    doctor = _doctor()
+    monkeypatch.delenv("TEMP", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    r = doctor.check()["临时目录"]
+    assert r["路径"] == tempfile.gettempdir(), r
+    assert r["可写"] is True, r
+    assert "gettempdir" in r["来源"], r
+
+
+def test_explicit_unwritable_path_is_not_rescued_by_fallback(monkeypatch, tmp_path):
+    """回落不许把「用户显式指了不可写目录」救回来——那是替环境撒谎。
+
+    与 ``test_unwritable_temp_dir_turns_red`` 成对：一条守「没设就回落」，
+    一条守「设了不可写就如实报红」，改任一条都会打破另一条的语义。
+    """
+    import tempfile
+
+    doctor = _doctor()
+    missing = tmp_path / "__no_such_temp_dir__"
+    monkeypatch.setenv("TEMP", str(missing))
+    monkeypatch.setenv("TMP", str(missing))
+    r = doctor.check()["临时目录"]
+    assert r["路径"] == str(missing), r
+    assert r["路径"] != tempfile.gettempdir()
+    assert r["可写"] is False, r
+    assert "环境变量" in r["来源"], r
+
+
 def test_below_python_floor_turns_red(monkeypatch):
     """Important 2②：解释器不满足下限必须拉红「全绿」（不写版本等值断言）。"""
     doctor = _doctor()

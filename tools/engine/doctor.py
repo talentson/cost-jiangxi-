@@ -124,9 +124,23 @@ def _db_readable(path_str: str) -> bool:
 
 
 def _temp_dir() -> dict:
-    """TEMP/TMP 指向的目录存在且可写（写一个探针文件再删掉）。"""
+    """TEMP/TMP 指向的目录存在且可写（写一个探针文件再删掉）。
+
+    终审 fix 3：TEMP/TMP 都没设时**回落到 ``tempfile.gettempdir()``**。原先只读环境
+    变量，没设的机器上第一步就判「临时目录不可写」、整条演示死在第 1 步——那是把
+    「没配环境变量」当成了「目录不可用」，读数本身是错的。
+
+    但回落只发生在**两个变量都没有非空值**时：用户显式指了一个不可写路径（比如
+    ``TEMP=/nonexistent``），就必须如实报不可写，不许拿平台默认目录把它救回来——
+    那是替环境撒谎，自检也就没有意义了。
+    """
     path_str = next((os.environ.get(n) for n in TEMP_ENV_VARS if os.environ.get(n)), "")
-    info = {"路径": path_str, "可写": False}
+    source = "环境变量 " + "/".join(TEMP_ENV_VARS)
+    if not path_str:
+        import tempfile
+        path_str = tempfile.gettempdir()
+        source = "系统默认（TEMP/TMP 未设置，回落 tempfile.gettempdir()）"
+    info = {"路径": path_str, "可写": False, "来源": source}
     if not path_str:
         return info
     try:
