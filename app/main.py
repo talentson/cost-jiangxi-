@@ -858,6 +858,20 @@ def api_other_kinds():
     return {"类别": list(mod.KINDS), "口径": mod.build([])["说明"]}
 
 
+@app.post("/api/cost/price-diff")
+async def api_price_diff(payload: dict):
+    """材料价差：支持除税/含税口径与价格期间（决定平均税率版本）。"""
+    mod = _load_tool("price_diff_table.py", "price_diff_table")
+    try:
+        return mod.build_diff(payload.get("子目") or [],
+                              {k: float(v) for k, v in (payload.get("量") or {}).items()},
+                              book=payload.get("book") or "2017",
+                              quota_price_basis=payload.get("口径") or "除税",
+                              period=payload.get("期间") or "")
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="价差计算失败：%s" % e) from e
+
+
 @app.post("/api/cost/material-source")
 async def api_material_source(payload: dict):
     """材料价格来源判定：定额价/信息价/主材认价/甲供/甲指定乙购。"""

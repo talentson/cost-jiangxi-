@@ -337,7 +337,7 @@ def export(result: dict, path: str = OUT_XLSX) -> str:
     wb = Workbook()
     wb.remove(wb.active)
     cols = ["子目编号", "材料", "单位", "定额基准价", "信息价", "价差单价", "用量",
-            "价差金额", "期数", "状态"]
+            "价差金额", "期数", "状态", "信息价(含税)", "税率"]
     _sheet(wb, "价差明细", result["明细"], cols)
     _sheet(wb, "待询价", [r for r in result["明细"] if r["状态"] == "待询价"], cols)
     _sheet(wb, "单位不符", [r for r in result["明细"] if str(r["状态"]).startswith("单位不符")], cols)
@@ -356,10 +356,11 @@ def main() -> int:
         "SELECT 子目编号 FROM quota_consum_full WHERE 册 LIKE '%2017%' GROUP BY 子目编号 "
         "HAVING SUM(CASE WHEN 类别='2' THEN 1 ELSE 0 END)=0 LIMIT 5")]
     con.close()
-    r = build_diff(codes + pure_labor)
+    basis = os.environ.get("PRICING_DIFF_BASIS", "除税")
+    r = build_diff(codes + pure_labor, quota_price_basis=basis)
     p = export(r)
-    print("价差明细 %d 行｜价差合计 %s｜待询价 %d｜单位不符 %d｜无材料子目 %d"
-          % (len(r["明细"]), format(r["价差合计"], ",.2f"), r["待询价行"],
+    print("价差明细 %d 行（%s口径）｜价差合计 %s｜待询价 %d｜单位不符 %d｜无材料子目 %d"
+          % (len(r["明细"]), basis, format(r["价差合计"], ",.2f"), r["待询价行"],
              r["单位不符行"], len(r["无材料子目"])))
     for x in r["明细"][:5]:
         print("   %-10s %-16s 基准%8.2f 信息价%8s 价差%9s %s"
