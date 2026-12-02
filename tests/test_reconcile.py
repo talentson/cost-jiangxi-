@@ -171,6 +171,51 @@ def test_unknown_target_item_is_rejected():
         reconcile(HESHENGLU_PROJECT, {"不存在的费用项": 1.0})
 
 
+# ---------------------------------------------- 边缘路径：缺值一律不落 0（评审 fix 1）
+
+
+def test_missing_project_total_target_is_not_zero():
+    """目标缺「费用合计」→ 造价层面差额是 None（无法评估），不是 0.00。
+
+    评审实测过：`target={"措施费": 115821.65}` 时旧实现让「全复算差额 18,708.75」
+    与「造价层面差 0.00」同句并列，读者会以为造价已经平了 —— 违背「缺值不落 0」。
+    """
+    from tools.engine.reconcile import reconcile
+
+    r = reconcile(HESHENGLU_PROJECT, {"措施费": 115821.65})
+
+    assert r["全复算工程造价差额"] is None
+    assert "工程造价层面差" not in r["结论"]      # 不许出现「造价层面差 …」这个句式
+    assert "差 0.00" not in r["结论"]
+    assert "无法评估" in r["结论"]
+    # 主链路的那个差额不许被这次修复动到
+    assert r["全复算差额"] == pytest.approx(18708.75, abs=TOL)
+
+
+def test_none_target_value_is_treated_as_missing():
+    """target 值给 None → 按「未对账」处理，不许当 0 造出 11 万假差额。"""
+    from tools.engine.reconcile import reconcile
+
+    r = reconcile(HESHENGLU_PROJECT, {"措施费": None})
+    by = {x["项"]: x for x in r["各项"]}
+
+    assert by["措施费"]["目标"] is None
+    assert by["措施费"]["差额"] is None                    # 不是 115,821.65
+    assert by["措施费"]["算得"] == pytest.approx(115821.65, abs=TOL)   # 引擎值照列
+    assert r["合计差额"] == pytest.approx(0.0, abs=TOL)     # 不计入任何差额统计
+    assert isinstance(r["合计差额"], float) and isinstance(r["全复算差额"], float)
+    assert r["全复算差额"] == pytest.approx(0.0, abs=TOL)   # 措施费无目标值 → 不计入
+    assert "目标值缺失" in r["结论"]
+
+
+def test_target_falls_back_to_project_target():
+    """不显式传 target 时回落到 project["target"]，避免「误传 project 静默只对三项」。"""
+    from tools.engine.reconcile import reconcile
+
+    assert reconcile(HESHENGLU_PROJECT)["各项"] == reconcile(
+        HESHENGLU_PROJECT, HESHENGLU_TARGET)["各项"]
+
+
 def test_reconcile_does_not_mutate_project():
     """对账是只读操作：传进来的 project / target 不许被改。"""
     from tools.engine.reconcile import reconcile
