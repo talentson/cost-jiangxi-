@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+"""差额归因：把 ``reconcile()`` 的差额变成可举证的「可能原因」。
+
+## 为什么要这一层
+
+``tools.engine.reconcile`` 已经能说出「差在哪一项」（合盛路：措施费 18,708.75，
+造价层面 20,392.54）。但一个数字不是结论：报表读者要知道的是「为什么差」，
+而且是能自己复核的那种「为什么」。所以本模块对每个差额行输出::
+
+    {"项", "差额", "可能原因", "建议", "证据"}
+
+``证据`` 是关键：里面必须写清金额、差异率、阈值、命中的规则，复核人不读代码也能
+把这句话重算一遍。写不出这种证据的，一律 ``"待核"``。
+
+## 判定规则（顺序即口径，先命中先返回）
+
+1. ``差额`` 或 ``目标`` 为 None → ``待核``（未对账，没有差异率可算）
+2. ``|差额| / |目标| <= 0.1%`` → ``舍入``
+3. 项名含「措施」→ ``取费基数不同``（措施费按费率 × 取费基数计取）
+4. 项名含「税金」→ ``单价口径不同``（税率 / 计税基数口径）
+5. 项名含「规费」→ ``取费基数不同``（规费按（人工费 + 机械费）× 费率计取）
+6. 其余 → ``待核``
+
+顺序是硬约束：措施费只差一分钱时必须判 ``舍入`` 而不是 ``取费基数不同``，
+否则「一致」会被误报成「口径错误」。
+
+## 诚实边界（必须知道，别当成 bug）
+
+- 归因是**可能原因**，不是定论。``证据`` 里写的也是「按…归因」，不是「已证实」。
+- 规则里没有能产生 ``工程量不同`` 的证据来源：``reconcile()`` 的输出只有金额层级，
+  没有单价与工程量明细。它留在枚举里是为了下游口径统一，不是因为本模块能判出来。
+  正因如此，项名没命中规则时**不许**猜单价或工程量，只能 ``待核``。
+- 目标为 0 时差异率无定义（不做 0 除）。此时跳过规则 2，继续按项名判；
+  项名也没命中的记 ``待核``。
+
+## 输入选择
+
+``explain(result)`` 优先用 ``result["全复算各项"]``——那才是真差额的来源
+（``"各项"`` 可能因为措施费引用了源表值而被抹平成 0）。没有该键（或为空）时
+退回 ``"各项"``。整个函数只读，不改调用方的 result。
+"""
+from __future__ import annotations
+
+import math
+from decimal import Decimal
+
+__all__ = [
+    "explain",
+    "classify",
+    "REASONS",
+    "SUGGESTIONS",
+    "TOLERANCE",
+    "PENDING",
+    "ROUNDING",
+    "PRICE",
+    "QUANTITY",
+    "BASE",
+]
+
+#: 舍入阈值：|差额| / |目标| 落在 0.1%（含等号）以内判「舍入」
+TOLERANCE = 0.001
+
+#: 归因枚举（五值，闭集；新词会破坏下游报表口径）
+ROUNDING = "舍入"
+PRICE = "单价口径不同"
+QUANTITY = "工程量不同"
+BASE = "取费基数不同"
+PENDING = "待核"
+REASONS = (ROUNDING, PRICE, QUANTITY, BASE, PENDING)
+
+#: 每种可能原因的下一步（都可执行，不含「大概就是这样」）
+SUGGESTIONS = {
+    ROUNDING: "无需处理：差异在分位舍入容差内，不影响结论，报表注明「分位舍入」即可。",
+    PRICE: "核对税率与计税基数：税率版本、含税/不含税口径、计税基数是否与源表一致，"
+           "按项重算一遍税金。",
+    QUANTITY: "退回清单层核对工程量与定额消耗量，按单位工程逐条比对综合单价合价。",
+    BASE: "核对取费基数与费率：按专业拆分基数（人工费/人工费+机械费/是否含管理费利润），"
+          "与源表费率表逐条比对，确认基数口径差异落在哪个专业。",
+    PENDING: "补证据再定性：取源表该项的单价、工程量、取费基数明细后重算；"
+             "证据不足前不要按金额接近选一个原因。",
+}
+
+
+# ============================================================ 小工具
+
+
+def _num(value) -> float | None:
+    """宽松取数：None / 布尔 / 非数字串 / NaN / inf 一律当「没有值」。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float, Decimal)):
+        out = float(value)
+    elif isinstance(value, str):
+        text = value.replace(",", "").replace("，", "").strip()
+        if not text:
+            return None
+        try:
+            out = float(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _money(value: float | None) -> str:
+    """金额千分位两位小数；None 写字面量，别让读者以为是 0。"""
+    return "None" if value is None else format(float(value), ",.2f")
+
+
+def _pct(ratio: float) -> str:
+    """差异率：小于 0.01% 时多给两位，免得把 0.0010% 印成 0.00%。"""
+    percent = ratio * 100.0
+    if percent and abs(percent) < 0.01:
+        return "%.4f%%" % percent
+    return "%.2f%%" % percent
+
+
+def _rate(diff: float | None, target: float | None) -> float | None:
+    """|差额| / |目标|；目标为 0 时无定义（差额为 0 视为无差异，返回 0.0）。"""
+    if diff is None or target is None:
+        return None
+    if target == 0:
+        return 0.0 if diff == 0 else None
+    return abs(diff) / abs(target)
+
+
+def _threshold_text(ratio: float | None) -> str:
+    if ratio is None:
+        return "差异率无定义（目标为 0.00，无法计算）"
+    return "差异率 %s" % _pct(ratio)
+
+
+# ============================================================ 单行归因
+
+
+def classify(name: str, diff: float | None, target: float | None) -> tuple[str, str]:
+    """单行归因 → ``(可能原因, 证据)``。规则顺序见模块文档，先命中先返回。"""
+    name = (name or "").strip()
+
+    # —— 规则 1：未对账。没有目标值就没有差异率，任何判断都是猜。
+    if target is None:
+        return PENDING, ("目标为 None（源表未给该值），差额无法计算：未对账项不做归因，"
+                         "按待核处理。")
+    if diff is None:
+        return PENDING, ("差额为 None（目标 %s 在、但差额未算出），无差异率可算，"
+                         "按待核处理。" % _money(target))
+
+    ratio = _rate(diff, target)
+    over = ratio is not None and ratio > TOLERANCE
+
+    # —— 规则 2：舍入。先于项名规则，否则「一致」会被误报成口径错误。
+    if ratio is not None and ratio <= TOLERANCE:
+        if diff == 0:
+            return ROUNDING, ("差额 %s / 目标 %s = 0.00%%，两项相等，无实质差异，"
+                              "落在 0.1%% 舍入容差内。" % (_money(diff), _money(target)))
+        return ROUNDING, ("差额 %s / 目标 %s = %s ≤ 0.1%%（舍入阈值），"
+                          "差异在分位舍入容差内。"
+                          % (_money(diff), _money(target), _pct(ratio)))
+
+    head = ("差额 %s / 目标 %s，%s" % (_money(diff), _money(target), _threshold_text(ratio)))
+    gate = ("超过 0.1% 舍入阈值" if over else "已排除舍入")
+
+    # —— 规则 3/5：措施费、规费都是「费率 × 取费基数」，差在基数或费率口径。
+    if "措施" in name:
+        return BASE, ("%s，%s；项名「%s」含「措施」，措施费按费率×取费基数计取，"
+                      "按取费基数/费率口径差异归因（本次全复算未引用源表措施费）。"
+                      % (head, gate, name))
+    if "规费" in name:
+        return BASE, ("%s，%s；项名「%s」含「规费」，规费按（人工费+机械费）×费率计取，"
+                      "按取费基数/费率口径差异归因。" % (head, gate, name))
+
+    # —— 规则 4：税金随税率与计税基数变，是单价（税率）口径问题。
+    if "税金" in name:
+        return PRICE, ("%s，%s；项名「%s」含「税金」，税金由税率与计税基数决定，"
+                       "按税率/计税基数口径不同归因。" % (head, gate, name))
+
+    # —— 规则 6：证据不足。reconcile 只有金额层级，分不出单价还是工程量。
+    return PENDING, ("%s，%s；项名「%s」不在措施/税金/规费之列，而 reconcile 输出只有"
+                     "金额层级、没有单价与工程量明细，无法区分单价口径与工程量差异，"
+                     "证据不足记待核。" % (head, gate, name))
+
+
+# ============================================================ 入口
+
+
+def _pick_rows(result) -> list:
+    """选行：优先 ``全复算各项``（真差额来源），没有才退回 ``各项``。"""
+    if not isinstance(result, dict):
+        return []
+    for key in ("全复算各项", "各项"):
+        rows = result.get(key)
+        if isinstance(rows, list) and rows:
+            return [r for r in rows if isinstance(r, dict)]
+    return []
+
+
+def explain(result: dict) -> list[dict]:
+    """对 ``reconcile()`` 的输出逐项归因。
+
+    返回 ``[{"项", "差额", "可能原因", "建议", "证据"}, ...]``，顺序与输入行一致，
+    行数不丢不增（未对账的行也在，记 ``待核``）。
+
+    传空/缺键/非 dict 时返回空表；不改动 ``result``。
+    """
+    out = []
+    for row in _pick_rows(result):
+        name = str(row.get("项") or "").strip()
+        raw_diff = _num(row.get("差额"))
+        diff = None if raw_diff is None else round(raw_diff, 2)
+        target = _num(row.get("目标"))
+        reason, evidence = classify(name, diff, target)
+        out.append({
+            "项": name,
+            "差额": diff,
+            "可能原因": reason,
+            "建议": SUGGESTIONS[reason],
+            "证据": evidence,
+        })
+    return out
