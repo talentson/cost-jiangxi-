@@ -49,6 +49,19 @@ class PriceComposition:
 
 
 @dataclass
+class SourceQuotaItem:
+    """源表子目（表-04），不是本软件套法或组价结果。"""
+
+    no: str
+    name: str
+    unit: str
+    qty: Decimal
+    price: Decimal
+    amount: Decimal
+    composition: PriceComposition | None = None
+
+
+@dataclass
 class BillItem:
     """清单行。"""
 
@@ -61,6 +74,7 @@ class BillItem:
     amount: Decimal
     quotas: list[QuotaItem] = field(default_factory=list)
     composition: PriceComposition | None = None
+    source_quotas: list[SourceQuotaItem] = field(default_factory=list)
 
 
 @dataclass

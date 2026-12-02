@@ -36,7 +36,7 @@ from tools.import_.gbq_source import (
     detect_caliber,
     load_source_project,
 )
-from tools.model.project import BillItem, PriceComposition, Project, QuotaItem, Section, Unit
+from tools.model.project import BillItem, PriceComposition, Project, QuotaItem, Section, SourceQuotaItem, Unit
 from tools.reports.export_pack import QTY_BASIS_LIST
 
 router = APIRouter()
@@ -146,6 +146,58 @@ def _source_composition_view(bill: BillItem) -> dict | None:
     }
 
 
+def _parse_source_quotas(raw) -> list[SourceQuotaItem]:
+    """从工程 JSON 恢复源表子目；缺字段或非法则视为空列表，不中断打开旧工程。"""
+    if not isinstance(raw, list):
+        return []
+    out: list[SourceQuotaItem] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            out.append(
+                SourceQuotaItem(
+                    no=str(item.get("no") or ""),
+                    name=str(item.get("name") or ""),
+                    unit=str(item.get("unit") or ""),
+                    qty=Decimal(str(item.get("qty") or "0")),
+                    price=Decimal(str(item.get("price") or "0")),
+                    amount=Decimal(str(item.get("amount") or "0")),
+                    composition=_parse_composition(item.get("composition")),
+                )
+            )
+        except Exception:
+            continue
+    return out
+
+
+def _source_quota_view(item: SourceQuotaItem) -> dict:
+    """只读接口里的一条源表子目。不是本软件套法或组价结果。"""
+    comp = item.composition
+    composition = None
+    if comp is not None:
+        composition = {
+            "labor": format(comp.labor, "f"),
+            "material": format(comp.material, "f"),
+            "machine": format(comp.machine, "f"),
+            "overhead": format(comp.overhead, "f"),
+            "profit": format(comp.profit, "f"),
+            "measure": format(comp.measure, "f"),
+            "statutory": format(comp.statutory, "f"),
+            "vat": format(comp.vat, "f"),
+            "total": format(comp.total(), "f"),
+        }
+    return {
+        "no": item.no,
+        "name": item.name,
+        "unit": item.unit,
+        "qty": format(item.qty, "f"),
+        "price": format(item.price, "f"),
+        "amount": format(item.amount, "f"),
+        "composition": composition,
+    }
+
+
 def _project_from_payload(data: dict) -> Project:
     proj = data.get("project") or {}
     units: list[Unit] = []
@@ -176,6 +228,7 @@ def _project_from_payload(data: dict) -> Project:
                         amount=Decimal(str(bill.get("amount") or "0")),
                         quotas=quotas,
                         composition=_parse_composition(bill.get("composition")),
+                        source_quotas=_parse_source_quotas(bill.get("source_quotas")),
                     )
                 )
             sections.append(Section(name=str(section.get("name") or ""), bills=bills))
@@ -432,6 +485,7 @@ def list_bills(project_id: str):
                 "source_price": format(bill.price, "f"),
                 "source_amount": format(bill.amount, "f"),
                 "source_composition": _source_composition_view(bill),
+                "source_quota_count": len(bill.source_quotas),
             }
         )
     return {
@@ -491,6 +545,7 @@ def _bill_view(unit, section, bill) -> dict:
         "source_price": format(bill.price, "f"),
         "source_amount": format(bill.amount, "f"),
         "source_composition": _source_composition_view(bill),
+        "source_quotas": [_source_quota_view(item) for item in bill.source_quotas],
     }
 
 

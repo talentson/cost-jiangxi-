@@ -4,11 +4,13 @@
 当前支持：
   - 表-08 分部分项工程和单价措施项目清单与计价表
   - 表-03 综合单价构成明细（全费，清单行，不含子目）；构成不送入 fee_engine
+  - 表-04 含子目构成明细（全费，源表子目）；挂到 source_quotas，不写入 quotas，不送入 fee_engine
     * 表头可能两行（"金额（元）" 下分 综合单价 / 综合合价），按列名扫描定位
     * 分部行（无项目编码、有名称/小计）→ 新建 Section，不计入清单
     * 空金额 / "—" → Decimal 0
 
 口径：金额一律 Decimal；清单数量与单价按原表读取，不做单位换算。
+表-04「工程量」已是定额工程量，不要再乘清单量。
 """
 from __future__ import annotations
 
@@ -17,10 +19,12 @@ from decimal import Decimal, InvalidOperation
 
 import openpyxl
 
-from tools.model.project import BillItem, PriceComposition, Project, Section, Unit
+from tools.model.project import BillItem, PriceComposition, Project, Section, SourceQuotaItem, Unit
 
 # 清单编码：9 位/12 位数字，或补充清单（如 04B001）
 CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
+# 源表子目：数字段-数字段（可带「换」）、补子目+数字、或 BM+数字。分部序号与合计行不是子目。
+SOURCE_QUOTA_NO_RE = re.compile(r"^(?:\d+(?:-\d+)+(?:\s*换)?|补子目\d+|BM\d+)$")
 HEADER_KEYS = ("项目编码", "项目名称", "项目特征描述", "计量单位", "工程量", "综合单价", "综合合价")
 # 同义列名（GBQ4 导出的 BIFF8 件写「编码 / 名称 / 单位 / 合价」，广联达报表写全称）。
 # 只放宽“找列”这一步，分节与编码判定仍是同一份实现。
@@ -158,16 +162,34 @@ def load_workbook_project(path: str) -> Project:
         if comp_ws is not None:
             by_code = read_composition_rows(rows_of_sheet(comp_ws))
             _apply_compositions(sections, by_code)
+        quota_ws = _find_source_quota_sheet(wb)
+        if quota_ws is not None:
+            by_quota = read_source_quota_rows(rows_of_sheet(quota_ws))
+            _apply_source_quotas(sections, by_quota)
         unit = Unit(name=ws.title, sections=sections)
         return Project(name=project_name or ws.title, units=[unit])
     finally:
         wb.close()
+
 
 def _find_composition_sheet(wb):
     """取表-03 构成明细（全费清单行）。不取表-04 含子目。"""
     for ws in wb.worksheets:
         title = ws.title.replace(" ", "")
         if title.startswith("表-03") and "含子目" not in title:
+            return ws
+    return None
+
+
+def _find_source_quota_sheet(wb):
+    """取表-04 含子目或构成明细。排除汇总表。"""
+    for ws in wb.worksheets:
+        title = ws.title.replace(" ", "")
+        if not title.startswith("表-04"):
+            continue
+        if "汇总" in title:
+            continue
+        if "含子目" in title or "构成明细" in title:
             return ws
     return None
 
@@ -217,3 +239,79 @@ def _apply_compositions(sections: list[Section], by_code: dict[str, PriceComposi
             comp = by_code.get(bill.code)
             if comp is not None:
                 bill.composition = comp
+
+
+def _source_quota_header_map(rows: list[tuple], start: int) -> dict[str, int]:
+    colmap: dict[str, int] = {}
+    for r in rows[start: start + 2]:
+        for idx, value in enumerate(r):
+            if value is None:
+                continue
+            name = str(value).replace("\n", "").replace(" ", "").strip()
+            bare = name.replace("（元）", "").replace("(元)", "")
+            if bare == "项目编码":
+                colmap.setdefault("项目编码", idx)
+            elif bare == "项目名称":
+                colmap.setdefault("项目名称", idx)
+            elif bare in ("单位", "计量单位"):
+                colmap.setdefault("单位", idx)
+            elif bare == "工程量":
+                colmap.setdefault("工程量", idx)
+            elif bare == "综合单价":
+                colmap.setdefault("综合单价", idx)
+            elif bare == "综合合价":
+                colmap.setdefault("综合合价", idx)
+            elif bare in COMPOSITION_KEYS:
+                colmap.setdefault(bare, idx)
+    return colmap
+
+
+def read_source_quota_rows(rows: list[tuple]) -> dict[str, list[SourceQuotaItem]]:
+    """读表-04 行列表 → 清单编码到源表子目。页眉刷新列映射，但不清空当前清单；不去重。"""
+    by_code: dict[str, list[SourceQuotaItem]] = {}
+    current: str | None = None
+    colmap: dict[str, int] | None = None
+    for i, row in enumerate(rows):
+        texts = ["" if v is None else str(v).replace("\n", "").replace(" ", "").strip() for v in row]
+        if "项目编码" in texts and "项目名称" in texts:
+            colmap = _source_quota_header_map(rows, i)
+            continue
+        if not colmap:
+            continue
+        code = _cell(row, colmap.get("项目编码"))
+        name = _cell(row, colmap.get("项目名称"))
+        if CODE_RE.match(code):
+            current = code
+            by_code.setdefault(code, [])
+            continue
+        if current is None or not SOURCE_QUOTA_NO_RE.match(code):
+            continue
+        by_code[current].append(
+            SourceQuotaItem(
+                no=code,
+                name=name,
+                unit=_cell(row, colmap.get("单位")),
+                qty=_dec(_cell(row, colmap.get("工程量"))),
+                price=_dec(_cell(row, colmap.get("综合单价"))),
+                amount=_dec(_cell(row, colmap.get("综合合价"))),
+                composition=PriceComposition(
+                    labor=_dec(_cell(row, colmap.get("人工费"))),
+                    material=_dec(_cell(row, colmap.get("材料费"))),
+                    machine=_dec(_cell(row, colmap.get("机械费"))),
+                    overhead=_dec(_cell(row, colmap.get("管理费"))),
+                    profit=_dec(_cell(row, colmap.get("利润"))),
+                    measure=_dec(_cell(row, colmap.get("总价措施"))),
+                    statutory=_dec(_cell(row, colmap.get("规费"))),
+                    vat=_dec(_cell(row, colmap.get("增值税"))),
+                ),
+            )
+        )
+    return by_code
+
+
+def _apply_source_quotas(sections: list[Section], by_code: dict[str, list[SourceQuotaItem]]) -> None:
+    for section in sections:
+        for bill in section.bills:
+            items = by_code.get(bill.code)
+            if items:
+                bill.source_quotas = list(items)

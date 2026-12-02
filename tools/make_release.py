@@ -35,10 +35,14 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REL = os.path.join(ROOT, "release")
-TEMP = os.environ.get("TEMP") or os.path.join(ROOT, "_tmp")
+TEMP = os.path.join(ROOT, "_tmp")
+os.makedirs(TEMP, exist_ok=True)
 
 FILES = [
     ("tools\\cli.py", "tools\\cli.py"),
+    ("tools\\pricing_cli.py", "tools\\pricing_cli.py"),
+    # cli.py fee 按路径 importlib 加载此门禁（qa 目录不整包入包，单件随产品走）
+    ("tools\\qa\\total_gate.py", "tools\\qa\\total_gate.py"),
     ("tools\\engine\\calc_boq_poc.py", "tools\\engine\\calc_boq_poc.py"),
     ("tools\\engine\\conv_selector.py", "tools\\engine\\conv_selector.py"),
     ("tools\\engine\\boq_xlsx.py", "tools\\engine\\boq_xlsx.py"),
@@ -67,6 +71,8 @@ FILES = [
     ("tools\\web\\selftest_ui.py", "tools\\web\\selftest_ui.py"),
     ("tools\\web\\export_diag.py", "tools\\web\\export_diag.py"),
     ("out\\sjms_quota.sqlite", "out\\sjms_quota.sqlite"),
+    # v1 jx-2013-2004 组价硬依赖（fee_program.FEE_CSV_2004）；缺件 /price 422
+    ("out\\取费程序_江西2004.csv", "out\\取费程序_江西2004.csv"),
     ("samples\\导出\\gbq_all\\19#楼室外钢梯\\19#楼室外钢梯.xls",
      "out\\samples\\v1_import_sample.xls"),
     ("quickstart.md", "quickstart.md"),
@@ -106,6 +112,12 @@ PKG_SKIP_RE = re.compile(r"(_bak_|_bak\.|_bak$|\.bak$|^_bak|^backup_pre|_old\.|_
 # 产品目录里的开发期脚本不是产品路径（probe_/selftest_/check_/fix_/diag_/gate_/matrix_/demo_run）
 PKG_DEV_RE = re.compile(r"^(selftest_|check_|probe_|fix_|diag_|gate_|matrix_|demo_run|g9_min_)")
 PKG_DEV_DIRS = {"tools\\engine"}          # web\selftest_ui.py 是随包件，不在此规则内
+
+# 一次性取证脚本（硬编码工作区绝对路径 + 模块级连真实库 + 依赖已删除接口），不是产品路径。
+# chain_rebar：2026-11-11 钢筋换算链路取证，用的 info_price.InfoPrice 只存在于 _bak_ 备份。
+PKG_ONEOFF = {
+    "tools\\reports\\chain_rebar.py",
+}
 
 # 四项发布契约资产：包内相对路径 → 构建源路径。v1/模型来自整目录复制，也必须先验源。
 REQUIRED_ASSET_SOURCES = {
@@ -1386,6 +1398,8 @@ def copy_pkg_dir(rel_dir, dst=None):
             if fn.endswith((".pyc", ".pyo")):
                 continue
             if PKG_SKIP_RE.search(fn):
+                continue
+            if os.path.join(r, fn) in PKG_ONEOFF:
                 continue
             if rel_dir in PKG_DEV_DIRS and fn.endswith(".py") and PKG_DEV_RE.match(fn):
                 continue

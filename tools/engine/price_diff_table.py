@@ -69,6 +69,23 @@ def _core(name: str) -> str:
 # 单价换算：元/t → 元/kg 要除以 1000（1t = 1000kg）
 UNIT_CONV = {("t", "kg"): 0.001, ("kg", "t"): 1000.0}
 
+# 体积↔质量换算（密度 t/m3）：仅对已知类别启用，避免臆造
+DENSITY = {
+    "砂浆": 1.75, "混凝土": 2.40, "砼": 2.40, "水": 1.0,
+    "水泥": 1.30, "石灰": 1.20, "砂": 1.45, "碎石": 1.48, "土": 1.80,
+}
+
+
+def _density_conv(qty_price: float, from_u: str, to_u: str, name: str) -> float | None:
+    """按密度把 元/m3 换成 元/t（或反向）。"""
+    fu, tu = _norm_unit(from_u), _norm_unit(to_u)
+    if {fu, tu} != {"m3", "t"}:
+        return None
+    d = next((v for k, v in DENSITY.items() if k in str(name or "")), None)
+    if not d:
+        return None
+    return qty_price / d if fu == "m3" else qty_price * d
+
 # 单位别名归一到规范写法（m³/m3、kW·h/度、m²/m2 等）
 UNIT_ALIAS = {
     "m³": "m3", "m3": "m3", "立方米": "m3", "方": "m3",
@@ -77,6 +94,26 @@ UNIT_ALIAS = {
     "t": "t", "吨": "t", "kg": "kg", "千克": "kg", "公斤": "kg",
     "台班": "台班", "个": "个", "套": "套", "只": "只", "m": "m", "米": "m",
 }
+
+
+UNIT_LIKE = ("m", "m2", "m3", "m²", "m³", "kg", "t", "个", "只", "套", "台", "根", "块",
+             "张", "副", "组", "樘", "处", "座", "元", "工日", "台班", "kW·h", "kwh")
+
+
+def _clean_unit(u: str, name: str = "") -> str:
+    """单位字段被误填规格（如钢筋单位写「Φ10以内」）时，按材料类别推断真实单位。"""
+    t = str(u or "").strip()
+    low = t.lower().replace("m³", "m3").replace("m²", "m2")
+    if low in [x.lower() for x in UNIT_LIKE] or low.replace("·", "") in ("kwh",):
+        return t
+    n = str(name or "")
+    if any(k in n for k in ("钢筋", "型钢", "角钢", "钢板", "钢轨", "螺栓", "焊条", "铁丝")):
+        return "kg" if "焊条" in n or "螺栓" in n or "铁丝" in n else "t"
+    if any(k in n for k in ("混凝土", "砂浆", "水", "油", "气")) and "m" not in low:
+        return "m3"
+    if any(k in n for k in ("模板", "薄膜", "布", "纸")) and "m" not in low:
+        return "m2"
+    return t
 
 
 def _norm_unit(u: str) -> str:
@@ -271,6 +308,7 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                     how = "基础材料(地区)" if hit else ""
                 else:
                     hit, how = _match(name, unit or "", ip, fz)
+            unit = _clean_unit(unit, name)
             rec = {"子目编号": _code0, "材料": name, "单位": unit,
                    "定额基准价": round(float(base_price or 0), 4),
                    "用量": round(usage, 4), "信息价": None, "价差单价": None,
@@ -283,6 +321,13 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
             iu = _norm_unit(hit.get("unit") or "")
             cu = _norm_unit(unit or "")
             if iu and cu and iu != cu:
+                conv = _density_conv(float(hit["price"]), iu, cu, name)
+                if conv is not None:
+                    hit = dict(hit)
+                    hit["price"] = conv
+                    hit["unit"] = cu
+                    hit["_density"] = True
+                    iu = cu
                 rec["状态"] = "单位不符(%s≠%s)" % (cu, iu)
                 rec["信息价"] = round(float(hit["price"]), 4)
                 unit_bad.append(rec)
@@ -317,6 +362,7 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                 rows_all.append(rec)
                 continue
             d = round(ip_price - base_p, 4)
+            rec["换算说明"] = ("按密度换算" if hit.get("_density") else "")
             rec.update({"信息价": round(ip_price, 4), "价差单价": d,
                         "价差金额": round(d * usage, 2), "期数": hit.get("period", ""),
                         "状态": ("已调整" if abs(d) > 1e-9 else "无价差")
