@@ -98,7 +98,8 @@ def test_report_artifact_matches_source_table(tmp_path):
     wb = load_workbook({s["步骤"]: s for s in r["步骤"]}["report"]["产物"])
 
     _, rows = _rows(wb["表-08清单汇总"])
-    total = rows[-1]
+    # 表-08 合计行之后可能有表脚注行（分专业税金分摊说明），按 source=合计 取
+    total = [r for r in rows if r.get("source") == "合计"][-1]
     assert float(total["合计"]) == pytest.approx(HESHENGLU_TOTAL)
 
     _, trows = _rows(wb["表-13税金"])

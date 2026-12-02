@@ -432,8 +432,79 @@ def _std_tax_rows(result: dict) -> list[dict]:
              "备注": "", DEPENDS_COL: depends, "source": COMPUTED}]
 
 
-def _std_summary_rows(result: dict, bills: list[dict],
-                      measures: list[dict]) -> list[dict]:
+#: 分专业税金表脚：分摊口径必须写在表上，否则这组数字会被读成「各专业独立计税」
+TAX_ALLOC_NOTE = ("分专业税金按税前工程造价占比分摊，非各专业独立计税；"
+                  "分专业合计仅供分析，以项目级合计为准。"
+                  "分摊税率＝分摊税金÷该专业税前工程造价{rate}。")
+
+
+def _std_allocate_tax(result: dict, rows: list[dict]) -> str:
+    """把项目级税金按各专业税前占比分摊到 ``行类型 == "unit"`` 的专业行。
+
+    口径（brief 给定，不许自创）::
+
+        某专业税金 = 项目级税金 × (该专业税前 / 各专业税前之和)
+
+    两条硬规矩：
+
+    1. **Σ专业税金 == 项目级税金**（容差 0.02）。逐行按 0.01 四舍五入会留尾差，
+       尾差不用 float 自己凑：用 Decimal 记下「项目级税金 − Σ已分摊」，整笔加到
+       **最后一个有税前造价的专业**，并在该行「备注」写「分摊尾差调整」。
+       尾差超过容差说明分摊口径不成立（项目级税金不是按这批税前算的），
+       此时整表留空、返回 ""——宁可不写，也不出一张自己都对不上的表。
+    2. 分摊结果**不许看起来像独立计税**：返回表脚文本（含分摊税率口径），
+       由 ``_std_sheet`` 写在合计行之后。
+    3. 专业行本身已有税金/合计（调用方独立计税的结果）时整表不分摊、原样保留。
+
+    返回表脚文本；未分摊（无税金 / 无税前 / 已有专业级税 / 尾差超容差）时返回 ""。
+    """
+    from decimal import Decimal, ROUND_HALF_UP
+
+    tax_in = result.get("税金")
+    if tax_in is None:
+        return ""
+    tax = Decimal(str(round(float(_std_amount(tax_in, "税金")["金额"]), 2)))
+    units = [r for r in rows if r.get("行类型") == "unit"]
+    # 专业行本来就有税金（调用方自己的独立计税结果）时**不许分摊**：既不能覆盖真实
+    # 数据，也不能只补一半留一半——两种做法都会让「哪些是分摊、哪些是自算」分不清。
+    if any(r.get("税金") not in (None, "") or r.get("合计") not in (None, "")
+           for r in units):
+        return ""
+    weights = []
+    for r in units:
+        pre = Decimal(str(round(float(r.get("税前工程造价") or 0), 2)))
+        if pre > 0:
+            weights.append((r, pre))
+    if not weights:
+        return ""
+    total_pre = sum(w for _, w in weights)
+    quota = Decimal("0.01")
+    shares = [(r, (tax * w / total_pre).quantize(quota, rounding=ROUND_HALF_UP))
+              for r, w in weights]
+    delta = tax - sum(s for _, s in shares)
+    if abs(delta) > Decimal("0.02"):
+        return ""
+    # 尾差整笔加在最后一个有税前造价的专业：不摊给税前为 0 的行，也不靠浮点数凑
+    last_row, last_share = shares[-1]
+    shares[-1] = (last_row, last_share + delta)
+    for r, s in shares:
+        pre = Decimal(str(round(float(r["税前工程造价"]), 2)))
+        r["税金"] = float(s)
+        r["合计"] = float((pre + s).quantize(quota, rounding=ROUND_HALF_UP))
+        # 分摊税率＝分摊税金÷该专业税前：分母是各专业税前之和，故略低于项目级税率
+        r["分摊税率%"] = float((s * 100 / pre).quantize(quota, rounding=ROUND_HALF_UP))
+        r["备注"] = ""
+    if delta:
+        last_row["备注"] = "分摊尾差调整"
+    rate = result.get("税率")
+    if rate is None:
+        rate = result.get("税率%")
+    hit = "" if rate is None else "（项目级税率 %s%%）" % format(float(rate), "g")
+    return TAX_ALLOC_NOTE.format(rate=hit)
+
+
+def _std_summary_rows(result: dict, bills: list[dict], measures: list[dict],
+                      *, allocate_tax: bool = True) -> tuple[list[dict], list[str]]:
     """表-08 清单汇总：有分专业就一专业一行，否则整册一行。
 
     分列口径（**必须能加出税前工程造价**，否则这张表就是假的）：
@@ -444,6 +515,10 @@ def _std_summary_rows(result: dict, bills: list[dict],
     ``管理费与利润`` 单列：full_cost 把管理费/利润放在顶层（清单合价里不含），
     折进「分部分项」会让人误以为清单综合单价含管理费利润。``未归属差额`` 是本表
     没建模的费用项的显式残差（正常为 0.00），不藏在任何一列里。
+
+    ``allocate_tax=True``（默认）时，分专业行的 税金/合计 由 ``_std_allocate_tax``
+    按税前造价占比分摊项目级税金；返回 ``(rows, 表脚文本列表)``。关闭时与旧行为
+    一字不差（分专业行留空），只返回 ``(rows, [])``。
     """
     units = result.get("分专业")
     if isinstance(units, list) and units:
@@ -495,6 +570,7 @@ def _std_summary_rows(result: dict, bills: list[dict],
 
         # 「逐行相加」这件事必须摆在表上：上一轮只保证了每行内部自平，
         # 跨行汇总不平（合盛路差 18,708.75）却在表上无处可见 —— 换个位置的假平衡。
+        allocated = _std_allocate_tax(result, rows) if allocate_tax else ""
         subtotal_parts = {k: round(sum(float(r.get(k) or 0) for r in rows), 2)
                           for k in _SUMMARY_PARTS}
         subtotal_pre = round(sum(float(r["税前工程造价"]) for r in rows), 2)
@@ -510,7 +586,11 @@ def _std_summary_rows(result: dict, bills: list[dict],
             "规费": subtotal_parts["规费"],
             "未归属差额": 0.0 if abs(sub_gap) <= 0.02 else sub_gap,
             "税前工程造价": subtotal_pre,
-            "税金": "", "合计": "",
+            # 小计行是「逐行相加」，专业行分摊了多少税金，这里就跟着加多少
+            "税金": "" if not allocated else round(
+                sum(float(r.get("税金") or 0) for r in rows), 2),
+            "合计": "" if not allocated else round(
+                sum(float(r.get("合计") or 0) for r in rows), 2),
             DEPENDS_COL: any(bool(r.get(DEPENDS_COL)) for r in rows),
             "source": _std_merge([r["source"] for r in rows]),
             "行类型": "subtotal",
@@ -545,7 +625,7 @@ def _std_summary_rows(result: dict, bills: list[dict],
                     "source": COPIED,
                     "行类型": "adjust",
                 })
-        return rows
+        return rows, ([allocated] if allocated else [])
 
     fx = _std_amount(result.get("分部分项"))
     fx_amount = fx["金额"] or round(sum(float(r["合价"]) for r in bills), 2)
@@ -592,7 +672,7 @@ def _std_summary_rows(result: dict, bills: list[dict],
         DEPENDS_COL: bool(pre["depends_on_source"] or tax["depends_on_source"] or
                           tot["depends_on_source"] or _std_depends(result)),
         "source": _std_merge(sources),
-    }]
+    }], []
 
 
 #: 表-08 各列中参与「加出税前工程造价」的分项列
@@ -647,7 +727,7 @@ _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特�
                "单位工程": 32, "清单项数": 10, "分部分项": 15, "材料价差": 14,
                "管理费与利润": 16, "措施项目": 15, "未归属差额": 14,
                "其他项目": 13, "规费": 13, "税前工程造价": 16, "税金": 14,
-               "合计": 16, "项目名称": 24, "计算基础": 20, "费率%": 9,
+               "合计": 16, "分摊税率%": 11, "项目名称": 24, "计算基础": 20, "费率%": 9,
                "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34}
 
 
@@ -658,7 +738,7 @@ def _std_no_detail_note(title: str) -> str:
 
 
 def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
-               no_detail: bool = False):
+               no_detail: bool = False, notes=()):
     """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。
 
     ``total`` 给定时覆盖合计行对应列的默认求和值（多专业表-08 用项目级权威值，
@@ -671,6 +751,9 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     ``source`` 列出现非枚举取值（`_std_merge` 透传的第三种来源）时，合计行**之后**
     再补一行表脚说明（`SOURCE_FOOTNOTE`）：那一行的 ``source`` 仍是 ``合计``，
     表脚是「注」。正常成果书（只有两个合法取值）一个字节都不多。
+
+    ``notes``：调用方指定的表脚说明（如分专业税金分摊口径），同样写在合计行之后，
+    首列写「注」，``source`` 留空——表脚不是数据行，不参与任何求和或来源统计。
     """
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -711,11 +794,14 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
         text = "" if v is None else str(v).strip()
         if text and text not in SOURCES and text != TOTAL_ROW and text not in unknown:
             unknown.append(text)
+    foot_texts = list(notes or ())
     if unknown:
+        foot_texts.append(SOURCE_FOOTNOTE % "、".join(unknown))
+    for text in foot_texts:
         foot = {c: "" for c in cols}
         foot[cols[0]] = "注"
         label = "清单名称" if "清单名称" in cols else cols[min(1, len(cols) - 1)]
-        foot[label] = SOURCE_FOOTNOTE % "、".join(unknown)
+        foot[label] = text
         ws.append([foot.get(c, "") for c in cols])
 
     for c in ws[1]:
@@ -732,7 +818,7 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     return ws
 
 
-def export_standard(result: dict, path: str) -> str:
+def export_standard(result: dict, path: str, *, allocate_tax: bool = True) -> str:
     """把结果写成**江西标准造价成果书**（表-04/08/09/11/13，每表带 source 列）。
 
     输入 ``result`` 口径（与 ``full_cost.build()`` / ``reconcile()`` 产出兼容）::
@@ -755,6 +841,11 @@ def export_standard(result: dict, path: str) -> str:
     猜「这是抄来的」——凭空造一笔污染指控和凭空洗白一样坏）。真正的来源必须由
     ``provenance.mark()`` 在算的时候打上。
 
+    ``allocate_tax=True``（默认）：表-08 的分专业行补上 税金/合计，口径是**按各专业
+    税前工程造价占比分摊项目级税金**，不是各专业独立计税；表脚写明这一点，并给出
+    「分摊税率＝分摊税金÷该专业税前」。``False`` 时与旧行为一字不差（分专业行留空、
+    不多列、不加表脚），供需要「原始未分摊」对照的场合使用。
+
     返回写出的路径（与原路径一致，便于链式调用）。
     """
     from openpyxl import Workbook
@@ -763,7 +854,8 @@ def export_standard(result: dict, path: str) -> str:
     bills = _std_bills(result)
     measures = _std_measures(result)
     tax_rows = _std_tax_rows(result)
-    summary = _std_summary_rows(result, bills, measures)
+    summary, summary_notes = _std_summary_rows(result, bills, measures,
+                                               allocate_tax=allocate_tax)
     # 多专业（一专业一行）时合计行取项目级权威值；单专业时合计行就是那一行之和
     summary_total = _std_summary_total(result, summary) \
         if isinstance(result.get("分专业"), list) and result.get("分专业") else None
@@ -772,7 +864,10 @@ def export_standard(result: dict, path: str) -> str:
                  "综合单价", "合价", "source"]
     summary_cols = ["序号", "单位工程", "清单项数", "分部分项", "材料价差",
                     "管理费与利润", "措施项目", "其他项目", "规费", "未归属差额",
-                    "税前工程造价", "税金", "合计", DEPENDS_COL, "source"]
+                    "税前工程造价", "税金", "合计"]
+    if allocate_tax:
+        summary_cols += ["分摊税率%", "备注"]
+    summary_cols += [DEPENDS_COL, "source"]
     unit_cols = ["序号", "清单编码", "清单名称", "单位", "工程量", "综合单价",
                  "合价", "source"]
     measure_cols = ["序号", "项目名称", "单位", "工程量", "计算基础", "费率%",
@@ -788,7 +883,7 @@ def export_standard(result: dict, path: str) -> str:
     _std_sheet(wb, STANDARD_SHEETS[0], bill_cols, bills, amounts=("合价",),
                no_detail=no_detail)
     _std_sheet(wb, STANDARD_SHEETS[1], summary_cols, summary, amounts=("合计",),
-               total=summary_total)
+               total=summary_total, notes=summary_notes)
     _std_sheet(wb, STANDARD_SHEETS[2], unit_cols, bills, amounts=("合价",),
                no_detail=no_detail)
     _std_sheet(wb, STANDARD_SHEETS[3], measure_cols, measures, amounts=("合价",))

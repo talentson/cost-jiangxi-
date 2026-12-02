@@ -316,7 +316,9 @@ def test_multi_unit_residual_is_reported_not_zeroed(tmp_path):
     }
     wb = _wb(result=result, tmp_path=tmp_path)
     _, rows = _rows(wb["表-08清单汇总"])
-    data, total = rows[:-1], rows[-1]
+    # 表脚注行（首列「注」）排在合计之后：既不是数据行，也不是合计行
+    data = [r for r in rows if r.get("source") in ENUM]
+    total = _total_row(rows)
     assert data[0]["未归属差额"] == pytest.approx(8849.00)   # 是 8849.00，不是 0.0
     assert data[1]["未归属差额"] == pytest.approx(0.0)
     # 多专业必有「分专业明细合计（逐行相加）」小计行：跨行加总也要摆在表上
@@ -342,7 +344,8 @@ def test_multi_unit_total_row_uses_project_totals(tmp_path):
     }
     wb = _wb(result=result, tmp_path=tmp_path)
     _, rows = _rows(wb["表-08清单汇总"])
-    total = rows[-1]
+    total = _total_row(rows)
+    rows = [r for r in rows if r.get("source") in ENUM] + [total]
     assert total["分部分项"] == pytest.approx(150000.00)
     assert total["措施项目"] == pytest.approx(6000.00)
     assert total["规费"] == pytest.approx(4000.00)
@@ -406,7 +409,7 @@ def test_heshenglu_multispecialty_export(tmp_path):
     assert wb.sheetnames == list(SHEETS)
 
     _, rows = _rows(wb["表-08清单汇总"])
-    data, total = rows[:-1], rows[-1]
+    data, total = [r for r in rows if r.get("source") in ENUM], _total_row(rows)
     units = [x for x in data if x["单位工程"] in ("市政建筑", "建筑", "市政安装")]
     assert len(units) == 3                                 # 三专业一专业一行
     for row in units:
@@ -459,7 +462,7 @@ def test_cross_unit_gap_is_visible_not_smoothed(tmp_path):
     units = [x for x in rows if x["单位工程"] in ("市政建筑", "建筑", "市政安装")]
     subtotal = [x for x in rows if str(x["单位工程"]).startswith("分专业明细合计")][0]
     adj = [x for x in rows if "调整" in str(x["单位工程"])]
-    total = rows[-1]
+    total = _total_row(rows)
 
     assert len(units) == 3 and len(adj) == 1
     unit_sum = round(sum(x["税前工程造价"] for x in units), 2)
@@ -594,3 +597,168 @@ def test_cost_report_imports_source_enum_from_provenance():
         literal = re.search(r"^\s*%s\s*=\s*[\"']" % name, src, re.M)
         assert literal is None, "cost_report 又自己写了 %s 的字面量：%r" % (
             name, literal.group(0) if literal else "")
+
+
+# ============================================================ 表-08 分专业税金分摊
+# 现象（2026-12-03 实测）：compute_multi 只在**项目级**计税，分专业行 税金/合计 空白，
+# 甲方看分专业造价时是「有税前、没税、没合计」。
+# 口径（lead 裁定，不许自己换算法）：
+#     某专业税金 = 项目级税金 × (该专业税前 / 各专业税前之和)
+# 且表脚必须写明「分摊，非各专业独立计税」——否则这组数字看起来就是独立计税结果。
+
+
+def _heshenglu_result():
+    from tools.engine import fee_engine
+    from tests.fixtures_heshenglu import HESHENGLU_PROJECT as P
+    return fee_engine.compute_multi(
+        P["units"], tax_mode="一般计税", region="在市区", tax_rate_override=9.0,
+        measure_override=P["措施费覆盖"], standard="2017")
+
+
+def _total_row(rows):
+    """合计行按 ``source == 合计`` 取，不按「最后一行」取：表脚注行排在它后面。"""
+    return [r for r in rows if r.get("source") == "合计"][-1]
+
+
+def _footnotes(rows):
+    """表脚注行：首列写「注」，且不属于任何来源枚举（``source`` 留空）。"""
+    return [r for r in rows if str(r.get("序号") or "") == "注"]
+
+
+def test_heshenglu_unit_rows_carry_allocated_tax(tmp_path):
+    """三专业真数据：分专业行必须带税金与合计，且税金之和 == 项目级税金。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    wb = load_workbook(export_standard(_heshenglu_result(),
+                                       str(tmp_path / "分摊税金.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    units = [r for r in rows if r["单位工程"] in ("市政建筑", "建筑", "市政安装")]
+    assert len(units) == 3
+
+    for r in units:
+        assert r["税金"] not in (None, ""), r
+        assert r["合计"] not in (None, ""), r
+        # 行内自洽：合计 = 税前 + 分摊税金（不是另算一个数）
+        assert float(r["合计"]) == pytest.approx(
+            float(r["税前工程造价"]) + float(r["税金"]), abs=0.005)
+
+    # 手算值（Decimal 按占比分摊、0.01 四舍五入）：683,454.88 / 93,360.98 / 70,660.87
+    assert [float(r["税金"]) for r in units] == pytest.approx(
+        [683454.88, 93360.98, 70660.87], abs=0.01)
+    assert [float(r["合计"]) for r in units] == pytest.approx(
+        [8292485.87, 1132766.21, 857341.55], abs=0.01)
+    # 硬约束：Σ专业税金 == 项目级税金（容差 0.02）
+    assert round(sum(float(r["税金"]) for r in units), 2) == pytest.approx(
+        847476.73, abs=0.02)
+
+    # 分摊税率列：分摊税金÷该专业税前，不是照抄 9%（分母是各专业税前之和）
+    for r in units:
+        assert r["分摊税率%"] not in (None, ""), r
+        assert float(r["分摊税率%"]) == pytest.approx(
+            float(r["税金"]) / float(r["税前工程造价"]) * 100, abs=0.01)
+    assert float(units[0]["分摊税率%"]) == pytest.approx(8.98, abs=0.01)
+
+    # 本例尾差为 0.00：不许无中生有写「分摊尾差调整」
+    assert all(r["备注"] in (None, "") for r in units), [r["备注"] for r in units]
+
+
+def test_table08_footnote_declares_allocation_not_independent_tax(tmp_path):
+    """表脚一句话必须把「分摊」说死，并给出分摊税率口径。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    wb = load_workbook(export_standard(_heshenglu_result(),
+                                       str(tmp_path / "分摊表脚.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    notes = _footnotes(rows)
+    assert notes, "表-08 缺分摊表脚：分专业税金会被读成独立计税结果"
+    text = " ".join(str(v) for r in notes for v in r.values() if v not in (None, ""))
+    assert "分专业税金按税前工程造价占比分摊" in text
+    assert "非各专业独立计税" in text
+    assert "以项目级合计为准" in text
+    assert "分摊税率" in text and "9%" in text
+
+
+def test_allocate_tax_false_keeps_blank_unit_tax(tmp_path):
+    """``allocate_tax=False`` 与改动前完全一致：没有税、没有合计、没有新列、没有表脚。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    r = _heshenglu_result()
+    wb = load_workbook(export_standard(r, str(tmp_path / "关闭分摊.xlsx"),
+                                       allocate_tax=False))
+    header, rows = _rows(wb["表-08清单汇总"])
+    assert header == ["序号", "单位工程", "清单项数", "分部分项", "材料价差",
+                      "管理费与利润", "措施项目", "其他项目", "规费", "未归属差额",
+                      "税前工程造价", "税金", "合计", "含源表依赖", "source"]
+    units = [x for x in rows if x["单位工程"] in ("市政建筑", "建筑", "市政安装")]
+    assert len(units) == 3
+    for x in units:
+        # 空单元格 openpyxl 读回来是 None——「没分摊」与「分摊为 0」都必须是空白
+        assert x["税金"] in (None, "") and x["合计"] in (None, ""), x
+    assert not _footnotes(rows)
+    total = _total_row(rows)
+    assert float(total["税金"]) == pytest.approx(847476.73)
+    assert float(total["合计"]) == pytest.approx(10263884.88)
+
+
+def test_unit_tax_rounding_tail_is_explicit_on_last_unit(tmp_path):
+    """尾差不许靠浮点数自己凑：整笔落在最后一个有税前造价的专业，并写明「分摊尾差调整」。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    result = {
+        "分专业": [
+            {"单位工程": "A", "分部分项": 100.00, "税前工程造价": 100.00},
+            {"单位工程": "B", "分部分项": 100.00, "税前工程造价": 100.00},
+            {"单位工程": "C", "分部分项": 100.00, "税前工程造价": 100.00},
+        ],
+        "税前工程造价": 300.00, "税金": 100.00, "费用合计": 400.00,
+    }
+    wb = load_workbook(export_standard(result, str(tmp_path / "尾差.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    units = [x for x in rows if x["单位工程"] in ("A", "B", "C")]
+    # 占比 1/3、税金 100.00 → 33.33 / 33.33 / 33.33 之和 99.99，尾差 0.01 落在 C
+    assert [float(x["税金"]) for x in units] == pytest.approx(
+        [33.33, 33.33, 33.34], abs=0.005)
+    assert round(sum(float(x["税金"]) for x in units), 2) == pytest.approx(100.00)
+    assert [x["备注"] for x in units] == [None, None, "分摊尾差调整"]
+    assert [float(x["合计"]) for x in units] == pytest.approx(
+        [133.33, 133.33, 133.34], abs=0.005)
+
+
+def test_no_project_tax_leaves_unit_rows_blank(tmp_path):
+    """项目级没税金（缺源不出数）时不许凭空分摊，也不许加表脚。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    result = {"分专业": [{"单位工程": "A", "分部分项": 100.00, "税前工程造价": 100.00},
+                         {"单位工程": "B", "分部分项": 50.00, "税前工程造价": 50.00}]}
+    wb = load_workbook(export_standard(result, str(tmp_path / "无税金.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    for x in [x for x in rows if x["单位工程"] in ("A", "B")]:
+        assert x["税金"] in (None, "") and x["合计"] in (None, ""), x
+    assert not _footnotes(rows)
+
+
+def test_existing_unit_tax_is_not_overwritten_by_allocation(tmp_path):
+    """专业行本来就有税金（真实独立计税结果）时，分摊不许覆盖它——也不许只补一半。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    result = {
+        "分专业": [
+            {"单位工程": "A", "分部分项": 100.00, "税前工程造价": 100.00},
+            {"单位工程": "B", "分部分项": 200.00, "税前工程造价": 200.00,
+             "税金": 18.00, "合计": 218.00},
+        ],
+        "税前工程造价": 300.00, "税金": 27.00, "费用合计": 327.00,
+    }
+    wb = load_workbook(export_standard(result, str(tmp_path / "已有专业税.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    by = {x["单位工程"]: x for x in rows if x["单位工程"] in ("A", "B")}
+    assert by["A"]["税金"] in (None, "") and by["A"]["合计"] in (None, ""), by["A"]
+    assert float(by["B"]["税金"]) == pytest.approx(18.00)
+    assert float(by["B"]["合计"]) == pytest.approx(218.00)
+    assert not _footnotes(rows)
