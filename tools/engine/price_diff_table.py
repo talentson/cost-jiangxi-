@@ -299,7 +299,18 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                 continue
             seen.add(key)
             usage = float(use or 0) * q
-            hit = _concrete_match(name, unit or "", DEFAULT_CITY)
+            # 人工补价优先
+            hit = None
+            try:
+                _sp2 = _iu.spec_from_file_location("mp", os.path.join(HERE, "manual_price.py"))
+                mp = _iu.module_from_spec(_sp2)
+                _sp2.loader.exec_module(mp)
+                hit = mp.lookup(name, unit or "", db=db)
+            except Exception:                                # noqa: BLE001
+                hit = None
+            if hit:
+                how = "人工补价"
+            hit = hit or _concrete_match(name, unit or "", DEFAULT_CITY)
             how = "混凝土专项" if hit else ""
             if not hit:
                 # 基础材料（水/电/气/油）必须精确同名同单位，禁止模糊
