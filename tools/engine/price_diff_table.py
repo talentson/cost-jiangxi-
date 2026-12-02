@@ -108,7 +108,7 @@ def _concrete_match(name: str, unit: str, city: str) -> dict | None:
     con = sqlite3.connect(f"file:{ip.DB}?mode=ro", uri=True)
     try:
         rows = con.execute(
-            "SELECT name, spec, unit, price, period FROM info_price "
+            "SELECT name, spec, unit, price, period, ifnull(tax,'') FROM info_price "
             "WHERE ifnull(usable,0)=1 AND price>0 AND (name LIKE '%砼%' OR name LIKE '%混凝土%') "
             "AND ifnull(spec,'') LIKE ? AND city LIKE ? "
             "ORDER BY period DESC LIMIT 5", ("%" + grade + "%", "%" + city + "%")).fetchall()
@@ -120,11 +120,11 @@ def _concrete_match(name: str, unit: str, city: str) -> dict | None:
                 ("%" + grade + "%",)).fetchall()
     finally:
         con.close()
-    for nm, spec, u, price, period in rows:
+    for nm, spec, u, price, period, tx in rows:
         iu, cu = _norm_unit(u), _norm_unit(unit)
         if iu and cu and iu != cu:
             continue
-        return {"price": float(price), "period": period, "unit": u,
+        return {"price": float(price), "period": period, "unit": u, "tax": tx,
                 "matched_name": "%s %s" % (nm, spec), "by": "混凝土专项(%s)" % city}
     return None
 
@@ -142,12 +142,12 @@ def _basic_match(name: str, unit: str, city: str) -> dict | None:
     try:
         for scope in ("%" + city + "%", "%"):
             rows = con.execute(
-                "SELECT unit, price, period FROM info_price "
+                "SELECT unit, price, period, ifnull(tax,'') FROM info_price "
                 "WHERE ifnull(usable,0)=1 AND price>0 AND name=? AND city LIKE ? "
                 "ORDER BY period DESC LIMIT 20", (name, scope)).fetchall()
-            for u, price, period in rows:
+            for u, price, period, tx in rows:
                 if _norm_unit(u) == cu:
-                    return {"price": float(price), "period": period, "unit": u,
+                    return {"price": float(price), "period": period, "unit": u, "tax": tx,
                             "matched_name": name, "by": "基础材料"}
     finally:
         con.close()
@@ -225,13 +225,20 @@ def composition(code: str, book: str = "2017", db: str = DB) -> dict:
 
 
 def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
-               db: str = DB) -> dict:
+               db: str = DB, quota_price_basis: str = "除税",
+               period: str = "") -> dict:
     """对若干子目生成材料价差明细。
 
     codes: 子目编号列表；qty_map: {编号: 定额工程量}（缺省 1）
     """
     ip = _ip()
     fz = _fuzzy_index()
+    # 综合税率表（赣建价〔2019〕1号 / 〔2018〕1号），按期间自动选
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location("mt", os.path.join(HERE, "material_tax.py"))
+    mt = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(mt)
+    rates_tbl = mt.rates_of(period)
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     rows_all = []
     skipped_no_mat, skipped_pending, unit_bad = [], [], []
@@ -281,7 +288,26 @@ def build_diff(codes: list, qty_map: dict | None = None, book: str = "2017",
                 unit_bad.append(rec)
                 rows_all.append(rec)
                 continue
-            ip_price = float(hit["price"])
+            # 口径统一：定额价为「除税」时，信息价（含税）需换算成除税再比
+            ip_incl = float(hit["price"])
+            tax_field = hit.get("tax") or ""
+            cat = "商品混凝土" if ("混凝土" in name or "砼" in name) else (
+                "砂土石" if any(k in name for k in ("砂", "碎石", "石屑", "土", "粘土")) else "一般材料")
+            # 用「平均税率（综合扣税率）」而非名义税率：
+            #   商品混凝土 2024 起按一般计税 → 12.75%；此前简易 → 3.01%（赣建价〔2019〕1号）
+            if cat == "商品混凝土":
+                rate = mt.concrete_rate(period or "2026-09")[0]
+            else:
+                rate = rates_tbl.get(cat, rates_tbl["一般材料"])
+            if str(quota_price_basis) == "除税":
+                ex = mt.ex_tax(ip_incl, rate)
+                ip_price = ex
+                rec["信息价(含税)"] = round(ip_incl, 4)
+                rec["税率"] = rate
+            else:
+                ip_price = ip_incl
+                rec["信息价(含税)"] = round(ip_incl, 4)
+                rec["税率"] = rate
             base_p = rec["定额基准价"]
             # 倍数守卫：信息价与定额基准价相差 3 倍以上，判口径异常不计价差
             if base_p > 0 and (ip_price / base_p > 3 or ip_price / base_p < 1 / 3):
