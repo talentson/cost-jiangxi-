@@ -353,7 +353,58 @@ def _std_summary_rows(result: dict, bills: list[dict],
                 "税金": "" if tax_u is None else round(float(tax_u), 2),
                 "合计": "" if total_u is None else round(float(total_u), 2),
                 "source": p.get("source") or COMPUTED,
+                "行类型": "unit",
             })
+
+        # 「逐行相加」这件事必须摆在表上：上一轮只保证了每行内部自平，
+        # 跨行汇总不平（合盛路差 18,708.75）却在表上无处可见 —— 换个位置的假平衡。
+        subtotal_parts = {k: round(sum(float(r.get(k) or 0) for r in rows), 2)
+                          for k in _SUMMARY_PARTS}
+        subtotal_pre = round(sum(float(r["税前工程造价"]) for r in rows), 2)
+        sub_gap = round(subtotal_pre - sum(subtotal_parts[k] for k in _SUMMARY_PARTS), 2)
+        rows.append({
+            "序号": len(rows) + 1, "单位工程": "分专业明细合计（逐行相加）",
+            "清单项数": sum(int(r["清单项数"] or 0) for r in rows) or "",
+            "分部分项": subtotal_parts["分部分项"],
+            "材料价差": subtotal_parts["材料价差"],
+            "管理费与利润": subtotal_parts["管理费与利润"],
+            "措施项目": subtotal_parts["措施项目"],
+            "其他项目": subtotal_parts["其他项目"],
+            "规费": subtotal_parts["规费"],
+            "未归属差额": 0.0 if abs(sub_gap) <= 0.02 else sub_gap,
+            "税前工程造价": subtotal_pre,
+            "税金": "", "合计": "",
+            "source": _std_merge([r["source"] for r in rows]),
+            "行类型": "subtotal",
+        })
+
+        # 项目级合计与小计不等时，差额自成一「调整」行并写清来源：
+        # 数字能追、能对账，不摊进「措施项目」列、也不改分专业行的引擎值。
+        proj_pre = result.get("税前工程造价")
+        if proj_pre is None:
+            proj_pre = result.get("税前造价")
+        if proj_pre is not None:
+            proj_pre = round(float(proj_pre), 2)
+            adj = round(proj_pre - subtotal_pre, 2)
+            if abs(adj) > 0.02:
+                override = result.get("措施费覆盖")
+                engine_cs = subtotal_parts["措施项目"]
+                if override is not None and abs(adj - (float(override) - engine_cs)) <= 0.02:
+                    label = ("措施费源表覆盖调整（源表 {:,.2f} − 引擎算得 {:,.2f}）"
+                             .format(float(override), engine_cs))
+                    measure_col, residual = adj, 0.0
+                else:
+                    label = "项目级合计与分专业明细合计之差（原因未在专业行体现）"
+                    measure_col, residual = 0.0, adj
+                rows.append({
+                    "序号": len(rows) + 1, "单位工程": label, "清单项数": "",
+                    "分部分项": 0.0, "材料价差": 0.0, "管理费与利润": 0.0,
+                    "措施项目": measure_col, "其他项目": 0.0, "规费": 0.0,
+                    "未归属差额": residual, "税前工程造价": adj,
+                    "税金": "", "合计": "",
+                    "source": COPIED,
+                    "行类型": "adjust",
+                })
         return rows
 
     fx = _std_amount(result.get("分部分项"))
@@ -413,9 +464,14 @@ def _std_summary_total(result: dict, rows: list[dict]) -> dict:
     9,435,116.90，而项目税前是 9,416,408.15 —— 差的 18,708.75 正是那个覆盖差额，
     它发生在项目级、不落在任何单专业上。合计行照抄相加会把 18,708.75 摊没，
     表-08 与表-13 就对不上。残差同样显式列在「未归属差额」列。
+
+    只统计 ``行类型 == "unit"`` 的行：小计行与调整行是同一笔钱的另一种说法，
+    一起加会把 18,708.75 数两遍（与 provenance.summary() 排除汇总层级同一纪律）。
     """
+    rows = [r for r in rows if r.get("行类型", "unit") == "unit"]
     total = {k: round(sum(float(r.get(k) or 0) for r in rows), 2)
              for k in _SUMMARY_PARTS}
+    total["单位工程"] = "项目级合计"
     if result.get("总价措施费") is not None:
         total["措施项目"] = round(float(result["总价措施费"]), 2)
     if result.get("规费") is not None:

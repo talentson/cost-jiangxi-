@@ -238,6 +238,13 @@ def test_multi_unit_residual_is_reported_not_zeroed(tmp_path):
     data, total = rows[:-1], rows[-1]
     assert data[0]["未归属差额"] == pytest.approx(8849.00)   # 是 8849.00，不是 0.0
     assert data[1]["未归属差额"] == pytest.approx(0.0)
+    # 多专业必有「分专业明细合计（逐行相加）」小计行：跨行加总也要摆在表上
+    assert len(data) == 3
+    assert data[2]["单位工程"] == "分专业明细合计（逐行相加）"
+    assert data[2]["税前工程造价"] == pytest.approx(161849.00)
+    assert data[2]["未归属差额"] == pytest.approx(8849.00)   # 两行残差之和
+    # 本例项目级税前与小计一致 → 不出调整行
+    assert not any("调整" in str(r["单位工程"]) for r in data)
     # 合计行用项目级权威值，不把两行相加（相加会把 8,849 摊没）
     assert total["税前工程造价"] == pytest.approx(161849.00)
     assert total["合计"] == pytest.approx(176415.41)
@@ -262,6 +269,13 @@ def test_multi_unit_total_row_uses_project_totals(tmp_path):
     assert total["税金"] == pytest.approx(14400.00)
     assert total["合计"] == pytest.approx(174400.00)
     assert total["未归属差额"] == pytest.approx(0.0)
+    # 行序：A / B / 分专业明细合计 / 合计
+    labels = [str(r["单位工程"]) for r in rows]
+    assert labels[2] == "分专业明细合计（逐行相加）"
+    assert labels[-1] == "项目级合计"
+    subtotal = rows[2]
+    assert subtotal["税前工程造价"] == pytest.approx(160000.00)
+    assert subtotal["措施项目"] == pytest.approx(6000.00)
 
 
 def test_measure_list_incomplete_still_gets_residual(tmp_path):
@@ -312,12 +326,18 @@ def test_heshenglu_multispecialty_export(tmp_path):
 
     _, rows = _rows(wb["表-08清单汇总"])
     data, total = rows[:-1], rows[-1]
-    assert len(data) == 3                                  # 三专业一专业一行
-    for row in data:
+    units = [x for x in data if x["单位工程"] in ("市政建筑", "建筑", "市政安装")]
+    assert len(units) == 3                                 # 三专业一专业一行
+    for row in units:
         assert row["未归属差额"] == pytest.approx(0.0), row
         parts = (row["分部分项"] + row["材料价差"] + row["管理费与利润"] +
                  row["措施项目"] + row["其他项目"] + row["规费"] + row["未归属差额"])
         assert parts == pytest.approx(row["税前工程造价"])
+    # 小计行与调整行也必须自己加得平
+    for row in data:
+        parts = (row["分部分项"] + row["材料价差"] + row["管理费与利润"] +
+                 row["措施项目"] + row["其他项目"] + row["规费"] + row["未归属差额"])
+        assert parts == pytest.approx(row["税前工程造价"]), row
     assert total["税前工程造价"] == pytest.approx(T["税前"])
     assert total["税金"] == pytest.approx(T["税金"])
     assert total["合计"] == pytest.approx(T["工程总造价"])
@@ -336,6 +356,53 @@ def test_heshenglu_multispecialty_export(tmp_path):
     _, trows = _rows(wb["表-13税金"])
     assert trows[0]["税金"] == pytest.approx(T["税金"])
     assert trows[0]["合计"] == pytest.approx(T["工程总造价"])
+
+
+def test_cross_unit_gap_is_visible_not_smoothed(tmp_path):
+    """fix 第 2 轮：分专业之和 ≠ 项目级合计时，差额必须自己在表上占一行。
+
+    上一轮的分专业残差只保证「每行内部自平」，跨行汇总仍不平：三专业税前之和
+    9,435,116.90 vs 合计行 9,416,408.15，差 18,708.75（措施费源表覆盖）。
+    若四行残差全写 0，这个差在表上无处可见 = 换个位置的假平衡。
+    """
+    from tools.engine import fee_engine
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+    from tests.fixtures_heshenglu import HESHENGLU_PROJECT as P, HESHENGLU_TARGET as T
+
+    r = fee_engine.compute_multi(P["units"], tax_mode="一般计税", region="在市区",
+                                 tax_rate_override=9.0,
+                                 measure_override=P["措施费覆盖"], standard="2017")
+    wb = load_workbook(export_standard(r, str(tmp_path / "跨行差额.xlsx")))
+    _, rows = _rows(wb["表-08清单汇总"])
+    units = [x for x in rows if x["单位工程"] in ("市政建筑", "建筑", "市政安装")]
+    subtotal = [x for x in rows if str(x["单位工程"]).startswith("分专业明细合计")][0]
+    adj = [x for x in rows if "调整" in str(x["单位工程"])]
+    total = rows[-1]
+
+    assert len(units) == 3 and len(adj) == 1
+    unit_sum = round(sum(x["税前工程造价"] for x in units), 2)
+    assert unit_sum == pytest.approx(9435116.90)
+    assert subtotal["税前工程造价"] == pytest.approx(unit_sum)
+    assert total["税前工程造价"] == pytest.approx(T["税前"])
+
+    # 事实本身：两个数不相等，差额 18,708.75 —— 不抹平、不摊进任何列
+    gap = round(unit_sum - total["税前工程造价"], 2)
+    assert gap == pytest.approx(18708.75)
+    assert gap != pytest.approx(0.0)
+
+    # 差额自成一行，且写清来源（源表 115,821.65 vs 引擎 134,530.40）
+    assert adj[0]["税前工程造价"] == pytest.approx(-18708.75)
+    assert adj[0]["措施项目"] == pytest.approx(-18708.75)
+    assert adj[0]["source"] == "copied_from_source"
+    label = str(adj[0]["单位工程"])
+    assert "115,821.65" in label and "134,530.40" in label
+
+    # 小计 + 调整 = 合计，按列对得上
+    assert round(subtotal["措施项目"] + adj[0]["措施项目"], 2) == \
+        pytest.approx(total["措施项目"])
+    assert round(subtotal["税前工程造价"] + adj[0]["税前工程造价"], 2) == \
+        pytest.approx(total["税前工程造价"])
 
 
 def test_existing_export_still_works(tmp_path):
