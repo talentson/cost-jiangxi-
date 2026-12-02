@@ -535,6 +535,7 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
 <div class="card">
   <b>待询价材料填价</b> <span class="k">补价后价差自动可算；含税价 + 平均税率（一般材料 12.75）</span>
   <div style="margin:8px 0"><button class="ghost" onclick="loadPending()">载入待询价清单</button>
+    <button class="ghost" onclick="exportInquiry()">导出询价单</button>
     <button onclick="savePrice()">保存补价</button> <span class="k" id="phint"></span></div>
   <div id="pbox" style="max-height:320px;overflow:auto"></div>
 </div>
@@ -682,6 +683,17 @@ function loadPending(){
     h+='</tbody></table>';
     document.getElementById('pbox').innerHTML=h;
   }).catch(e=>document.getElementById('phint').textContent='载入失败：'+e);
+}
+function exportInquiry(){
+  if(!PENDING.length){ alert('先点「载入待询价清单」'); return; }
+  fetch('/api/cost/inquiry-sheet',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({材料:PENDING, 文件名:'材料询价单_'+Date.now()+'.xlsx',
+                             项目名称:document.getElementById('imp').value||''})})
+   .then(r=>r.json()).then(d=>{
+     if(d['状态']==='OK') document.getElementById('phint').textContent=
+       '询价单已生成（'+d['行数']+' 行）：'+d['路径'];
+     else alert('生成失败：'+(d['detail']||''));
+   }).catch(e=>alert('生成失败：'+e));
 }
 function savePrice(){
   const ps=[...document.querySelectorAll('input.mp')];
@@ -914,6 +926,28 @@ def api_pending_materials(limit: int = 200):
                 "明细": r["明细"][:200]}
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="取待询价清单失败：%s" % e) from e
+
+
+@app.post("/api/cost/inquiry-sheet")
+async def api_inquiry_sheet(payload: dict):
+    """导出材料询价单（A4 一页纸，可直接发供应商）。"""
+    mod = _load_tool("inquiry_sheet.py", "inquiry_sheet")
+    rows = payload.get("材料")
+    if not rows:
+        try:
+            rows = mod.gather(int(payload.get("抽样子目") or 300))
+        except Exception as e:                               # noqa: BLE001
+            raise HTTPException(status_code=400, detail="取待询价清单失败：%s" % e) from e
+    name = str(payload.get("文件名") or "材料询价单.xlsx")
+    if not name.endswith(".xlsx"):
+        name += ".xlsx"
+    out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                       "out", "造价成果", name)
+    try:
+        path = mod.export(rows, out, project=str(payload.get("项目名称") or ""))
+        return {"状态": "OK", "路径": path, "行数": len(rows)}
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="询价单生成失败：%s" % e) from e
 
 
 @app.post("/api/cost/manual-price")
