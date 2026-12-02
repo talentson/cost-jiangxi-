@@ -204,6 +204,61 @@ def _pretax_of(fe: dict, bf: float, extra: float, standard: str,
     return round(bf + float(fe.get("税前工程造价") or 0), 2)
 
 
+_PROV = None
+
+
+def _prov():
+    """加载 provenance 模块（兼容包内导入 / tools.engine 导入 / 单文件 spec 加载）。"""
+    global _PROV
+    if _PROV is not None:
+        return _PROV
+    try:
+        from . import provenance as p                    # tools.engine.fee_engine
+        _PROV = p
+        return p
+    except ImportError:
+        pass
+    try:
+        from tools.engine import provenance as p
+        _PROV = p
+        return p
+    except ImportError:
+        pass
+    import importlib.util as _iu
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sp = _iu.spec_from_file_location("_fee_provenance", os.path.join(_here, "provenance.py"))
+    p = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(p)
+    _PROV = p
+    return p
+
+
+def _build_provenance(result: dict, *, measure_override: float | None) -> dict:
+    """逐项标记来源：引擎算得（computed）/ 引用源表（copied_from_source）。
+
+    措施费只在传了 measure_override（用源表实测措施费覆盖）时标 copied_from_source；
+    它的下游（税前工程造价/税金/费用合计）仍是引擎重算，但 note 必须写明计税基数
+    里含源表覆盖值 —— 否则「用源表措施费凑出差 0.00」会被误读成独立复算一致。
+    """
+    p = _prov()
+    mark = p.mark
+    copied_fee = measure_override is not None
+    tail = "，计税基数含源表措施费覆盖值" if copied_fee else ""
+    fee_note = ("引用源表措施费覆盖值 %s（非引擎复算）" % format(round(float(measure_override), 2), ",.2f")
+                if copied_fee else "")
+    boq = round(sum(float(x.get("分部分项") or 0) for x in (result.get("分专业") or [])), 2)
+    return {
+        "分部分项": mark(boq, p.COMPUTED, "各单位工程分部分项合价汇总"),
+        "措施费": mark(result["总价措施费"],
+                    p.COPIED if copied_fee else p.COMPUTED, fee_note),
+        "其他项目": mark(result["其他项目"], p.COMPUTED),
+        "规费": mark(result["规费"], p.COMPUTED, "各单位工程规费汇总"),
+        "税前工程造价": mark(result["税前工程造价"], p.COMPUTED, "引擎重算" + tail),
+        "税金": mark(result["税金"], p.COMPUTED, "引擎重算" + tail),
+        "费用合计": mark(result["费用合计"], p.COMPUTED, "引擎重算" + tail),
+    }
+
+
 def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = "在市区",
                   other: float = 0.0, tax_rate_override: float | None = None,
                   bill_includes_manage: bool = True,
@@ -285,18 +340,21 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
         tax = round(tax_base * rate / 100.0, 2)
         if tax_mode == "简易计税":
             tax = round(tax + tax_base * 0.36 / 100.0, 2)   # 附加税（市区）
-    return {"状态": "OK", "口径": "%s-多专业" % standard, "计税": tax_mode,
-            "分部分项含管理利润": bill_includes_manage,
-            "单位工程数": len(units),
-            "总价措施费": round(float(tot["总价措施费"]), 2),
-            "措施费覆盖": measure_override,
-            "企业管理费": round(tot["企业管理费"], 2),
-            "利润": round(tot["利润"], 2), "规费": round(tot["规费"], 2),
-            "其他项目": round(float(other or 0), 2),
-            "税前工程造价": pretax, "计税扣除": round(deduct, 2), "计税基数": tax_base,
-            "税率": rate, "税金": tax,
-            "其他项目明细": other_detail,
-            "费用合计": round(pretax + tax, 2), "分专业": parts}
+    result = {"状态": "OK", "口径": "%s-多专业" % standard, "计税": tax_mode,
+              "分部分项含管理利润": bill_includes_manage,
+              "单位工程数": len(units),
+              "总价措施费": round(float(tot["总价措施费"]), 2),
+              "措施费覆盖": measure_override,
+              "企业管理费": round(tot["企业管理费"], 2),
+              "利润": round(tot["利润"], 2), "规费": round(tot["规费"], 2),
+              "其他项目": round(float(other or 0), 2),
+              "税前工程造价": pretax, "计税扣除": round(deduct, 2), "计税基数": tax_base,
+              "税率": rate, "税金": tax,
+              "其他项目明细": other_detail,
+              "费用合计": round(pretax + tax, 2), "分专业": parts}
+    # 全复算标记层：逐项标明「引擎算得 / 引用源表」（既有顶层键与取值一律不动）
+    result["provenance"] = _build_provenance(result, measure_override=measure_override)
+    return result
 
 
 def compare(labor: float, major: str = "建筑工程") -> dict:
