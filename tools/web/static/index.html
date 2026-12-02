@@ -2390,11 +2390,12 @@ function renderV1BillsTable(){
           ${recBtn}
         </div>
       </td>
+      <td>${b.source_composition ? "已导入" : "无"}</td>
       <td class="num">${esc(b.source_amount||"")}</td>
     </tr>`;
   }).join("");
   box.innerHTML = `<table><thead><tr>
-      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表金额</th>
+      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表构成</th><th>源表金额</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
   box.querySelectorAll("tr.v1-bill-row").forEach(tr=>{
     tr.addEventListener("click", ev=>{
@@ -2404,6 +2405,36 @@ function renderV1BillsTable(){
       renderV1Current();
     });
   });
+}
+
+function v1SourceCompositionDetail(bill){
+  const price = bill.source_price || "";
+  const amount = bill.source_amount || "";
+  const head = `<div>源表综合单价 <span class="num">${esc(price)}</span>　源表合价 <span class="num">${esc(amount)}</span></div>`;
+  const c = bill.source_composition;
+  if(!c){
+    return `<div class="small" style="margin-top:8px">${head}<div>无源表构成</div></div>`;
+  }
+  const items = [
+    ["labor","人工费"],["material","材料费"],["machine","机械费"],
+    ["overhead","管理费"],["profit","利润"],["measure","总价措施"],
+    ["statutory","规费"],["vat","增值税"]
+  ];
+  const rows = items.map(([k,lab])=>`<div>${esc(lab)} <span class="num">${esc(c[k]==null?"":String(c[k]))}</span></div>`).join("");
+  const total = c.total==null ? "" : String(c.total);
+  let delta = "";
+  const fenTotal = Math.round(Number(total)*100);
+  const fenPrice = Math.round(Number(price)*100);
+  if(total!=="" && price!=="" && isFinite(fenTotal) && isFinite(fenPrice) && fenTotal!==fenPrice){
+    const d = (fenTotal-fenPrice)/100;
+    const sign = d>0 ? "+" : "";
+    delta = `<div class="small">构成合计与源表综合单价分位差 ${sign}${d.toFixed(2)}，数字未改。</div>`;
+  }
+  return `<div class="small" style="margin-top:8px">${head}
+    <div>源表构成，不是本软件取费结果</div>
+    ${rows}
+    <div>构成合计 <span class="num">${esc(total)}</span></div>
+    ${delta}</div>`;
 }
 
 function renderV1Current(){
@@ -2419,6 +2450,7 @@ function renderV1Current(){
   const rec = `<button type="button" class="v1-suggest" data-code="${esc(bill.code)}">${bill.quota_status==="缺套法"?"推荐套法":"再推荐"}</button>`;
   box.innerHTML = `<div><b class="mono">${esc(bill.code)}</b> ${esc(bill.name||"")}</div>
     <div class="small">${esc(v1GroupLabel(bill.unit_name))} / ${esc(v1GroupLabel(bill.section_name))}</div>
+    ${v1SourceCompositionDetail(bill)}
     <div style="margin-top:8px">${qh}</div>
     <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>
     <div id="v1-mod-reco" class="small" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">

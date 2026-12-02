@@ -36,7 +36,7 @@ from tools.import_.gbq_source import (
     detect_caliber,
     load_source_project,
 )
-from tools.model.project import BillItem, Project, QuotaItem, Section, Unit
+from tools.model.project import BillItem, PriceComposition, Project, QuotaItem, Section, Unit
 from tools.reports.export_pack import QTY_BASIS_LIST
 
 router = APIRouter()
@@ -114,6 +114,38 @@ def _save(project: Project, source: str | None = None, meta: dict | None = None)
     return pid
 
 
+
+def _parse_composition(raw) -> PriceComposition | None:
+    """从工程 JSON 恢复源表构成；缺字段或旧工程没有则视为无构成。"""
+    if not isinstance(raw, dict):
+        return None
+    keys = ("labor", "material", "machine", "overhead", "profit", "measure", "statutory", "vat")
+    if not any(k in raw for k in keys):
+        return None
+    try:
+        return PriceComposition(**{k: Decimal(str(raw.get(k) or "0")) for k in keys})
+    except Exception:
+        return None
+
+
+def _source_composition_view(bill: BillItem) -> dict | None:
+    """只读接口里的源表构成（八项加合计）。不是本软件取费结果。"""
+    comp = bill.composition
+    if comp is None:
+        return None
+    return {
+        "labor": format(comp.labor, "f"),
+        "material": format(comp.material, "f"),
+        "machine": format(comp.machine, "f"),
+        "overhead": format(comp.overhead, "f"),
+        "profit": format(comp.profit, "f"),
+        "measure": format(comp.measure, "f"),
+        "statutory": format(comp.statutory, "f"),
+        "vat": format(comp.vat, "f"),
+        "total": format(comp.total(), "f"),
+    }
+
+
 def _project_from_payload(data: dict) -> Project:
     proj = data.get("project") or {}
     units: list[Unit] = []
@@ -143,6 +175,7 @@ def _project_from_payload(data: dict) -> Project:
                         price=Decimal(str(bill.get("price") or "0")),
                         amount=Decimal(str(bill.get("amount") or "0")),
                         quotas=quotas,
+                        composition=_parse_composition(bill.get("composition")),
                     )
                 )
             sections.append(Section(name=str(section.get("name") or ""), bills=bills))
@@ -398,6 +431,7 @@ def list_bills(project_id: str):
                 "section_name": section.name,
                 "source_price": format(bill.price, "f"),
                 "source_amount": format(bill.amount, "f"),
+                "source_composition": _source_composition_view(bill),
             }
         )
     return {
@@ -456,6 +490,7 @@ def _bill_view(unit, section, bill) -> dict:
         "section_name": section.name,
         "source_price": format(bill.price, "f"),
         "source_amount": format(bill.amount, "f"),
+        "source_composition": _source_composition_view(bill),
     }
 
 

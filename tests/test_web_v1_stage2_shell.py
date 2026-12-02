@@ -217,7 +217,7 @@ def test_workbench_builds_tree_from_existing_unit_and_section_fields():
     tree = _func_src("renderV1Tree")
     assert "unit_name" in tree and "section_name" in tree
     table = _func_src("renderV1BillsTable")
-    for col in ("编码", "名称", "单位", "数量", "套法", "源表金额"):
+    for col in ("编码", "名称", "单位", "数量", "套法", "源表构成", "源表金额"):
         assert col in table, "清单表缺少列 %s" % col
     assert "不是本软件组价" in _func_src("renderV1Workbench") or "不是本软件组价" in _func_src("renderV1Status")
     cur = _func_src("renderV1Current")

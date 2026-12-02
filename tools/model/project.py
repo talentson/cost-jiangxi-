@@ -22,6 +22,32 @@ class QuotaItem:
     amount: Decimal
 
 
+@dataclass(frozen=True)
+class PriceComposition:
+    """清单综合单价构成（单位构成，不是合价）。导入后不送入 fee_engine。"""
+
+    labor: Decimal = Decimal("0")
+    material: Decimal = Decimal("0")
+    machine: Decimal = Decimal("0")
+    overhead: Decimal = Decimal("0")
+    profit: Decimal = Decimal("0")
+    measure: Decimal = Decimal("0")
+    statutory: Decimal = Decimal("0")
+    vat: Decimal = Decimal("0")
+
+    def total(self) -> Decimal:
+        return (
+            self.labor
+            + self.material
+            + self.machine
+            + self.overhead
+            + self.profit
+            + self.measure
+            + self.statutory
+            + self.vat
+        )
+
+
 @dataclass
 class BillItem:
     """清单行。"""
@@ -34,6 +60,7 @@ class BillItem:
     price: Decimal
     amount: Decimal
     quotas: list[QuotaItem] = field(default_factory=list)
+    composition: PriceComposition | None = None
 
 
 @dataclass

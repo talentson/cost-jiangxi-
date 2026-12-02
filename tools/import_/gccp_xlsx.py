@@ -3,6 +3,7 @@
 
 当前支持：
   - 表-08 分部分项工程和单价措施项目清单与计价表
+  - 表-03 综合单价构成明细（全费，清单行，不含子目）；构成不送入 fee_engine
     * 表头可能两行（"金额（元）" 下分 综合单价 / 综合合价），按列名扫描定位
     * 分部行（无项目编码、有名称/小计）→ 新建 Section，不计入清单
     * 空金额 / "—" → Decimal 0
@@ -16,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 
 import openpyxl
 
-from tools.model.project import BillItem, Project, Section, Unit
+from tools.model.project import BillItem, PriceComposition, Project, Section, Unit
 
 # 清单编码：9 位/12 位数字，或补充清单（如 04B001）
 CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
@@ -29,9 +30,12 @@ HEADER_ALIASES = {
     "项目特征描述": ("项目特征描述", "项目特征", "特征描述"),
     "计量单位": ("计量单位", "单位"),
     "工程量": ("工程量", "数量"),
-    "综合单价": ("综合单价", "单价"),
-    "综合合价": ("综合合价", "合价", "金额"),
+    "综合单价": ("综合单价", "单价", "全费用综合单价", "全费综合单价"),
+    "综合合价": ("综合合价", "合价", "金额", "全费用综合合价", "全费综合合价"),
 }
+
+# 表-03 综合单价构成（单位构成，不是合价）。页眉会重复，需整表扫描而不是只看前 8 行。
+COMPOSITION_KEYS = ("人工费", "材料费", "机械费", "管理费", "利润", "总价措施", "规费", "增值税")
 
 
 def _dec(value) -> Decimal:
@@ -150,7 +154,66 @@ def load_workbook_project(path: str) -> Project:
                     break
             if project_name:
                 break
+        comp_ws = _find_composition_sheet(wb)
+        if comp_ws is not None:
+            by_code = read_composition_rows(rows_of_sheet(comp_ws))
+            _apply_compositions(sections, by_code)
         unit = Unit(name=ws.title, sections=sections)
         return Project(name=project_name or ws.title, units=[unit])
     finally:
         wb.close()
+
+def _find_composition_sheet(wb):
+    """取表-03 构成明细（全费清单行）。不取表-04 含子目。"""
+    for ws in wb.worksheets:
+        title = ws.title.replace(" ", "")
+        if title.startswith("表-03") and "含子目" not in title:
+            return ws
+    return None
+
+
+def _composition_header_map(rows: list[tuple], start: int) -> dict[str, int]:
+    colmap: dict[str, int] = {}
+    for r in rows[start: start + 2]:
+        for idx, value in enumerate(r):
+            if value is None:
+                continue
+            name = str(value).replace("\n", "").replace(" ", "").strip()
+            if name == "项目编码" or name in COMPOSITION_KEYS:
+                colmap.setdefault(name, idx)
+    return colmap
+
+
+def read_composition_rows(rows: list[tuple]) -> dict[str, PriceComposition]:
+    """读表-03 行列表 → 项目编码到综合单价构成。页眉重复时刷新列映射；不含子目行。"""
+    by_code: dict[str, PriceComposition] = {}
+    colmap: dict[str, int] | None = None
+    for i, row in enumerate(rows):
+        texts = ["" if v is None else str(v).replace("\n", "").replace(" ", "").strip() for v in row]
+        if "项目编码" in texts and "项目名称" in texts:
+            colmap = _composition_header_map(rows, i)
+            continue
+        if not colmap:
+            continue
+        code = _cell(row, colmap.get("项目编码"))
+        if not CODE_RE.match(code):
+            continue
+        by_code[code] = PriceComposition(
+            labor=_dec(_cell(row, colmap.get("人工费"))),
+            material=_dec(_cell(row, colmap.get("材料费"))),
+            machine=_dec(_cell(row, colmap.get("机械费"))),
+            overhead=_dec(_cell(row, colmap.get("管理费"))),
+            profit=_dec(_cell(row, colmap.get("利润"))),
+            measure=_dec(_cell(row, colmap.get("总价措施"))),
+            statutory=_dec(_cell(row, colmap.get("规费"))),
+            vat=_dec(_cell(row, colmap.get("增值税"))),
+        )
+    return by_code
+
+
+def _apply_compositions(sections: list[Section], by_code: dict[str, PriceComposition]) -> None:
+    for section in sections:
+        for bill in section.bills:
+            comp = by_code.get(bill.code)
+            if comp is not None:
+                bill.composition = comp
