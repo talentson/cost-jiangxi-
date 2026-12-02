@@ -33,7 +33,7 @@
     doctor     → 无
     reconcile  → 无（数字在摘要里）
     explain    → 无（归因在摘要里，逐行依据见 Task 4 的报告）
-    report     → 造价成果书.xlsx（五表：表-04/08/09/11/13）
+    report     → 造价成果书.xlsx（七表：表-03/04/08/09/11/12/13）
     compare    → 送审审定对比.xlsx（逐项对比 / 合计 / TOP审减）
 
 ``材料询价单.xlsx`` 不在本链里出：它要走 ``pending_materials`` 全表扫描，
@@ -340,7 +340,7 @@ def run(demo_dir: str) -> dict:
         caveat = "；⚠ 无法计算全复算差额：%s" % (
             "全复算明细里没有措施费行，引擎自算值取不到"
             if measure_self is None else "项目未给「措施费覆盖」，本次不是覆盖口径")
-    ok("report", "五表已出（表-04/08/09/11/13）：工程总造价 %s 元"
+    ok("report", "七表已出（表-03/04/08/09/11/12/13）：工程总造价 %s 元"
                  "（税前 %s + 税金 %s）%s" % (
                      _money(computed.get("费用合计")),
                      _money(computed.get("税前工程造价")),
