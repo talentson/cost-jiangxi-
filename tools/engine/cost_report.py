@@ -619,7 +619,9 @@ def _std_summary_rows(result: dict, bills: list[dict], measures: list[dict],
                     "分部分项": 0.0, "材料价差": 0.0, "管理费与利润": 0.0,
                     "措施项目": measure_col, "其他项目": 0.0, "规费": 0.0,
                     "未归属差额": residual, "税前工程造价": adj,
-                    "税金": "", "合计": "",
+                    # 调整只作用于税前（项目级税金不随覆盖变），税金列写「不适用」，
+                    # 合计列与税前列同值——否则读者无法从小计+调整对出项目级合计。
+                    "税金": NO_AMOUNT, "合计": adj,
                     # 调整行本身就是「用源表覆盖值凑出来的」，必然含源表依赖
                     DEPENDS_COL: True,
                     "source": COPIED,
