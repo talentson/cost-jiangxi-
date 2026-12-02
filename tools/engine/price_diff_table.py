@@ -465,6 +465,7 @@ def export(result: dict, path: str = OUT_XLSX) -> str:
     _sheet(wb, "价差明细", result["明细"], cols)
     _sheet(wb, "待询价", [r for r in result["明细"] if r["状态"] == "待询价"], cols)
     _sheet(wb, "单位不符", [r for r in result["明细"] if str(r["状态"]).startswith("单位不符")], cols)
+    _sheet(wb, "倍数异常", [r for r in result["明细"] if str(r["状态"]).startswith("倍数异常")], cols)
     _sheet(wb, "无材料子目", result["无材料子目"], ["编号", "构成", "原因"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
     wb.save(path)

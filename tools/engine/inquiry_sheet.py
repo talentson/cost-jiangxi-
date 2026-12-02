@@ -39,6 +39,82 @@ def _split_spec(name: str) -> tuple[str, str]:
     return t, ""
 
 
+def split_by_book(rows: list, limit_codes: int = 300) -> dict:
+    """按专业册拆分待询价材料（同一材料可能出现在多册）。"""
+    import sqlite3
+    qdb = os.path.join(ROOT, "sjms_quota.sqlite")
+    out: dict = {}
+    if not os.path.isfile(qdb):
+        return {"全部": rows}
+    con = sqlite3.connect(f"file:{qdb}?mode=ro", uri=True)
+    try:
+        for x in rows:
+            books = [r[0] for r in con.execute(
+                "SELECT DISTINCT 册 FROM quota_consum_full WHERE 人材机名称=? AND 册 LIKE '%2017%' "
+                "LIMIT 3", (x["材料"],))]
+            for b in books or ["未分类"]:
+                # 分组名取专业关键词，形如「房屋建筑与装饰(2017)」
+                key = "未分类"
+                for kw in ("房屋建筑与装饰", "市政工程", "通用安装", "仿古建筑", "园林绿化",
+                           "轨道交通", "人民防空", "房屋修缮", "安装工程"):
+                    if kw in b:
+                        key = kw + ("(2017)" if "2017" in b else "")
+                        break
+                out.setdefault(key, []).append(x)
+    finally:
+        con.close()
+    return out
+
+
+def export_multi(groups: dict, path: str = OUT, project: str = "") -> str:
+    """一批询价单（每次最多 5 个专业册），每册一个 sheet。"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, Side
+    wb = Workbook()
+    wb.remove(wb.active)
+    for name, rows in list(groups.items())[:5]:
+        ws = wb.create_sheet(str(name)[:28] or "未分类")
+        thin = Side(style="thin", color="999999")
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        ws["A1"] = "材 料 询 价 单（%s）" % name
+        ws["A1"].font = Font(name="黑体", size=14, bold=True)
+        ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+        ws.merge_cells("A1:I1")
+        ws.row_dimensions[1].height = 26
+        ws["A2"] = "项目名称：%s" % (project or "（填写）")
+        ws["A2"].font = Font(name="宋体", size=10)
+        ws.merge_cells("A2:I2")
+        headers = ["序号", "材料名称", "规格型号", "单位", "涉及子目",
+                   "含税报价(元)", "税率%", "产地/品牌", "备注"]
+        widths = [6, 22, 20, 8, 10, 14, 8, 16, 12]
+        for i, (h, w) in enumerate(zip(headers, widths), start=1):
+            c = ws.cell(row=3, column=i, value=h)
+            c.font = Font(name="宋体", size=10, bold=True)
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.border = border
+            ws.column_dimensions[c.column_letter].width = w
+        r = 4
+        for idx, x in enumerate(rows, start=1):
+            nm, spec = _split_spec(x["材料"])
+            for ci, v in enumerate([idx, nm, spec, x["单位"], x.get("涉及子目数"),
+                                    "", "12.75", "", ""], start=1):
+                c = ws.cell(row=r, column=ci, value=v)
+                c.font = Font(name="宋体", size=10)
+                c.border = border
+                c.alignment = Alignment(horizontal="center" if ci not in (2, 3) else "left",
+                                        vertical="center", wrap_text=True)
+            r += 1
+        ws.page_setup.orientation = "portrait"
+        ws.page_setup.paperSize = ws.PAPERSIZE_A4
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.print_title_rows = "3:3"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    wb.save(path)
+    return path
+
+
 def export(rows: list, path: str = OUT, project: str = "") -> str:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, Side
