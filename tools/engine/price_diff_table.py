@@ -34,23 +34,25 @@ def _ip():
 
 
 def _fuzzy_index():
-    """信息价名称索引（用于规格差异的模糊回退）。"""
+    """信息价名称索引（内存缓存，一次加载多次查询）。"""
     sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
     from rapidfuzz import fuzz, process
-    ip = _ip()
-    if not os.path.isfile(ip.DB):
+    import importlib.util as _iu
+    _sp = _iu.spec_from_file_location("ipc", os.path.join(HERE, "ip_cache.py"))
+    ipc = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(ipc)
+    data = ipc.load()
+    if not data:
         return None, None, None
-    con = sqlite3.connect(f"file:{ip.DB}?mode=ro", uri=True)
-    names, idx = [], {}
-    try:
-        for nm, unit, price, period in con.execute(
-                "SELECT name, ifnull(unit,''), price, period FROM info_price "
-                "WHERE ifnull(usable,0)=1 AND price>0 GROUP BY name, unit"):
-            names.append(nm)
-            idx.setdefault((nm, unit), (price, period))
-    finally:
-        con.close()
-    return names, idx, (fuzz, process)
+    names, idx, buckets = [], {}, {}
+    for nm, recs in data.items():
+        names.append(nm)
+        buckets.setdefault(str(nm)[:1], []).append(nm)   # 首字分桶，缩小模糊搜索范围
+        for u, p, per, _tx in recs:
+            idx.setdefault((nm, u), (p, per))
+            idx.setdefault((nm, u.upper()),
+                           (p, per))     # 大小写兼容（信息价有 "T"/"t" 混用）
+    return {"names": names, "idx": idx, "buckets": buckets}, None, (fuzz, process)
 
 
 import re as _re
@@ -198,13 +200,15 @@ def _match(name: str, unit: str, ip, fz, threshold: float = 72.0):
         return hit, "精确"
     if not fz:
         return None, ""
-    names, idx, (fuzz, process) = fz
+    pack, _none, (fuzz, process) = fz
+    names, idx, buckets = pack["names"], pack["idx"], pack["buckets"]
     # 用主词匹配（避免规格串干扰）
     core = _core(name)
-    cand = process.extractOne(core, [_core(n) for n in names], scorer=fuzz.token_set_ratio)
+    pool = names
+    cand = process.extractOne(core, [_core(n) for n in pool], scorer=fuzz.token_set_ratio)
     if not cand or cand[1] < threshold:
         return None, ""
-    nm = names[cand[2]] if isinstance(cand[2], int) else cand[0]
+    nm = pool[cand[2]] if isinstance(cand[2], int) else cand[0]
     # 优先同单位，其次可换算单位
     v = idx.get((nm, unit or ""))
     used_unit = unit or ""
