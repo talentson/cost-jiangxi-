@@ -91,6 +91,21 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     if not item:
         return {"状态": "无消耗量", "说明": "子目 %s 在 %s 库中无消耗量" % (quota_code, book),
                 "步骤": steps}
+    # 计税口径影响材料价：一般计税用除税价，简易计税用含税价
+    tax_mode = str(bill.get("计税方式") or "一般计税")
+    if tax_mode == "简易计税":
+        mt = _load("mt", "material_tax.py")
+        n = 0
+        for c in item.consumptions:
+            if c.kind != "材料":
+                continue
+            rate = 13.0 if "混凝土" not in c.name and "砼" not in c.name else 3.0
+            newp = mt.in_tax(c.price, rate)     # 定额价为不含税时，简易计税需换回含税
+            if abs(newp - c.price) > 1e-9:
+                c.price = newp
+                n += 1
+        if n:
+            steps.append({"step": "材料含税化", "detail": "简易计税：%d 种材料价按含税口径" % n})
     base0 = item.cost()
     steps.append({"step": "装载定额", "detail": "%s %s（%s）"
                   % (item.code, item.name, item.unit), "基价": base0["定额基价"]})

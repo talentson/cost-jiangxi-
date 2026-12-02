@@ -43,7 +43,9 @@ def build(project: dict, rates: dict | None = None) -> dict:
     lines, fbfx_total = [], 0.0
     for b in project.get("清单", []):
         res = asm.assemble(
-            {"名称": b.get("名称", ""), "单位": b.get("单位", ""), "工程量": b.get("工程量", 0)},
+            {"名称": b.get("名称", ""), "单位": b.get("单位", ""), "工程量": b.get("工程量", 0),
+             "计税方式": b.get("计税方式") or r.get("计税", "一般计税"),
+             "算价差": bool(b.get("算价差"))},
             b.get("定额", ""), book=b.get("book", "2017"), swaps=b.get("swaps"),
             rate_manage=float(r.get("管理费", 0)), rate_profit=float(r.get("利润", 0)))
         lines.append(res)

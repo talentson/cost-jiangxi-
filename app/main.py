@@ -533,6 +533,15 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
   <div id="qOut" class="k" style="margin-top:8px"></div>
 </div>
 <div class="card">
+  <b>材料含税 / 除税换算</b> <span class="k">信息价发布的是含税价；一般计税用除税价，简易计税用含税价</span>
+  <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:end">
+    <label style="flex:1">含税价 <input id="mtP" type="number" step="0.01" value="1000"></label>
+    <label style="width:100px">税率% <input id="mtT" type="number" step="0.01" value="13"></label>
+    <button class="ghost" onclick="calcTax()">换算</button>
+  </div>
+  <div id="mtOut" class="k" style="margin-top:8px"></div>
+</div>
+<div class="card">
   <b>其他项目费</b> <span class="k">暂列金额只计税不参与取费；专业工程暂估价计税时扣除；材料暂估价进综合单价</span>
   <table id="otb" style="margin-top:8px"><thead><tr><th style="width:18%">类别</th><th>名称</th>
   <th class="num">金额</th><th class="num">基数</th><th class="num">费率%</th><th></th></tr></thead><tbody></tbody></table>
@@ -645,6 +654,18 @@ function otherItems(){
     if(base&&rate){ o.基数=base; o.费率=rate; } else { o.金额=amt; }
     return o;
   });
+}
+function calcTax(){
+  const p=+document.getElementById('mtP').value||0;
+  const t=document.getElementById('mtT').value||'13%';
+  fetch('/api/cost/material-tax?price='+p+'&tax='+encodeURIComponent(t)+'&mode='+
+        encodeURIComponent(document.getElementById('tax').value))
+   .then(r=>r.json()).then(d=>{
+     document.getElementById('mtOut').innerHTML=
+       '含税 <b>'+f(d['含税价'])+'</b>　除税 <b>'+f(d['除税价'])+'</b>　'+
+       '当前口径采用 <b>'+d['采用']+' '+f(d['采用单价'])+'</b><br>'+
+       '<span class="k">'+d['税基口径']+'</span>';
+   }).catch(e=>document.getElementById('mtOut').textContent='换算失败：'+e);
 }
 function calcQty(){
   const body={清单式:document.getElementById('qBill').value,
@@ -814,6 +835,20 @@ async def api_cost_bill(payload: dict):
         return res
     except Exception as e:                                   # noqa: BLE001
         raise HTTPException(status_code=400, detail="清单组价失败：%s" % e) from e
+
+
+@app.get("/api/cost/material-tax")
+def api_material_tax(price: float = 0.0, tax: str = "13%", mode: str = "一般计税"):
+    """单个材料含税/除税换算（税率可任意给）。"""
+    mod = _load_tool("material_tax.py", "material_tax")
+    return mod.pick_price(price, tax, mode) | {"税基口径": mod.tax_base_note(mode)}
+
+
+@app.post("/api/cost/material-tax/batch")
+async def api_material_tax_batch(payload: dict):
+    """批量材料含税/除税换算，返回两口径合计。"""
+    mod = _load_tool("material_tax.py", "material_tax")
+    return mod.summarize(payload.get("材料") or [], payload.get("计税方式") or "一般计税")
 
 
 @app.get("/api/cost/other-kinds")
