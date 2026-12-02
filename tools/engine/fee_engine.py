@@ -280,6 +280,10 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
       定额计价为 False —— 需另加管理费/利润。
     """
     parts, tot = [], {"总价措施费": 0.0, "企业管理费": 0.0, "利润": 0.0, "规费": 0.0}
+    # 规费明细：各专业 compute_2017 的「分项」里带类别=规费的条目，按项目名合并
+    # （社会保险费/住房公积金/工程排污费 → 三个专业同名相加成一行）。
+    # 拿不到分项（2024 口径、无费率）就留空——不伪造条目。
+    detail_acc: dict[str, dict] = {}
     for u in units:
         if standard == "2024":
             # 2024 口径：不分专业（措施与管理费费率统一），单位工程按各自人工/材料/机械计
@@ -312,6 +316,18 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
                       "状态": "OK"})
         for k in tot:
             tot[k] += fe[k]
+        # 规费明细按项目名合并（同名相加），来源记到「来源专业」
+        src = str(u.get("单位工程") or u.get("专业") or "").strip()
+        for it in fe.get("分项") or []:
+            if not isinstance(it, dict) or it.get("类别") != "规费":
+                continue
+            name = str(it.get("项目") or "").strip()
+            if not name:
+                continue
+            rec = detail_acc.setdefault(name, {"项目": name, "金额": 0.0, "来源专业": []})
+            rec["金额"] += float(it.get("金额") or 0)
+            if src and src not in rec["来源专业"]:
+                rec["来源专业"].append(src)
     # 各单位的「税前工程造价」已包含其自身其他项目费，外层不再重复累加 other
     # 其他项目分类（暂列/专业暂估/计日工/总包服务费）：专业工程暂估价计税时扣除
     other_detail = None
@@ -356,7 +372,14 @@ def compute_multi(units: list, *, tax_mode: str = "一般计税", region: str = 
               "税前工程造价": pretax, "计税扣除": round(deduct, 2), "计税基数": tax_base,
               "税率": rate, "税金": tax,
               "其他项目明细": other_detail,
-              "费用合计": round(pretax + tax, 2), "分专业": parts}
+              "费用合计": round(pretax + tax, 2), "分专业": parts,
+              "规费明细": [{"项目": v["项目"], "金额": round(v["金额"], 2),
+                            "来源专业": list(v["来源专业"])}
+                           for v in detail_acc.values()]}
+    # 校验：规费明细之和必须等于规费合计（明细只是拆开写，不许改合计值）
+    _detail_sum = round(sum(x["金额"] for x in result["规费明细"]), 2)
+    assert abs(_detail_sum - result["规费"]) <= 0.02, (
+        "规费明细之和 %.2f ≠ 规费合计 %.2f" % (_detail_sum, result["规费"]))
     # 全复算标记层：逐项标明「引擎算得 / 引用源表」（既有顶层键与取值一律不动）
     result["provenance"] = _build_provenance(result, measure_override=measure_override)
     return result

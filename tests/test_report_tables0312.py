@@ -185,8 +185,15 @@ def test_table03_without_tax_writes_no_amount(tmp_path):
 # ============================================================ 表-12
 
 def test_table12_header_and_two_segments(tmp_path):
-    """规费段 + 税金段；规费明细取不到时只写一行并注明「明细未提供」。"""
-    wb = _wb(_heshenglu_result(), tmp_path, "表12.xlsx")
+    """规费段 + 税金段；规费明细取不到时只写一行并注明「明细未提供」。
+
+    2026-12-03：``compute_multi`` 已把规费分项汇总进 ``规费明细``，合盛路整条链路
+    会走「逐项展开」分支（见 ``tests/test_guifei_detail_bridge.py``）。本条验的是
+    **取不到明细时的退化路径**，所以显式摘掉 ``规费明细``——断言一个字都不放松。
+    """
+    result = _heshenglu_result()
+    result.pop("规费明细", None)
+    wb = _wb(result, tmp_path, "表12.xlsx")
     header, rows = _rows(wb["表-12规费税金"])
     assert header == ["序号", "费用项目", "计算基数", "税率%", "金额", "税金",
                       "合计", "说明", "source"]

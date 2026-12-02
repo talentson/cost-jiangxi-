@@ -972,14 +972,22 @@ def _std_table12_rows(result: dict):
             rate = x.get("费率%")
             rate = x.get("费率") if rate is None else rate
             base = x.get("计算基数")
+            srcs = x.get("来源专业")
+            srcs = [str(s) for s in srcs if str(s)] if isinstance(srcs, (list, tuple)) else []
+            note = x.get("说明") or ""
+            if not note and srcs:
+                # 同名跨专业合并后，基数/费率各专业不同，不能挑一个写上去；
+                # 只说明这一行的钱是哪几个单位工程凑出来的。
+                note = "来源专业：%s（同名合并）" % "、".join(srcs)
             rows.append({
                 "序号": len(rows) + 1,
-                "费用项目": x.get("费用项目") or x.get("名称") or "",
+                "费用项目": (x.get("费用项目") or x.get("项目") or x.get("名称")
+                             or "规费明细 %d" % i),
                 "计算基数": "" if base is None else round(float(base), 2),
                 "税率%": "" if rate is None else float(rate),
                 "金额": round(float(_std_amount(x, "金额")["金额"]), 2),
                 "税金": "", "合计": "",
-                "说明": x.get("说明") or "",
+                "说明": note,
                 "source": x.get("source") or COMPUTED,
             })
     else:
