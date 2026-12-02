@@ -63,6 +63,10 @@ TOLERANCE = 0.001
 #: 归因枚举（五值，闭集；新词会破坏下游报表口径）
 ROUNDING = "舍入"
 PRICE = "单价口径不同"
+#: 保留为下游口径统一，**当前未启用**：``reconcile()`` 的输出只有金额层级，
+#: 没有单价与工程量明细，没有任何证据能把差额判到「工程量不同」，硬判就是猜。
+#: 因此 classify() 里没有产出该值的分支（由 test_quantity_reason_is_declared_unreachable_today
+#: 遍历探测钉住）。将来要启用，先让输入带上工程量证据，再改那条测试。
 QUANTITY = "工程量不同"
 BASE = "取费基数不同"
 PENDING = "待核"
@@ -161,19 +165,24 @@ def classify(name: str, diff: float | None, target: float | None) -> tuple[str, 
     head = ("差额 %s / 目标 %s，%s" % (_money(diff), _money(target), _threshold_text(ratio)))
     gate = ("超过 0.1% 舍入阈值" if over else "已排除舍入")
 
-    # —— 规则 3/5：措施费、规费都是「费率 × 取费基数」，差在基数或费率口径。
+    # —— 规则 3：措施费「费率 × 取费基数」，差在基数或费率口径。
     if "措施" in name:
         return BASE, ("%s，%s；项名「%s」含「措施」，措施费按费率×取费基数计取，"
                       "按取费基数/费率口径差异归因（本次全复算未引用源表措施费）。"
                       % (head, gate, name))
-    if "规费" in name:
-        return BASE, ("%s，%s；项名「%s」含「规费」，规费按（人工费+机械费）×费率计取，"
-                      "按取费基数/费率口径差异归因。" % (head, gate, name))
 
     # —— 规则 4：税金随税率与计税基数变，是单价（税率）口径问题。
+    #     必须先于规则 5 的规费判定：项名可能同时含两个词（如「规费及税金」），
+    #     裁定顺序是 措施 → 税金 → 规费，先命中先返回。评审 fix 1 前这里反过，
+    #     导致「规费及税金」被判成取费基数不同，与 docstring 规则 4/5 自相矛盾。
     if "税金" in name:
         return PRICE, ("%s，%s；项名「%s」含「税金」，税金由税率与计税基数决定，"
                        "按税率/计税基数口径不同归因。" % (head, gate, name))
+
+    # —— 规则 5：规费按（人工费 + 机械费）× 费率计取，同样落在取费基数上。
+    if "规费" in name:
+        return BASE, ("%s，%s；项名「%s」含「规费」，规费按（人工费+机械费）×费率计取，"
+                      "按取费基数/费率口径差异归因。" % (head, gate, name))
 
     # —— 规则 6：证据不足。reconcile 只有金额层级，分不出单价还是工程量。
     return PENDING, ("%s，%s；项名「%s」不在措施/税金/规费之列，而 reconcile 输出只有"

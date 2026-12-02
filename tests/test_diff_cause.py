@@ -314,6 +314,58 @@ def test_heshenglu_attribution_makes_sense():
     assert {x["可能原因"] for x in out} <= set(REASONS)
 
 
+def test_guifei_then_tax_combo_follows_tax_rule():
+    """裁定顺序是 措施 → 税金 → 规费：名同时含「规费」与「税金」时，税金先判。
+
+    评审实测缺陷（fix 1）：`classify` 里规费分支排在税金分支之前，项名「规费及税金」
+    被判成「取费基数不同」，与模块 docstring 规则 4（税金→单价口径）/ 规则 5
+    （规费→取费基数）的顺序自相矛盾——实现与自述的裁定顺序必须一致，
+    否则同一份口径按代码走和按文档走会给出两个答案。
+    """
+    from tools.engine.diff_cause import explain
+
+    out = explain({"各项": [
+        {"项": "规费及税金", "算得": 1063900.00, "目标": 1064000.00, "差额": -10000.0,
+         "source": "computed"}]})
+    assert out[0]["可能原因"] == "单价口径不同"
+    assert "税金" in out[0]["证据"]
+    assert "0.94%" in out[0]["证据"]                      # 10,000/1,064,000 = 0.94% > 0.1%
+
+
+def test_quantity_reason_is_declared_unreachable_today():
+    """`工程量不同` 必须是「声明在枚举里、当前不可达」——用遍历探测钉死这一点。
+
+    为什么要有这条：`QUANTITY` 只作为枚举值存在，没有任何分支能产出它（输入只有
+    金额，没有单价与工程量明细，硬判才是猜）。这本身是诚实的，但**没有测试守着**：
+    将来谁加了一条「差额大就判工程量」的分支，口径就悄悄变了，评审也看不出。
+    所以这里把「当前可达集合 = 四种原因」当成断言，动这条规则得先改这份测试。
+    """
+    from tools.engine.diff_cause import QUANTITY, REASONS, explain
+
+    names = ("分部分项", "措施费", "税金", "规费", "规费及税金",
+             "税前工程造价", "费用合计", "其他项目")
+    pairs = [
+        (0.0, 100.0), (0.0004, 1.0), (0.01, 1000.0), (1.0, 1000.0),
+        (1.001, 1000.0), (-10.0, 100.0), (18708.75, 115821.65), (1683.79, 847476.73),
+        (100.0, 0.0), (0.0, 0.0), (None, 100.0), (100.0, None),
+        (None, None), (2.0, 1.0), (0.5, 3.0), (-18708.75, 115821.65),
+    ]
+
+    reached = set()
+    for name in names:
+        rows = [{"项": name, "算得": 0.0,
+                 "目标": target, "差额": diff, "source": "computed"}
+                for diff, target in pairs]
+        reached |= {x["可能原因"] for x in explain({"各项": rows})}
+
+    # 1) 探测本身要有效：8 项名 × 16 组差额/目标 = 128 次判定，覆盖四种在用的原因
+    assert reached == {"舍入", "单价口径不同", "取费基数不同", "待核"}, reached
+    # 2) 工程量不同：声明在枚举里（下游口径统一），但当前没有任何证据来源 → 不可达
+    assert QUANTITY in REASONS
+    assert QUANTITY not in reached
+    assert "工程量不同" not in reached
+
+
 def test_project_level_gap_decomposes_without_residue():
     """造价层面 20,392.54 = 措施费差 18,708.75 + 其税金放大 1,683.79，残差 0。
 
