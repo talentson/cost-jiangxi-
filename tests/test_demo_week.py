@@ -284,3 +284,19 @@ def test_reconcile_summary_carries_both_gaps(tmp_path):
     assert "0.00" in summary, "含覆盖口径的合计差额 0.00 被删了：只剩刺眼的大数，读者会以为没覆盖"
     assert "18,708.75" in summary, "全复算差额被删了：0.00 会被误读成引擎复算一致"
     assert "引用源表" in summary, "必须点明 0.00 是引用换来的，不是复算平的"
+
+
+def test_explain_summary_states_caliber(tmp_path):
+    """归因摘要必须写明口径（终审补修问题 2 的可见面）。
+
+    第 2 步的「合计差额 0.00」是含覆盖口径、第 3 步的「最大差额 20,392.54」是全复算
+    口径：两个数口径不同，摘要里不写口径，读者只能读成系统自相矛盾。
+    """
+    from tools.demo_week import run
+
+    r = run(str(tmp_path))
+    summary = {s["步骤"]: s for s in r["步骤"]}["explain"]["摘要"]
+    assert "口径" in summary, summary
+    assert "全复算" in summary, summary
+    # 第 3 步的最大差额该挂在全复算口径下（不是含覆盖的 0.00）
+    assert "20,392.54" in summary, summary

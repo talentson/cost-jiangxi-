@@ -494,3 +494,103 @@ def test_existing_export_still_works(tmp_path):
     wb = load_workbook(p)
     assert wb.sheetnames == ["造价汇总"]
     assert "source" not in [c.value for c in wb["造价汇总"][2]]
+
+
+# ============================================================ 终审补修（问题 1）
+# `_std_merge` 对未知 source 静默降级成 computed
+#
+# 实测旧行为（2026-12-03，./.venv/Scripts/python.exe 3.12.15）：
+#     _std_merge(["unknown_third_value"]) -> "computed"
+# 后果：将来 provenance 新增第三种取值（estimated / manual / …）时，成果书会把它
+# **静默标成「引擎算得」**。这不是说谎（没人改过那个值），但确实说了错话——
+# 正是项目纪律里最忌讳的那一类。裁定做法 c：原样透传 + 表脚可见。
+
+
+def test_std_merge_passes_unknown_source_through():
+    """未知 source 必须原样透传，不许被吞成 computed。"""
+    from tools.engine.cost_report import _std_merge
+
+    assert _std_merge(["unknown_third_value"]) == "unknown_third_value"
+    assert _std_merge(["estimated"]) == "estimated"
+    # 大小写也照原样，实现不替调用方做归一（归一=换词=又一个口径）
+    assert _std_merge(["Manual"]) == "Manual"
+
+
+def test_std_merge_known_values_unchanged():
+    """透传不许把两个既有取值的口径改坏。"""
+    from tools.engine.cost_report import _std_merge
+
+    assert _std_merge(["computed", "computed"]) == "computed"
+    assert _std_merge(["computed", "copied_from_source"]) == "copied_from_source"
+    assert _std_merge(["copied_from_source"]) == "copied_from_source"
+    # 没有任何输入 = 未标来源，沿用「不凭空指控」的既有约定（与 _std_amount 一致）
+    assert _std_merge([]) == "computed"
+    assert _std_merge([None, ""]) == "computed"
+
+
+def test_std_merge_unknown_mixed_with_known_keeps_both_facts():
+    """未知值与已知值混在一行时，两种事实都要留在列里。"""
+    from tools.engine.cost_report import _std_merge
+
+    got = _std_merge(["computed", "estimated"])
+    assert got != "computed", "混合行被洗成了「引擎算得」：%r" % (got,)
+    assert "estimated" in got
+
+    got = _std_merge(["copied_from_source", "estimated"])
+    assert "copied_from_source" in got and "estimated" in got
+
+
+def test_third_source_value_is_visible_in_row_and_footnote(tmp_path):
+    """透传之后必须**可见**：行里原样保留，表脚给一句核验说明。
+
+    透传最大的风险是「看得见但没人看」——一行 estimated 混在几十行 computed 里，
+    没人会逐行比对。所以只要出现非枚举取值，该表末行补一句表脚。
+    """
+    from openpyxl import load_workbook
+
+    from tools.engine.cost_report import export_standard
+
+    result = {"清单明细": [
+        {"清单编码": "A1", "清单名称": "引擎算得项", "单位": "m2", "工程量": 1.0,
+         "综合单价": 10.0, "合价": 10.0, "source": "computed"},
+        {"清单编码": "A2", "清单名称": "估算项", "单位": "m2", "工程量": 1.0,
+         "综合单价": 20.0, "合价": 20.0, "source": "estimated"},
+    ]}
+    p = export_standard(result, str(tmp_path / "第三取值.xlsx"))
+    wb = load_workbook(p)
+    for name in ("表-04分部分项", "表-09综合单价"):
+        _, rows = _rows(wb[name])
+        # 1) 数据行原样保留那个取值（不许洗成 computed）
+        assert [r["source"] for r in rows[:2]] == ["computed", "estimated"], name
+        # 2) 合计行仍在、仍是「合计」，且不是末行（表脚在它后面）
+        assert rows[-2]["source"] == "合计", name
+        # 3) 末行是表脚说明：点名两个合法取值，让人去核验来源
+        text = " ".join(str(v) for v in rows[-1].values() if v not in (None, ""))
+        assert "computed" in text and "copied_from_source" in text, (name, text)
+        assert "核验" in text or "核实" in text, (name, text)
+
+
+def test_no_footnote_when_all_sources_are_enum(tmp_path):
+    """只有两个合法取值时表脚不许出现：正常成果书一行都不许多。"""
+    wb = _wb(tmp_path=tmp_path)
+    for name in SHEETS:
+        _, rows = _rows(wb[name])
+        assert rows[-1]["source"] == "合计", name
+
+
+def test_cost_report_imports_source_enum_from_provenance():
+    """source 的取值定义只能有一个事实源（provenance），本模块不许自己再写一遍。"""
+    import inspect
+    import re
+
+    from tools.engine import cost_report, provenance
+
+    assert cost_report.COMPUTED == provenance.COMPUTED
+    assert cost_report.COPIED == provenance.COPIED
+    assert tuple(cost_report.SOURCES) == tuple(provenance.SOURCES)
+    # 真正的护栏：模块里不许再有字面量赋值（字符串相等不足以证明「同一个事实源」）
+    src = inspect.getsource(cost_report)
+    for name in ("COMPUTED", "COPIED", "SOURCES"):
+        literal = re.search(r"^\s*%s\s*=\s*[\"']" % name, src, re.M)
+        assert literal is None, "cost_report 又自己写了 %s 的字面量：%r" % (
+            name, literal.group(0) if literal else "")

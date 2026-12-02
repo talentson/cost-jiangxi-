@@ -474,3 +474,57 @@ def test_derived_single_row_input_still_pending():
         {"项": "费用合计", "算得": 10284277.42, "目标": 10263884.88,
          "差额": 20392.54, "source": "computed"}]})
     assert out[0]["可能原因"] == "待核"
+
+
+# ============================================================ 终审补修（问题 2）
+# `explain()` 用全复算口径，但返回里没有口径字段
+#
+# 实测旧行为（2026-12-03）：每条只有 项/差额/可能原因/建议/证据 五个字段，
+# 传含「全复算各项」的 result 时确实优先用了全复算（对的），但**一个字都没说**
+# 这些差额是全复算口径。于是 demo 摘要第 2 步「合计差额 0.00」（含覆盖）与
+# 第 3 步「最大差额 20,392.54」（全复算）并排出现，没有口径标注 —— 读者只能
+# 读成系统自相矛盾。裁定做法 a：每条加「口径」字段，不改返回结构。
+
+
+def test_explain_records_carry_caliber_full_recompute():
+    """有「全复算各项」时：用全复算，且每条记录自报「全复算」。"""
+    from tools.engine.diff_cause import explain
+
+    r = {"各项": [{"项": "措施费", "算得": 115821.65, "目标": 115821.65,
+                   "差额": 0.0, "source": "copied_from_source"}],
+         "全复算各项": [{"项": "措施费", "算得": 134530.40, "目标": 115821.65,
+                        "差额": 18708.75, "source": "computed"}]}
+    out = explain(r)
+    assert out[0]["差额"] == pytest.approx(18708.75, abs=TOL)   # 仍优先全复算
+    assert out[0]["口径"] == "全复算"
+
+
+def test_explain_records_carry_caliber_when_falling_back():
+    """退回「各项」时口径要跟着改口，不能沿用上一个标签。"""
+    from tools.engine.diff_cause import explain
+
+    out = explain({"各项": [{"项": "税金", "算得": 849160.52, "目标": 847476.73,
+                             "差额": 1683.79, "source": "computed"}]})
+    assert out[0]["口径"] == "含覆盖"
+
+
+def test_explain_caliber_is_one_of_two_and_never_empty():
+    """口径是闭集两值，且永远不许空着（空着等于又回到「没说」）。"""
+    from tools.engine.diff_cause import explain
+
+    for r in ({"各项": [{"项": "规费", "目标": 1.0, "差额": 0.0}]},
+              {"全复算各项": [{"项": "规费", "目标": 1.0, "差额": 0.0}],
+               "各项": [{"项": "规费", "目标": 1.0, "差额": 0.0}]}):
+        out = explain(r)
+        assert out and out[0]["口径"] in ("全复算", "含覆盖"), out
+
+
+def test_heshenglu_explain_is_labelled_full_recompute():
+    """真实数据回归：合盛路七行全部标「全复算」，与 demo 第 2 步的 0.00 区分得开。"""
+    from tools.engine.diff_cause import explain
+    from tools.engine.reconcile import reconcile
+
+    r = reconcile(HESHENGLU_PROJECT)
+    out = explain(r)
+    assert len(out) == 7
+    assert {x["口径"] for x in out} == {"全复算"}

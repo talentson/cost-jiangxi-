@@ -20,6 +20,8 @@
 4. **数字是什么就写什么**：合盛路含覆盖口径下合计差额 0.00 是「引用源表 1 项」
    换来的，所以摘要必须同时给出全复算差额 18,708.75 与造价层面 20,392.54；
    只报 0.00 就是把「引用」说成「复算一致」。
+   同理，第 3 步归因摘要**必须写明口径**（「归因（全复算口径）…」）：它的
+   20,392.54 与第 2 步的 0.00 不是同一个账算出来的，不写口径就是自相矛盾。
 5. **``可盖章`` 不是合规结论**：它只代表「没有行因缺数被排除」。对比表里这一句
    写进口径行，页面与报告都沿用同一措辞。
 6. **演示数据固定取夹具**：``tests/fixtures_heshenglu.py`` 的合盛路三专业工程做对账，
@@ -147,11 +149,27 @@ def _reconcile_summary(result: dict) -> str:
 
 
 def _explain_summary(causes: list) -> str:
-    """归因摘要：行数、待核行数、最大差额项——审计组长只问这三件事。"""
+    """归因摘要：口径 + 行数、待核行数、最大差额项——审计组长只问这几件事。
+
+    口径必须写：第 2 步的「合计差额 0.00」是含覆盖口径、这一步的「最大差额
+    20,392.54」是全复算口径。两个数口径不同，不写口径就是让读者以为系统自己
+    前后矛盾（终审补修问题 2）。口径取 ``explain()`` 每条记录自带的那个字段，
+    不在这里另算一遍 —— 另算一遍就是又一个事实源。
+    """
     pending = [c for c in causes if c.get("可能原因") == PENDING]
     moved = [c for c in causes if c.get("差额")]
     biggest = max(moved, key=lambda c: abs(float(c["差额"])), default=None)
-    head = "归因 %d 行：有差额 %d 行、待核 %d 行" % (len(causes), len(moved), len(pending))
+    calibers = list(dict.fromkeys(str(c.get("口径") or "") for c in causes))
+    calibers = [c for c in calibers if c]
+    if len(calibers) == 1:
+        caliber = "%s口径" % calibers[0]
+    elif calibers:
+        caliber = "口径不一（%s）" % "、".join(calibers)
+    else:
+        # 取不到就明说，不默认成「全复算」——那正是这次要修的那个病
+        caliber = "口径未标（explain 未返回口径字段）"
+    head = "归因（%s）%d 行：有差额 %d 行、待核 %d 行" % (
+        caliber, len(causes), len(moved), len(pending))
     if biggest is not None:
         head += "；最大差额 %s %s（%s）" % (
             biggest.get("项") or "", _money(biggest.get("差额")),

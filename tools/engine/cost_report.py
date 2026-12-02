@@ -105,13 +105,21 @@ def export(result: dict, path: str) -> str:
 # 与上面的 export() 是**两条并行**的出件路线：export() 给内部看（造价汇总/清单明细/
 # 材料价差），export_standard() 给人签字（表-04/08/09/11/13）。后者不改前者一个字节。
 #
-# 五表都多一列 source，取值只有 provenance 层的两个：computed / copied_from_source。
+# 五表都多一列 source，取值来自 provenance 层：computed / copied_from_source。
 # 这一列是本任务的全部意义：成果书里「金额对上了」必须能一眼看出是**引擎算的**还是
 # **抄源表的**。三条硬约定：
 #   1. source 是每表最后一列，列名就是 source；
 #   2. 每表最后一行是合计，其 source 写「合计」——下游按 source 过滤数据行时
 #      不会把同一笔钱再加一遍（与 provenance.summary() 排除汇总层级同一纪律）；
 #   3. 一行里只要混进一笔 copied_from_source，该行就不能标 computed（见 _std_merge）。
+#
+# 终审补修 1（2026-12-03，source 的第三种取值）：`_std_merge` 原先把不认识的 source
+# 过滤掉、剩下空表就返回 computed —— 实测 `_std_merge(["unknown_third_value"])` 得
+# `"computed"`。将来 provenance 新增一种来源（estimated / manual / …），成果书就会把它
+# **静默标成「引擎算得」**：没人改过那个值，读者拿到的却是错话。现行裁定是**原样透传**
+# （见 `_std_merge`），并在表脚补一句「source 出现非 computed/copied_from_source 的取值，
+# 请核验数据来源」（`SOURCE_FOOTNOTE`）—— 透传不等于可见，表脚是透传的配套件。
+# 取值的定义只从 provenance 导入，本模块不再自带一份字面量。
 #
 # 终审 fix 1（表-04/09 的假 0.00）：多专业工程没有逐条清单明细时，这两张表原先只写
 # 一行「合计 0.00」——而同本成果书表-08 的分部分项是 9,083,195.18，两表直接矛盾，
@@ -131,8 +139,45 @@ STANDARD_SHEETS = ("表-04分部分项", "表-08清单汇总", "表-09综合单�
 #: 合计行的 source 取值
 TOTAL_ROW = "合计"
 
-COMPUTED = "computed"
-COPIED = "copied_from_source"
+def _load_provenance():
+    """加载 provenance 模块（兼容包内导入 / tools.engine 导入 / 单文件 spec 加载）。
+
+    source 的取值**只从 provenance 导入**（终审补修问题 1）：取值定义只许有一个事实源。
+    本模块原来在这里各写一遍字面量（``COMPUTED = "computed"``），与 provenance 各改
+    一次就分叉了 —— 分叉那天，成果书的 source 列就是在说第三种话。
+    """
+    try:
+        from . import provenance as p                    # tools.engine.cost_report
+        return p
+    except ImportError:
+        pass
+    try:
+        from tools.engine import provenance as p
+        return p
+    except ImportError:
+        pass
+    import importlib.util as _iu
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sp = _iu.spec_from_file_location("_cr_provenance",
+                                      os.path.join(_here, "provenance.py"))
+    p = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(p)
+    return p
+
+
+_PROV = _load_provenance()
+
+COMPUTED = _PROV.COMPUTED
+COPIED = _PROV.COPIED
+#: 合法取值的闭集（= provenance.SOURCES），_std_merge 用它判「这算不算未知取值」
+SOURCES = tuple(_PROV.SOURCES)
+
+#: 表脚：source 列出现非枚举取值时的核验说明。
+#: 透传取值必须配套这一句 —— 只把「estimated」原样写进 20 行里的第 7 行，
+#: 没人会逐行比对，所谓「可见」等于「没人看见」。
+SOURCE_FOOTNOTE = ("source 出现非 computed/copied_from_source 的取值（%s）："
+                   "本表有金额的来源既不是引擎复算、也不是引用源表，"
+                   "请核验数据来源后再使用。")
 
 #: 「这个金额没有值」的统一占位符。**不许用 0.00 冒充**：0.00 是「引擎算出来就是零」，
 #: 与「本表没有明细/没有取到值」是两件事。全表用同一个符号，读者一眼能分。
@@ -143,11 +188,48 @@ DEPENDS_COL = "含源表依赖"
 
 
 def _std_merge(sources) -> str:
-    """一行的 source：全是引擎算的才标 computed，混进一笔源表值就降级。"""
-    seen = [s for s in sources if s in (COMPUTED, COPIED)]
-    if not seen:
+    """一行的 source：全是引擎算得才标 computed，混进源表值降级，未知取值原样透传。
+
+    三种情况分开处理，一种也不许顶替另一种（终审补修问题 1，2026-12-03）：
+
+    1. **没有输入**（空 / None / 空串）→ ``COMPUTED``。这是「未标来源」的既有约定，
+       与 `_std_amount` 同一口径：不凭空造一笔污染指控。
+    2. **只有两个合法取值** → 全是 computed 才 computed，混进一笔 copied 就 copied。
+    3. **出现第三种取值**（``estimated`` / ``manual`` / …）→ **原样透传**：按出现顺序
+       去重，多个取值以 ``+`` 连接（如 ``"computed+estimated"``、
+       ``"copied_from_source+estimated"``），并在表脚补一句核验说明
+       （见 `SOURCE_FOOTNOTE` / `_std_sheet`）。单个未知值就原样返回，不做小写/别名归一。
+
+    第 3 条为什么不能返回 ``COMPUTED``：旧实现先把未知取值过滤掉，剩下空表就返回
+    ``computed``。实测::
+
+        _std_merge(["unknown_third_value"])   ->  "computed"     # 旧行为
+
+    后果是将来 provenance 新增一种来源时，成果书会把它**静默标成「引擎算得」**：
+    没人改过那个值，读者拿到的却是错话 —— 成果书是签字件，这类「没说谎的错话」
+    正是本项目纪律里最忌讳的一类。
+
+    透传而不是抛错：成果书的 source 列本来就是给人看的，原样输出最诚实；而抛错会
+    让「只多了个来源标签」把整本成果书卡住，代价大于收益。透传的前提是可见，
+    所以配套表脚说明，缺一不可。
+
+    合法取值的定义只在 ``provenance`` 一处（本模块的 COMPUTED/COPIED/SOURCES 由它导入）。
+    """
+    values = []
+    for s in sources or ():
+        if s is None:
+            continue                          # None 是「没有值」，不是字面量 "None"
+        text = str(s).strip()
+        if text:
+            values.append(text)
+    if not values:
         return COMPUTED
-    return COMPUTED if all(s == COMPUTED for s in seen) else COPIED
+    unknown = [v for v in values if v not in SOURCES]
+    if unknown:
+        # 未知取值原样保留（绝不洗成 computed），已知取值也不丢：一行混了哪几种来源，
+        # 就照原样按出现顺序列出来，让表脚那句说明指得出具体是哪些取值。
+        return "+".join(dict.fromkeys(values))
+    return COMPUTED if all(v == COMPUTED for v in values) else COPIED
 
 
 def _std_amount(x, *keys) -> dict:
@@ -585,6 +667,10 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     ``no_detail=True``（表-04/09 无逐条清单明细）：不求和、不写 0.00。金额列一律
     写 ``NO_AMOUNT``，并先插一行说明——「没有明细」与「金额为零」必须一眼分得开。
     说明行不带金额，``source`` 留空，不参与来源统计。
+
+    ``source`` 列出现非枚举取值（`_std_merge` 透传的第三种来源）时，合计行**之后**
+    再补一行表脚说明（`SOURCE_FOOTNOTE`）：那一行的 ``source`` 仍是 ``合计``，
+    表脚是「注」。正常成果书（只有两个合法取值）一个字节都不多。
     """
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -615,6 +701,22 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
             row_total[k] = v
     row_total["source"] = TOTAL_ROW
     ws.append([row_total.get(c, "") for c in cols])
+    total_row_idx = ws.max_row
+
+    # 表脚：source 列一旦出现非枚举取值（透传的第三种来源），就必须在表上说出来。
+    # 只把原值写进某一行等于「看得见但没人看」—— 这一行是把「可见」兑现成「可见」。
+    unknown = []
+    for r in rows:
+        v = r.get("source")
+        text = "" if v is None else str(v).strip()
+        if text and text not in SOURCES and text != TOTAL_ROW and text not in unknown:
+            unknown.append(text)
+    if unknown:
+        foot = {c: "" for c in cols}
+        foot[cols[0]] = "注"
+        label = "清单名称" if "清单名称" in cols else cols[min(1, len(cols) - 1)]
+        foot[label] = SOURCE_FOOTNOTE % "、".join(unknown)
+        ws.append([foot.get(c, "") for c in cols])
 
     for c in ws[1]:
         c.font = Font(name="宋体", size=9, bold=True)
@@ -622,7 +724,7 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
         c.fill = PatternFill("solid", fgColor="F2F2F2")
     for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
         for c in row:
-            c.font = Font(name="宋体", size=9, bold=row[0].row == ws.max_row)
+            c.font = Font(name="宋体", size=9, bold=row[0].row == total_row_idx)
             c.alignment = Alignment(vertical="center", wrap_text=True)
     for i, name in enumerate(cols, start=1):
         ws.column_dimensions[get_column_letter(i)].width = _STD_WIDTHS.get(name, 14)

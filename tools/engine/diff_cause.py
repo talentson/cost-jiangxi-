@@ -7,7 +7,7 @@
 造价层面 20,392.54）。但一个数字不是结论：报表读者要知道的是「为什么差」，
 而且是能自己复核的那种「为什么」。所以本模块对每个差额行输出::
 
-    {"项", "差额", "可能原因", "建议", "证据"}
+    {"项", "差额", "口径", "可能原因", "建议", "证据"}
 
 ``证据`` 是关键：里面必须写清金额、差异率、阈值、命中的规则，复核人不读代码也能
 把这句话重算一遍。写不出这种证据的，一律 ``"待核"``。
@@ -58,6 +58,21 @@
 ``explain(result)`` 优先用 ``result["全复算各项"]``——那才是真差额的来源
 （``"各项"`` 可能因为措施费引用了源表值而被抹平成 0）。没有该键（或为空）时
 退回 ``"各项"``。整个函数只读，不改调用方的 result。
+
+## 口径必须跟着数字走（终审补修问题 2，2026-12-03）
+
+选哪一组行就是选**口径**，所以每条记录都带 ``"口径"`` 字段：
+
+- ``"全复算"``——差额取自 ``全复算各项``（措施费按引擎自算值，不引用源表覆盖值）
+- ``"含覆盖"``——差额取自 ``各项``（措施费按源表覆盖值参与的账）
+
+为什么非得写出来：``demo_week`` 的摘要在同一段里给出第 2 步「合计差额 0.00」
+（含覆盖）与第 3 步「最大差额 20,392.54」（全复算）。两个数口径不同却一个字不说，
+读的人只能得出结论「系统自相矛盾」。口径是数字的一部分，不是注释。
+
+做法选了「加字段」而不是「改返回结构为 {口径, 明细}」：``explain()`` 的返回是
+``list[dict]``，改结构会破坏所有 `for row in explain(...)` 的调用方（``demo_week``
+与后续报表），而口径对每一行都成立，逐行标注信息量相同、破坏面为零。
 """
 from __future__ import annotations
 
@@ -76,6 +91,9 @@ __all__ = [
     "QUANTITY",
     "BASE",
     "DERIVED",
+    "CALIBERS",
+    "CALIBER_FULL",
+    "CALIBER_WITH_OVERRIDE",
 ]
 
 #: 舍入阈值：|差额| / |目标| 落在 0.1%（含等号）以内判「舍入」
@@ -98,6 +116,13 @@ BASE = "取费基数不同"
 DERIVED = "派生差异"
 PENDING = "待核"
 REASONS = (ROUNDING, PRICE, QUANTITY, BASE, DERIVED, PENDING)
+
+#: 差额口径（闭集两值）：这批差额取自哪一组行。**逐行返回，不许留给读者猜**。
+#: ``全复算`` = ``result["全复算各项"]``（措施费按引擎自算值）；
+#: ``含覆盖`` = ``result["各项"]``（措施费按源表覆盖值参与的账）。
+CALIBER_FULL = "全复算"
+CALIBER_WITH_OVERRIDE = "含覆盖"
+CALIBERS = (CALIBER_FULL, CALIBER_WITH_OVERRIDE)
 
 #: 每种可能原因的下一步（都可执行，不含「大概就是这样」）
 SUGGESTIONS = {
@@ -283,27 +308,37 @@ def classify(name: str, diff: float | None, target: float | None,
 # ============================================================ 入口
 
 
-def _pick_rows(result) -> list:
-    """选行：优先 ``全复算各项``（真差额来源），没有才退回 ``各项``。"""
+def _pick_rows(result) -> tuple[list, str]:
+    """选行并**同时**给出这批行的口径：``(rows, 口径)``。
+
+    口径不是装饰：``全复算各项`` 与 ``各项`` 的差额可以差一个数量级（合盛路 20,392.54
+    vs 0.00），拿哪一组必须跟着数字一起交出去，否则下游只能猜。
+    取不到行时口径返回空串（``explain()`` 那时直接返回空表，不产出无口径的记录）。
+    """
     if not isinstance(result, dict):
-        return []
-    for key in ("全复算各项", "各项"):
+        return [], ""
+    for key, caliber in (("全复算各项", CALIBER_FULL), ("各项", CALIBER_WITH_OVERRIDE)):
         rows = result.get(key)
         if isinstance(rows, list) and rows:
-            return [r for r in rows if isinstance(r, dict)]
-    return []
+            return [r for r in rows if isinstance(r, dict)], caliber
+    return [], ""
 
 
 def explain(result: dict) -> list[dict]:
     """对 ``reconcile()`` 的输出逐项归因。
 
-    返回 ``[{"项", "差额", "可能原因", "建议", "证据"}, ...]``，顺序与输入行一致，
+    返回 ``[{"项", "差额", "口径", "可能原因", "建议", "证据"}, ...]``，顺序与输入行一致，
     行数不丢不增（未对账的行也在，记 ``待核``）。
+
+    ``口径`` 逐行写清这批差额是哪个账算出来的（``全复算`` / ``含覆盖``，见模块文档）；
+    不知道口径的差额等于没对账 —— 所以这一格永不留空。
 
     传空/缺键/非 dict 时返回空表；不改动 ``result``。
     """
+    rows, caliber = _pick_rows(result)
+    if not rows:
+        return []
     out = []
-    rows = _pick_rows(result)
     # 整表差额快照（先都算好，避免逐行重复解析）
     snapshot = []
     for r in rows:
@@ -320,6 +355,7 @@ def explain(result: dict) -> list[dict]:
         out.append({
             "项": name,
             "差额": diff,
+            "口径": caliber,
             "可能原因": reason,
             "建议": SUGGESTIONS[reason],
             "证据": evidence,
