@@ -1,0 +1,86 @@
+# -*- coding: utf-8 -*-
+"""Task 1：环境自检 doctor 的接口测试。
+
+纪律（Task 0 明确）：doctor **只报版本读数，不做等值断言**。
+本文件只断言「键存在 / 类型对 / 全绿为 True / 缺失项的降级表现」，
+任何依赖升级导致的版本数值变化都不应让 doctor 变红。
+"""
+from __future__ import annotations
+
+import importlib
+import json
+
+# 基线实测可 import 的五个库（键名按 brief 的写法）
+LIBRARY_KEYS = ("rapidfuzz", "openpyxl", "pymupdf", "python-docx", "rapidocr_onnxruntime")
+
+DB_KEYS = {
+    "out/sjms_quota.sqlite",
+    "out/信息价/info_price.sqlite",
+    "out/gld.sqlite",
+    "out/gld_derived.sqlite",
+}
+
+
+def _doctor():
+    return importlib.import_module("tools.engine.doctor")
+
+
+def test_doctor_reports_all_green():
+    r = _doctor().check()
+    assert r["全绿"] is True
+    assert "rapidfuzz" in r["库"] and "openpyxl" in r["库"]
+    assert r["数据库"]["out/sjms_quota.sqlite"] is True
+
+
+def test_result_has_exactly_the_five_agreed_keys():
+    assert set(_doctor().check()) == {"解释器", "库", "数据库", "临时目录", "全绿"}
+
+
+def test_interpreter_reports_version_path_and_floor():
+    info = _doctor().check()["解释器"]
+    assert isinstance(info["版本"], str)
+    assert info["版本"].count(".") == 2, info["版本"]
+    assert info["路径"]
+    assert info["满足下限"] is True
+
+
+def test_every_library_reports_a_non_empty_version_string():
+    libs = _doctor().check()["库"]
+    for name in LIBRARY_KEYS:
+        assert name in libs, name
+        assert isinstance(libs[name], str) and libs[name].strip(), (name, libs[name])
+    assert "缺失" not in libs.values()
+
+
+def test_four_databases_are_all_openable():
+    dbs = _doctor().check()["数据库"]
+    assert set(dbs) == DB_KEYS
+    assert all(v is True for v in dbs.values()), dbs
+
+
+def test_temp_dir_is_reported_writable():
+    t = _doctor().check()["临时目录"]
+    assert t["路径"]
+    assert t["可写"] is True
+
+
+def test_missing_database_is_reported_false_instead_of_raising():
+    r = _doctor().check(db_paths=["out/__no_such_db__.sqlite"])
+    assert r["数据库"] == {"out/__no_such_db__.sqlite": False}
+    assert r["全绿"] is False
+
+
+def test_missing_library_is_listed_as_missing_but_keeps_green(monkeypatch):
+    doctor = _doctor()
+    extra = ("__no_such_lib__", "__no_such_lib__", "__no_such_lib__")
+    monkeypatch.setattr(doctor, "LIBRARIES", tuple(doctor.LIBRARIES) + (extra,))
+    r = doctor.check()
+    assert r["库"]["__no_such_lib__"] == "缺失"
+    assert r["全绿"] is True
+
+
+def test_main_prints_json_and_exits_zero(capsys):
+    doctor = _doctor()
+    assert doctor.main([]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["全绿"] is True
