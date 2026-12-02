@@ -45,7 +45,9 @@ def build(project: dict, rates: dict | None = None) -> dict:
         res = asm.assemble(
             {"名称": b.get("名称", ""), "单位": b.get("单位", ""), "工程量": b.get("工程量", 0),
              "计税方式": b.get("计税方式") or r.get("计税", "一般计税"),
-             "算价差": bool(b.get("算价差"))},
+             "算价差": bool(b.get("算价差") if b.get("算价差") is not None
+                            else project.get("算价差")),
+             "价格期间": b.get("价格期间") or project.get("价格期间") or ""},
             b.get("定额", ""), book=b.get("book", "2017"), swaps=b.get("swaps"),
             rate_manage=float(r.get("管理费", 0)), rate_profit=float(r.get("利润", 0)))
         lines.append(res)
@@ -80,8 +82,10 @@ def build(project: dict, rates: dict | None = None) -> dict:
         labor += float(m1.get("人工费合计") or 0) + float(m2.get("人工费合计") or 0)
         mach = sum(float(x.get("机械费") or 0) * float(x.get("定额量") or 0)
                    for x in lines if x.get("状态") == "OK")
+        # 材料价差只计税金：并入 other（计税基数含它，但不进取费）
+        _diff0 = round(sum(float(x.get("材料价差") or 0) for x in lines), 2)
         fe = fee.compute_2017(labor, major, tax_mode=r.get("计税", "一般计税"),
-                              machinery=mach, other=base + other,
+                              machinery=mach, other=base + other + _diff0,
                               tax_rate_override=r.get("税率"))
         # 专业工程暂估价在计税费率表路径下也要从计税基数扣除
         _ded = float((other_detail or {}).get("计税时扣除") or 0)
@@ -109,7 +113,8 @@ def build(project: dict, rates: dict | None = None) -> dict:
         total_cs = round(base * (float(r.get("安全文明", 0)) + float(r.get("临时设施", 0))
                                  + float(r.get("其他措施", 0))) / 100.0, 2)
         gf = round(base * float(r.get("规费", 0)) / 100.0, 2)
-        pretax = round(base + other + manage + profit + total_cs + gf, 2)
+        _diff1 = round(sum(float(x.get("材料价差") or 0) for x in lines), 2)
+        pretax = round(base + other + _diff1 + manage + profit + total_cs + gf, 2)
         # 计税基数扣除专业工程暂估价（GB 50500-2024 口径）
         deduct = float((other_detail or {}).get("计税时扣除") or 0)
         tax_base = round(pretax - deduct, 2)
@@ -128,7 +133,9 @@ def build(project: dict, rates: dict | None = None) -> dict:
     final_total = round(after_down - concession, 2)
     # 措施项目按「单价措施（可计量）/ 组织措施（总价措施）」两类归并
     unit_measures = round(float(fbfx_total), 2)  # 占位，下面覆盖
+    diff_total = round(sum(float(x.get("材料价差") or 0) for x in lines), 2)
     return {
+        "材料价差合计": diff_total,
         "下浮率%": down, "下浮后总造价": round(after_down, 2),
         "让利金额": round(concession, 2), "让利后总造价": final_total,
         "单价措施合计": round(float(m1_total) + float(m2_total), 2),
