@@ -237,8 +237,10 @@ def _build_provenance(result: dict, *, measure_override: float | None) -> dict:
     """逐项标记来源：引擎算得（computed）/ 引用源表（copied_from_source）。
 
     措施费只在传了 measure_override（用源表实测措施费覆盖）时标 copied_from_source；
-    它的下游（税前工程造价/税金/费用合计）仍是引擎重算，但 note 必须写明计税基数
-    里含源表覆盖值 —— 否则「用源表措施费凑出差 0.00」会被误读成独立复算一致。
+    它的下游（税前工程造价/税金/费用合计）仍是引擎重算，但必须同时打
+    ``depends_on_source=True`` 并在 note 写明计税基数里含源表覆盖值 —— 否则
+    「用源表措施费凑出差 0.00」会被误读成独立复算一致（尤其源表值为 0 时，
+    金额占比上看不出来）。
     """
     p = _prov()
     mark = p.mark
@@ -248,14 +250,17 @@ def _build_provenance(result: dict, *, measure_override: float | None) -> dict:
                 if copied_fee else "")
     boq = round(sum(float(x.get("分部分项") or 0) for x in (result.get("分专业") or [])), 2)
     return {
-        "分部分项": mark(boq, p.COMPUTED, "各单位工程分部分项合价汇总"),
+        "分部分项": mark(boq, p.COMPUTED, "各单位工程分部分项合价汇总", name="分部分项"),
         "措施费": mark(result["总价措施费"],
-                    p.COPIED if copied_fee else p.COMPUTED, fee_note),
-        "其他项目": mark(result["其他项目"], p.COMPUTED),
-        "规费": mark(result["规费"], p.COMPUTED, "各单位工程规费汇总"),
-        "税前工程造价": mark(result["税前工程造价"], p.COMPUTED, "引擎重算" + tail),
-        "税金": mark(result["税金"], p.COMPUTED, "引擎重算" + tail),
-        "费用合计": mark(result["费用合计"], p.COMPUTED, "引擎重算" + tail),
+                    p.COPIED if copied_fee else p.COMPUTED, fee_note, name="措施费"),
+        "其他项目": mark(result["其他项目"], p.COMPUTED, name="其他项目"),
+        "规费": mark(result["规费"], p.COMPUTED, "各单位工程规费汇总", name="规费"),
+        "税前工程造价": mark(result["税前工程造价"], p.COMPUTED, "引擎重算" + tail,
+                       name="税前工程造价", depends_on_source=copied_fee),
+        "税金": mark(result["税金"], p.COMPUTED, "引擎重算" + tail,
+                   name="税金", depends_on_source=copied_fee),
+        "费用合计": mark(result["费用合计"], p.COMPUTED, "引擎重算" + tail,
+                     name="费用合计", depends_on_source=copied_fee),
     }
 
 
