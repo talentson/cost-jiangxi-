@@ -239,7 +239,22 @@ FAILED tests/test_a0_3_precheck_probes.py::test_negative_m2_result_is_successful
 ## 5. 提交
 
 ```
-$ git commit -- tools/demo_week.py tests/test_demo_week.py app/main.py
+$ git commit -m "feat(demo): 一周演示一键跑通（doctor→对账→归因→成果书→对比）" -- \
+    tools/demo_week.py tests/test_demo_week.py app/main.py \
+    ".superpowers/sdd/2026-12-02-一周可演示交付/task-7-report.md"
+[feat/import-pricing 371c9c1] feat(demo): 一周演示一键跑通（doctor→对账→归因→成果书→对比）
+ 4 files changed, 833 insertions(+)
 ```
 
-提交 hash：**见最终回复**
+提交 hash：**371c9c1**（分支 `feat/import-pricing`）
+
+| 文件 | 行数 | 性质 |
+|---|---|---|
+| `tools/demo_week.py` | +334 | 新建 |
+| `tests/test_demo_week.py` | +210 | 新建 |
+| `app/main.py` | +44 | 仅新增（「一键演示」卡片 + JS + `/api/cost/demo`）|
+| `task-7-report.md` | +245 | 本报告 |
+
+提交后复跑：`9 passed in 0.87s`；`git status --short` 对三个代码文件**无输出**（工作树干净）。
+纪律自查：未派生 subagent；未用 `git reset --hard` / `git checkout --` / `git clean` / `git add -A`；
+只改了 `app/main.py` 一个既有文件，且它是**纯新增**（0 删除）。
