@@ -33,8 +33,14 @@ def _ip():
     return m
 
 
+_IDX_CACHE = None
+
+
 def _fuzzy_index():
-    """信息价名称索引（内存缓存，一次加载多次查询）。"""
+    """信息价名称索引（进程内缓存一次，避免每次 build_diff 重建）。"""
+    global _IDX_CACHE
+    if _IDX_CACHE is not None:
+        return _IDX_CACHE
     sys.path.insert(0, r"D:/dsh/计价软件/_pylibs2")
     from rapidfuzz import fuzz, process
     import importlib.util as _iu
@@ -52,7 +58,8 @@ def _fuzzy_index():
             idx.setdefault((nm, u), (p, per))
             idx.setdefault((nm, u.upper()),
                            (p, per))     # 大小写兼容（信息价有 "T"/"t" 混用）
-    return {"names": names, "idx": idx, "buckets": buckets}, None, (fuzz, process)
+    _IDX_CACHE = ({"names": names, "idx": idx, "buckets": buckets}, None, (fuzz, process))
+    return _IDX_CACHE
 
 
 import re as _re
