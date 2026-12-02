@@ -1,0 +1,245 @@
+# Task 7 实现报告：一条命令跑通演示
+
+- 日期：2026-12-03
+- 执行者：impl-task7（子 agent，无派生）
+- 基线解释器：`./.venv/Scripts/python.exe`（Python 3.12.15）
+- 提交：见文末「提交」节
+
+---
+
+## 0. 一句话结论
+
+`run(demo_dir)` 已把五步串成一条命令，实测 **五步全绿、耗时 0.427 秒**，产出
+`造价成果书.xlsx`（合计 10,263,884.88）与 `送审审定对比.xlsx`（审减 850.00）；
+关键约束"任一步 FAIL 立刻停"由两个反向用例钉住。**含覆盖口径的合计差额 0.00
+没有被写成"复算一致"**——同一条摘要里同时给出全复算差额 18,708.75 与造价层面 20,392.54。
+
+---
+
+## 1. TDD 记录（先红后绿，逐步命令与输出）
+
+### Step 1 写失败测试
+
+新建 `tests/test_demo_week.py`，9 个用例：
+
+| 用例 | 钉住什么 |
+|---|---|
+| `test_demo_runs_end_to_end` | brief 原始断言：全绿 + 五个步骤名与顺序 |
+| `test_step_records_have_fixed_shape_and_artifacts` | 记录只有 4 键；前三步产物 `None`，后两步产物落在 `demo_dir` |
+| `test_demo_is_repeatable_in_same_dir` | 同目录连跑两次不炸（覆盖写） |
+| `test_report_artifact_matches_source_table` | 表-08 合计 10,263,884.88、表-13 税金 847,476.73、表-11 有 `copied_from_source` |
+| `test_compare_artifact_matches_fixture` | 5600／4750／850／审增 −570／未计入 1 行／可盖章 False／TOP 首位 800 |
+| `test_stops_at_doctor_failure` | doctor 红 → 只留 1 步、点名坏项、后续产物一个不许生成 |
+| `test_stops_at_reconcile_exception` | 中途异常 → 停在 reconcile，异常文本进摘要（不吞） |
+| `test_doctor_readings_are_in_summary` | 自检摘要要点名版本/数据库/临时目录 |
+| `test_reconcile_summary_carries_both_gaps` | 摘要必须同时给合计差额与全复算差额（含 18,708.75） |
+
+### Step 2 跑测试确认红
+
+```
+$ TEMP=D:/dsh/_pt TMP=D:/dsh/_pt PYTHONUTF8=1 ./.venv/Scripts/python.exe \
+      -m pytest tests/test_demo_week.py -o addopts="" -q
+E       ModuleNotFoundError: No module named 'tools.demo_week'
+tests\test_demo_week.py:205: ModuleNotFoundError
+=========================== short test summary info ===========================
+FAILED tests/test_demo_week.py::test_demo_runs_end_to_end - ModuleNotFoundErr...
+FAILED tests/test_demo_week.py::test_step_records_have_fixed_shape_and_artifacts
+FAILED tests/test_demo_week.py::test_demo_is_repeatable_in_same_dir - ModuleN...
+FAILED tests/test_demo_week.py::test_report_artifact_matches_source_table - M...
+FAILED tests/test_demo_week.py::test_compare_artifact_matches_fixture - Modul...
+FAILED tests/test_demo_week.py::test_stops_at_doctor_failure - ModuleNotFound...
+FAILED tests/test_demo_week.py::test_stops_at_reconcile_exception - ModuleNot...
+FAILED tests/test_demo_week.py::test_doctor_readings_are_in_summary - ModuleN...
+FAILED tests/test_demo_week.py::test_reconcile_summary_carries_both_gaps - Mo...
+9 failed in 1.27s
+```
+
+### Step 3 实现
+
+- 新建 `tools/demo_week.py`：`run(demo_dir) -> dict`，五步顺序执行，任一 FAIL 立即返回。
+- 修改 `app/main.py`：`/cost` 页顶部加「一键演示」卡片 + `POST /api/cost/demo`。
+  动手前 `git status --short app/main.py` **无输出**（文件干净），故未跳过 Step 3。
+
+### Step 4 跑测试确认绿
+
+```
+$ TEMP=D:/dsh/_pt TMP=D:/dsh/_pt PYTHONUTF8=1 ./.venv/Scripts/python.exe \
+      -m pytest tests/test_demo_week.py -o addopts="" -q
+.........                                                                [100%]
+9 passed in 0.89s
+```
+
+### Step 5 全量回归
+
+见第 4 节（含基线对照）。
+
+---
+
+## 2. 五步实际跑通结果（真实输出，未经修饰）
+
+命令：
+
+```
+TEMP=D:/dsh/_pt TMP=D:/dsh/_pt PYTHONUTF8=1 ./.venv/Scripts/python.exe -c \
+  "from tools.demo_week import run; [print(s) for s in run('out/演示')['步骤']]"
+```
+
+实际输出（摘录摘要原文）：
+
+```
+[OK] doctor
+    解释器 3.12.15（下限 3.12 满足）；库 5 项全在；数据库 4/4 可读；临时目录 D:/dsh/_pt 可写
+[OK] reconcile
+    对账 7 项：合计差额 0.00（含源表措施费覆盖），全复算差额 18,708.75，
+    工程造价层面差 20,392.54；引用源表 1 项。
+    含覆盖差额 0.00 是靠 1 项引用源表换来的，不能作为引擎复算一致的证据。
+    措施费引擎自算 134,530.40、源表 115,821.65，差 18,708.75。
+    全复算差额 18,708.75（互斥项，不重复计汇总层级）；工程造价层面差 20,392.54。
+[OK] explain
+    归因 7 行：有差额 4 行、待核 3 行；最大差额 费用合计 20,392.54（待核）；
+    待核项：其他项目、税前工程造价、费用合计
+[OK] report
+    五表已出（表-04/08/09/11/13）：工程总造价 10,263,884.88 元
+    （税前 9,416,408.15 + 税金 847,476.73）；
+    表-11 措施费 115,821.65 标 copied_from_source（引擎自算 134,530.40，比源表多 18,708.75）
+    → D:\dsh\计价软件\out\演示\造价成果书.xlsx
+[OK] compare
+    送审 5,600.00 / 审定 4,750.00 → 审减 850.00（审增合计 -570.00，审增 2 行）；
+    未计入合计 1 行（金额缺失，不计入但仍列出）；可盖章=否
+    （只表示无行因缺数被排除，不是合规结论）；TOP候选 6 条
+    → D:\dsh\计价软件\out\演示\送审审定对比.xlsx
+
+全绿=True 耗时=0.427s
+```
+
+### 2.1 产物复核（openpyxl 回读，不是"文件存在"）
+
+`造价成果书.xlsx` sheet：`表-04分部分项 / 表-08清单汇总 / 表-09综合单价 / 表-11措施 / 表-13税金`
+
+表-08 项目级合计行：分部分项 9,083,195.18 + 措施 115,821.65 + 规费 217,391.32
+= 税前 9,416,408.15，税金 847,476.73，**合计 10,263,884.88**（= 合盛路源表）。
+表-08 里同时保留两条必须看得见的东西：
+
+- `分专业明细合计（逐行相加）` 措施 134,530.40、税前 9,435,116.90
+- `措施费源表覆盖调整（源表 115,821.65 − 引擎算得 134,530.40）` −18,708.75，`source=copied_from_source`
+
+即：**成果书没有把 18,708.75 摊掉，也没有把引用源表的数洗成 computed。**
+
+`送审审定对比.xlsx` sheet：`逐项对比 / 合计 / TOP审减`
+
+| 指标 | 值 | 与夹具手算值 |
+|---|---|---|
+| 送审合计 | 5,600.00 | ✓ |
+| 审定合计 | 4,750.00 | ✓ |
+| 审减合计 | 850.00 | ✓（恒等式 5600−4750=850 成立）|
+| 审增合计 | −570.00 | ✓（−120 + −450，带符号）|
+| 审增行数 | 2 | ✓ |
+| 未计入合计行数 | 1 | ✓（E 行金额缺失）|
+| 可盖章 | False | ✓（有行被排除 → 不可盖章）|
+
+逐项：A 20.00、B −120.00、C 800.00、D −450.00、E `None`（缺数不猜 0）。
+TOP 首位 C 800.00（按量级排序，负号保留）。
+
+### 2.2 页面按钮（Step 3）
+
+```
+$ ... python -c "from fastapi.testclient import TestClient; ..."
+GET /cost 200 （页面含「一键演示」与 runDemo）
+POST /api/cost/demo 200
+全绿 True 步骤 ['doctor','reconcile','explain','report','compare'] 目录 D:\dsh\计价软件\out\演示
+```
+
+---
+
+## 3. 判断与理由
+
+### 3.1 为什么"合计差额 0.00"必须配"全复算差额 18,708.75"一起出现
+
+`合计差额` 是**含覆盖口径**（用源表措施费 115,821.65 顶掉引擎自算 134,530.40）算出来的，
+所以它必然是 0.00 —— 这个 0.00 是"引用"换来的，不是"复算一致"。
+如果演示只报 0.00，客户会理解成"引擎算的和源表一样"，而事实是引擎自己算会多 18,708.75。
+因此摘要里三个数并列：合计差额 0.00 / 全复算差额 18,708.75 / 造价层面 20,392.54，
+并把 `reconcile` 自己的结论句原样带上。**这是"数字好看"和"数字诚实"的分界点。**
+
+### 3.2 为什么"可盖章=False"要写进摘要并且注明不是合规结论
+
+MIXED 夹具里 E 行金额缺失，`未计入合计行数=1` → `可盖章=False`。
+这个字段的语义只有一条："没有行因缺数被排除"。它既不评价数字真假，也不评价该不该盖章。
+所以对比表第 2 个 sheet 里写死一行口径：`「可盖章」只表示没有行因金额缺失被排除，
+不代表数字真实或结论正确。` 页面/摘要沿用同一措辞，禁止出现"合规"二字（测试里有断言）。
+
+### 3.3 为什么成果书取"覆盖口径"
+
+延续 Task 5 已建立的合盛路成果书打法（`tests/test_report_standard.py::test_heshenglu_multispecialty_export`），
+覆盖口径下合计正好等于源表总造价，可直接与送审值比对；引用关系由 `source` 列和表-11 的
+覆盖调整行显式留痕。若改用全复算口径，成果书合计会变成 10,282,593.63 量级，
+与源表不可直接比对，反而要额外解释一遍——两种都诚实，但对账/审计场景下覆盖口径更可用。
+
+### 3.4 为什么 `材料询价单.xlsx` 这次不生成
+
+brief 写的是"（若需要）"。询价单要走 `pending_materials.collect()` 全表扫描，
+依赖现场库状态、耗时且不稳定；它不是五步链里的任何一步，塞进来会让"一条命令跑通"
+变成"一条命令等三分钟，而且库一变动就红"。需要时走既有 `/api/cost/inquiry-sheet`
+（页面「导出询价单」）。此裁定写入模块文档字符串，便于后续翻案。
+
+### 3.5 为什么异常转成 FAIL 而不是抛出
+
+演示的用途是"哪一步坏了就停在哪、说清为什么"。抛异常会让调用方只看到堆栈，
+拿不到"前几步已经 OK 到哪"。所以 `run` 内每步 try/except，把
+`类型: 文本` 原样写进该步 `摘要`，`全绿=False` 返回；**异常文本不吞**（有专门用例
+`test_stops_at_reconcile_exception` 断言 `费率表缺市政安装工程` 出现在摘要里）。
+
+### 3.6 为什么夹具用 importlib 按路径加载
+
+`tests/` 没有 `__init__.py`，靠命名空间包能导入，但那依赖 `sys.path` 当前状态
+（CLI 起、`app/main.py` 起、pytest 起，三者 rootdir 不同）。演示链不该被这种环境细节搞崩，
+所以 `_load_fixture()` 按 `REPO_ROOT/tests/<name>.py` 直接加载。
+
+### 3.7 保留的不确定性（不粉饰）
+
+- `explain` 对 `费用合计 / 税前工程造价 / 其他项目` 三行仍记 `待核`（Task 4 的设计：
+  项名没命中规则就不许猜单价/工程量）。演示摘要照实报"待核 3 行"，
+  不为了让归因好看去改 Task 4 的规则。
+- 全复算差额 18,708.75 是**互斥项**口径（不重复计汇总层级）；工程造价层面差
+  20,392.54 含税金放大。两个数口径不同，摘要里并列且各自命名，不许混着引用。
+
+---
+
+## 4. 全量回归
+
+命令：
+
+```
+TEMP=D:/dsh/_pt TMP=D:/dsh/_pt PYTHONUTF8=1 ./.venv/Scripts/python.exe \
+  -m pytest tests -o addopts="" -q
+```
+
+结果：**1137 passed / 1 failed / 3 skipped，579.27 秒（9 分 39 秒）**
+
+```
+E       AssertionError: assert 'D:\\dsh\\计价软...s\\python.exe' == 'D:\\dsh\\计价软...s\\python.exe'
+E         - D:\dsh\计价软件\.\.venv\Scripts\python.exe
+E         ?            --
+E         + D:\dsh\计价软件\.venv\Scripts\python.exe
+tests\test_a0_3_precheck_probes.py:197: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_a0_3_precheck_probes.py::test_negative_m2_result_is_successful_probe
+1 failed, 1137 passed, 3 skipped, 2 warnings in 579.27s (0:09:39)
+```
+
+**唯一失败是既有 M2 用例**（基线就已红的 `test_a0_3_precheck_probes`，本机此处报
+`test_negative_m2_result_is_successful_probe`：断言 `sys.executable` 里多了一段 `\.\.venv`
+路径写法，与 Task 7 无关，是解释器路径字符串的环境问题）。
+
+基线对照：1128 passed / 1 failed / 3 skipped → 本次 **1137 passed（+9，正好是新增用例数）
+/ 1 failed（同一个既有用例）/ 3 skipped**。既有 1128 例**一例未红**。
+
+---
+
+## 5. 提交
+
+```
+$ git commit -- tools/demo_week.py tests/test_demo_week.py app/main.py
+```
+
+提交 hash：**见最终回复**

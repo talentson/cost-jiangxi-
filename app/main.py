@@ -500,6 +500,12 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
 </style></head><body>
 <header><b>造价计算</b><a href="/">返回工作台</a><span class="k" id="hint"></span></header>
 <main>
+<div class="card" id="demoCard">
+  <b>一键演示</b> <span class="k">环境自检 → 全复算对账 → 差额归因 → 造价成果书 → 送审审定对比；任一步失败即停并说清哪一步</span>
+  <div style="margin-top:8px"><button onclick="runDemo()">一键演示</button>
+    <span class="k" id="dhint">在 out/演示 下产出 造价成果书.xlsx、送审审定对比.xlsx</span></div>
+  <div id="dout" style="margin-top:10px"></div>
+</div>
 <div class="card">
   <div style="display:flex;gap:10px;margin-bottom:10px;flex-wrap:wrap;align-items:end">
     <label>口径
@@ -857,6 +863,30 @@ function calc(){
    }).catch(e=>{ document.getElementById('out').style.display='block';
      document.getElementById('out').textContent='计算失败：'+e; });
 }
+function runDemo(){
+  const o=document.getElementById('dout');
+  o.innerHTML='<span class="k">跑演示中…（五步串跑，通常 1 秒内）</span>';
+  document.getElementById('dhint').textContent='正在跑：自检 → 对账 → 归因 → 成果书 → 对比';
+  fetch('/api/cost/demo',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+   .then(r=>r.json()).then(d=>{
+     if(d.detail){ o.textContent='演示失败：'+d.detail;
+       document.getElementById('dhint').textContent='演示中断'; return; }
+     let h='<div class="big">'+(d['全绿']?'✔ 全绿':'✘ 未全绿')+'　耗时 '+(d['耗时秒']||0)+' 秒</div>';
+     h+='<table style="margin-top:8px"><thead><tr><th style="width:96px">步骤</th>'+
+        '<th style="width:88px">状态</th><th>结论 / 产物</th></tr></thead><tbody>';
+     (d['步骤']||[]).forEach(s=>{
+       h+='<tr><td>'+s['步骤']+'</td><td>'+(s['状态']==='OK'?'OK':'<b style="color:#b91c1c">FAIL</b>')+
+          '</td><td>'+s['摘要']+
+          (s['产物']?'<div class="k">产物：'+s['产物']+'</div>':'')+'</td></tr>';
+     });
+     h+='</tbody></table>';
+     h+='<div class="k" style="margin-top:6px">演示目录：'+(d['目录']||'')+
+        '（到该目录直接打开两份 xlsx；数字是什么就是什么，跑不出绿色就是链上有问题）</div>';
+     o.innerHTML=h;
+     document.getElementById('dhint').textContent=(d['全绿']?'五步全绿':'在第 '+(d['步骤']||[]).length+' 步停下');
+   }).catch(e=>{ o.textContent='演示请求失败：'+e;
+     document.getElementById('dhint').textContent='演示中断'; });
+}
 </script></body></html>"""
 
 
@@ -914,6 +944,20 @@ def api_other_kinds():
     """其他项目费可选类别与计税口径。"""
     mod = _load_tool("other_items.py", "other_items")
     return {"类别": list(mod.KINDS), "口径": mod.build([])["说明"]}
+
+
+@app.post("/api/cost/demo")
+async def api_cost_demo(payload: dict | None = None):
+    """一键演示：环境自检 → 对账 → 归因 → 成果书 → 送审审定对比（任一步失败即停）。"""
+    from tools.demo_week import run as run_demo       # 延迟导入：页面启动不为演示链买单
+    body = payload or {}
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    demo_dir = str(body.get("目录") or os.path.join(root, "out", "演示"))
+    try:
+        result = run_demo(demo_dir)
+    except Exception as e:                                # noqa: BLE001
+        raise HTTPException(status_code=400, detail="演示失败：%s" % e) from e
+    return dict(result, 目录=demo_dir)
 
 
 @app.get("/api/cost/pending-materials")

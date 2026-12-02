@@ -1,0 +1,210 @@
+# -*- coding: utf-8 -*-
+"""Task 7：一条命令跑通演示（doctor → 对账 → 归因 → 成果书 → 送审审定对比）。
+
+测试纪律（与 Task 5/6 同）：
+
+1. **期望数字全部来自夹具与手算**，不从实现里回读——实现错一遍，测试跟着错一遍
+   就谁也发现不了。
+2. **产物要能被 openpyxl 重新打开并逐格读出数字**：只断言「文件存在」等于没断。
+3. **失败即停**：任一步 FAIL，后面的步骤不许出现在 ``步骤`` 里，也不许继续产出
+   文件——演示链的价值在于「哪一步坏了就停在哪」，而不是跑完一堆脏数据再算全绿。
+4. ``可盖章`` 只代表「没有行因缺数被排除」，断言里不许出现「合规」二字的口径。
+"""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+#: 五个步骤名与顺序（lead 裁定，一字不改）
+STEPS = ["doctor", "reconcile", "explain", "report", "compare"]
+
+#: 对比表 sheet 名（实现与测试各自硬编码，谁改了都会红）
+COMPARE_SHEETS = ("逐项对比", "合计", "TOP审减")
+
+#: 合盛路夹具的源表核对值（docs/reference/各年度数据完整性评估.md 第二十二节）
+HESHENGLU_TOTAL = 10263884.88
+HESHENGLU_TAX = 847476.73
+
+#: 送审/审定夹具 MIXED 的手算合计（fixtures_audit.py 文件头注释）
+MIXED_SEND_TOTAL = 5600.00
+MIXED_AUDIT_TOTAL = 4750.00
+MIXED_DEDUCT_TOTAL = 850.00
+MIXED_INCREASE_TOTAL = -570.00          # -(120 + 450)：审增两行，带符号
+MIXED_EXCLUDED_ROWS = 1                 # E 行金额缺失
+
+
+def _rows(ws):
+    """表头在**第 1 行**，数据从第 2 行起（与 Task 5 的读表约定一致）。"""
+    header = [c.value for c in ws[1]]
+    rows = []
+    for r in ws.iter_rows(min_row=2, values_only=True):
+        rows.append(dict(zip(header, r)))
+    return header, rows
+
+
+# ---------------------------------------------------------------- Step 1 主链路
+
+def test_demo_runs_end_to_end(tmp_path):
+    """brief 的原始断言：一条命令跑完五步，全绿，步骤名与顺序固定。"""
+    from tools.demo_week import run
+    r = run(str(tmp_path))
+    assert r["全绿"] is True
+    assert [s["步骤"] for s in r["步骤"]] == STEPS
+
+
+def test_step_records_have_fixed_shape_and_artifacts(tmp_path):
+    """每条步骤记录只有四个键；产物路径与「谁出文件」一一对应。"""
+    from tools.demo_week import run
+    r = run(str(tmp_path))
+    assert set(r) == {"步骤", "全绿", "耗时秒"}
+    assert isinstance(r["耗时秒"], float) and r["耗时秒"] >= 0
+    for s in r["步骤"]:
+        assert set(s) == {"步骤", "状态", "摘要", "产物"}
+        assert s["状态"] == "OK"
+        assert isinstance(s["摘要"], str) and s["摘要"].strip()
+
+    by = {s["步骤"]: s for s in r["步骤"]}
+    # 前三步只算数，不出文件
+    for name in ("doctor", "reconcile", "explain"):
+        assert by[name]["产物"] is None, name
+    # 后两步各出一份 xlsx，且真在 demo_dir 下
+    report_path = by["report"]["产物"]
+    compare_path = by["compare"]["产物"]
+    assert report_path.endswith("造价成果书.xlsx")
+    assert compare_path.endswith("送审审定对比.xlsx")
+    for p in (report_path, compare_path):
+        assert os.path.isabs(p) and os.path.isfile(p)
+        assert os.path.dirname(os.path.abspath(p)) == os.path.abspath(str(tmp_path))
+
+
+def test_demo_is_repeatable_in_same_dir(tmp_path):
+    """同一目录连跑两次不炸（覆盖写，不追加、不留锁）。"""
+    from tools.demo_week import run
+    first = run(str(tmp_path))
+    second = run(str(tmp_path))
+    assert first["全绿"] is True and second["全绿"] is True
+    assert [s["步骤"] for s in second["步骤"]] == STEPS
+
+
+# ---------------------------------------------------------------- 数字对不对
+
+def test_report_artifact_matches_source_table(tmp_path):
+    """成果书表-08/表-13 的合计与税金必须对得上合盛路源表（不是「出得来就行」）。"""
+    from openpyxl import load_workbook
+    from tools.demo_week import run
+
+    r = run(str(tmp_path))
+    wb = load_workbook({s["步骤"]: s for s in r["步骤"]}["report"]["产物"])
+
+    _, rows = _rows(wb["表-08清单汇总"])
+    total = rows[-1]
+    assert float(total["合计"]) == pytest.approx(HESHENGLU_TOTAL)
+
+    _, trows = _rows(wb["表-13税金"])
+    assert float(trows[0]["税金"]) == pytest.approx(HESHENGLU_TAX)
+    assert float(trows[0]["合计"]) == pytest.approx(HESHENGLU_TOTAL)
+
+    # 表-11 的覆盖行必须留痕：引用源表就不许洗成 computed
+    _, mrows = _rows(wb["表-11措施"])
+    assert any(row["source"] == "copied_from_source" for row in mrows), mrows
+
+
+def test_compare_artifact_matches_fixture(tmp_path):
+    """对比表的三个合计、审增、未计入行数与「可盖章」都按夹具手算值断。"""
+    from openpyxl import load_workbook
+    from tools.demo_week import run
+
+    r = run(str(tmp_path))
+    path = {s["步骤"]: s for s in r["步骤"]}["compare"]["产物"]
+    wb = load_workbook(path)
+    assert tuple(wb.sheetnames) == COMPARE_SHEETS
+
+    header, rows = _rows(wb["合计"])
+    kv = {row[header[0]]: row[header[1]] for row in rows}
+
+    assert float(kv["送审合计"]) == pytest.approx(MIXED_SEND_TOTAL)
+    assert float(kv["审定合计"]) == pytest.approx(MIXED_AUDIT_TOTAL)
+    assert float(kv["审减合计"]) == pytest.approx(MIXED_DEDUCT_TOTAL)
+    # 审增合计是负值（带符号），取绝对值就会变成 570.00
+    assert float(kv["审增合计"]) == pytest.approx(MIXED_INCREASE_TOTAL)
+    assert int(kv["审增行数"]) == 2
+    assert int(kv["未计入合计行数"]) == MIXED_EXCLUDED_ROWS
+    # E 行金额缺失 → 有行被排除 → 不可盖章。这是数据完整性问题，不是合规结论。
+    assert kv["可盖章"] is False
+    assert "合规" not in str(kv.get("口径") or "")
+
+    _, det = _rows(wb["逐项对比"])
+    by_code = {row["编码"]: row for row in det}
+    assert float(by_code["A"]["审减额"]) == pytest.approx(20.00)
+    assert float(by_code["B"]["审减额"]) == pytest.approx(-120.00)     # 审增
+    assert float(by_code["C"]["审减额"]) == pytest.approx(800.00)
+    assert float(by_code["D"]["审减额"]) == pytest.approx(-450.00)     # 送审漏项
+    assert by_code["E"]["审减额"] is None                             # 缺数不猜 0
+
+    _, top = _rows(wb["TOP审减"])
+    assert top, "TOP 榜不许空"
+    assert abs(float(top[0]["审减额"])) == pytest.approx(800.00)       # 按量级排第一
+
+
+# ---------------------------------------------------------------- 失败即停
+
+def test_stops_at_doctor_failure(monkeypatch, tmp_path):
+    """doctor 不全绿：只留 doctor 一步、状态 FAIL、摘要点名是哪件硬项坏了。"""
+    import tools.demo_week as demo
+
+    monkeypatch.setattr(demo, "check", lambda *a, **k: {
+        "解释器": {"版本": "3.12.15", "满足下限": True},
+        "库": {"openpyxl": "3.1.5"},
+        "数据库": {"out/gld.sqlite": False},
+        "临时目录": {"路径": "D:/dsh/_pt", "可写": True},
+        "全绿": False,
+    })
+    r = demo.run(str(tmp_path))
+
+    assert r["全绿"] is False
+    assert [s["步骤"] for s in r["步骤"]] == ["doctor"]
+    step = r["步骤"][0]
+    assert step["状态"] == "FAIL"
+    assert step["产物"] is None
+    assert "out/gld.sqlite" in step["摘要"]
+    # 后续步骤一个文件都不许产出
+    assert not (tmp_path / "造价成果书.xlsx").exists()
+    assert not (tmp_path / "送审审定对比.xlsx").exists()
+
+
+def test_stops_at_reconcile_exception(monkeypatch, tmp_path):
+    """中途抛异常：异常文本进摘要（不吞），链条停在那一步。"""
+    import tools.demo_week as demo
+
+    def boom(*a, **k):
+        raise ValueError("费率表缺市政安装工程")
+
+    monkeypatch.setattr(demo, "reconcile", boom)
+    r = demo.run(str(tmp_path))
+
+    assert r["全绿"] is False
+    assert [s["步骤"] for s in r["步骤"]] == ["doctor", "reconcile"]
+    step = r["步骤"][-1]
+    assert step["状态"] == "FAIL"
+    assert "费率表缺市政安装工程" in step["摘要"]
+    assert step["产物"] is None
+
+
+def test_doctor_readings_are_in_summary(tmp_path):
+    """自检摘要要点名解释器版本与四项读数，不能只写「OK」。"""
+    from tools.demo_week import run
+    r = run(str(tmp_path))
+    summary = {s["步骤"]: s for s in r["步骤"]}["doctor"]["摘要"]
+    assert "3.12" in summary
+    assert "数据库" in summary and "临时目录" in summary
+
+
+def test_reconcile_summary_carries_both_gaps(tmp_path):
+    """对账摘要必须同时给「含覆盖差额」与「全复算差额」，只给一个等于藏了一半。"""
+    from tools.demo_week import run
+    r = run(str(tmp_path))
+    summary = {s["步骤"]: s for s in r["步骤"]}["reconcile"]["摘要"]
+    assert "合计差额" in summary
+    assert "全复算差额" in summary
+    assert "18,708.75" in summary          # 引擎自算措施费与源表的差，必须露出来
