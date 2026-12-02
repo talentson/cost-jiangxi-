@@ -190,9 +190,11 @@ def _std_bills(result: dict) -> list[dict]:
 
 
 def _std_measures(result: dict) -> list[dict]:
-    """措施项。优先读 ``措施项目``；否则从既有 ``措施一明细``/``措施二明细`` 取。"""
+    """措施项。优先读 ``措施项目``；否则从既有 ``措施一明细``/``措施二明细`` 取；
+    多专业（compute_multi）结果没有措施明细，就按专业取 ``总价措施费`` 分行。"""
     raw = result.get("措施项目")
-    if not isinstance(raw, list):
+    explicit = isinstance(raw, list)
+    if not explicit:
         raw = []
         for x in (result.get("措施一明细") or {}).get("措施项目") or []:
             raw.append({"名称": x.get("名称"), "子目": x.get("子目"),
@@ -202,6 +204,15 @@ def _std_measures(result: dict) -> list[dict]:
             raw.append({"名称": x.get("项"), "单位": x.get("单位"),
                         "合价": x.get("合价"), "依据": x.get("说明"),
                         "source": x.get("source")})
+        if not raw:
+            for u in result.get("分专业") or []:
+                if isinstance(u, dict) and u.get("总价措施费") is not None:
+                    raw.append({
+                        "名称": "总价措施费－%s" % (u.get("单位工程") or u.get("专业") or ""),
+                        "单位": "项", "工程量": 1.0,
+                        "计算基础": "分部分项工程费",
+                        "合价": u.get("总价措施费"),
+                        "依据": "各专业按费率取费"})
     rows = []
     for i, x in enumerate(raw, 1):
         x = x if isinstance(x, dict) else {"合价": x}
@@ -218,20 +229,33 @@ def _std_measures(result: dict) -> list[dict]:
             "依据": x.get("依据") or x.get("说明") or "",
             "source": x.get("source") or COMPUTED,
         })
-    # 明细没覆盖到「总价措施（组织措施）」时补一行差额：full_cost 的
-    # 措施一/措施二明细只列单价措施，总价措施只给合计。宁可显式列一行
-    # 「未展开明细」，也不让表-11 的合计与措施项目合计对不上。
+    # 明细没覆盖到「总价措施（组织措施）」/「措施费覆盖」时补一行差额：
+    # full_cost 的明细只列单价措施（组织措施只给合计），compute_multi 连明细都没有。
+    # 宁可显式列一行残差，也不让表-11 的合计与措施项目合计对不上。
+    #
+    # 评审 I2：调用方给了 `措施项目` 列表**不等于**它是完整的——必须拿它自己的
+    # 加总与 `措施项目合计` 比，差在容差内才不补残差行；否则照样补。
     authoritative = result.get("措施项目合计")
-    if isinstance(result.get("措施项目"), list):
-        authoritative = None                       # 调用方已给全量措施项，以它为准
+    if authoritative is None and not explicit:
+        authoritative = result.get("总价措施费")
     if authoritative is not None:
-        residual = round(float(authoritative) - sum(float(r["合价"]) for r in rows), 2)
+        detail_sum = round(sum(float(r["合价"]) for r in rows), 2)
+        residual = round(float(authoritative) - detail_sum, 2)
         if abs(residual) > 0.02:
+            if explicit:
+                name = "措施明细未覆盖的差额（未展开明细）"
+            elif result.get("措施费覆盖") is not None:
+                name = "措施费覆盖差额（源表值替换引擎算得）"
+            else:
+                name = "总价措施费（组织措施，未展开明细）"
+            # M2：这是减法残差，不是独立复算 —— 不许标 computed 冒充引擎算得。
             rows.append({
-                "序号": len(rows) + 1, "项目名称": "总价措施费（组织措施，未展开明细）",
+                "序号": len(rows) + 1, "项目名称": name,
                 "单位": "项", "工程量": 1.0, "计算基础": "分部分项工程费",
                 "费率%": "", "合价": residual,
-                "依据": "措施项目合计 − 单价措施明细", "source": COMPUTED,
+                "依据": "措施项目合计 {:,.2f} − 明细合计 {:,.2f}（减法残差，非独立复算）"
+                        .format(float(authoritative), detail_sum),
+                "source": COPIED,
             })
     return rows
 
@@ -288,25 +312,46 @@ def _std_summary_rows(result: dict, bills: list[dict],
     """
     units = result.get("分专业")
     if isinstance(units, list) and units:
+        includes_manage = bool(result.get("分部分项含管理利润"))
         rows = []
         for i, p in enumerate(units, 1):
+            fx_u = round(float(p.get("分部分项") or 0), 2)
+            diff_u = round(float(p.get("材料价差") or 0), 2)
+            # 分部分项已是「综合单价合价」（含管理费+利润）时不得再加一次
+            fee_u = 0.0 if includes_manage else round(
+                float(p.get("企业管理费") or p.get("管理费") or 0) +
+                float(p.get("利润") or 0), 2)
+            cs_u = round(float(p.get("措施项目") or p.get("措施项目合计") or
+                               p.get("总价措施费") or p.get("措施费") or 0), 2)
+            other_u = round(float(p.get("其他项目") or 0), 2)
+            guifei_u = round(float(p.get("规费") or 0), 2)
+            parts_u = round(fx_u + diff_u + fee_u + cs_u + other_u + guifei_u, 2)
+            pre_u = round(float(p.get("税前工程造价") or p.get("税前") or 0), 2)
+            pre_u = pre_u or parts_u
+            # 评审 I1：残差按该专业自己的各项加总与税前比，不许硬写 0.0。
+            # 硬写 0 会把「这一行自己都加不平」藏起来，是反方向的藏数。
+            gap_u = round(pre_u - parts_u, 2)
+            if abs(gap_u) <= 0.02:
+                gap_u = 0.0
+            tax_u = p.get("税金")
+            total_u = p.get("合计")
+            if total_u is None:
+                total_u = p.get("工程总造价")
             rows.append({
                 "序号": i,
                 "单位工程": p.get("单位工程") or p.get("专业") or "",
                 "清单项数": p.get("清单项数") or "",
-                "分部分项": round(float(p.get("分部分项") or 0), 2),
-                "材料价差": round(float(p.get("材料价差") or 0), 2),
-                "管理费与利润": round(float(p.get("管理费") or 0), 2) +
-                                round(float(p.get("利润") or 0), 2),
-                "措施项目": round(float(p.get("措施项目") or
-                                        p.get("措施项目合计") or
-                                        p.get("总价措施费") or p.get("措施费") or 0), 2),
-                "其他项目": round(float(p.get("其他项目") or 0), 2),
-                "规费": round(float(p.get("规费") or 0), 2),
-                "未归属差额": 0.0,
-                "税前工程造价": round(float(p.get("税前工程造价") or 0), 2),
-                "税金": round(float(_std_amount(p.get("税金"), "税金")["金额"]), 2),
-                "合计": round(float(p.get("合计") or p.get("工程总造价") or 0), 2),
+                "分部分项": fx_u,
+                "材料价差": diff_u,
+                "管理费与利润": fee_u,
+                "措施项目": cs_u,
+                "其他项目": other_u,
+                "规费": guifei_u,
+                "未归属差额": gap_u,
+                "税前工程造价": pre_u,
+                # 税金按项目汇总计，专业级没有就留空 —— 不拿 0 冒充「这个专业没税」
+                "税金": "" if tax_u is None else round(float(tax_u), 2),
+                "合计": "" if total_u is None else round(float(total_u), 2),
                 "source": p.get("source") or COMPUTED,
             })
         return rows
@@ -314,8 +359,10 @@ def _std_summary_rows(result: dict, bills: list[dict],
     fx = _std_amount(result.get("分部分项"))
     fx_amount = fx["金额"] or round(sum(float(r["合价"]) for r in bills), 2)
     diff = _std_amount(result.get("材料价差合计"), "材料价差合计")
-    fee_mp = round(float(_std_amount(result.get("管理费"))["金额"] +
-                         _std_amount(result.get("利润"))["金额"]), 2)
+    # compute_multi 的 分部分项 已是「综合单价合价」（含管理费+利润），再加就重复
+    fee_mp = 0.0 if result.get("分部分项含管理利润") else round(
+        float(_std_amount(result.get("管理费"))["金额"] +
+              _std_amount(result.get("利润"))["金额"]), 2)
     cs_authoritative = result.get("措施项目合计")
     cs = round(sum(float(r["合价"]) for r in measures), 2)
     if cs_authoritative is not None:
@@ -354,6 +401,46 @@ def _std_summary_rows(result: dict, bills: list[dict],
     }]
 
 
+#: 表-08 各列中参与「加出税前工程造价」的分项列
+_SUMMARY_PARTS = ("分部分项", "材料价差", "管理费与利润", "措施项目",
+                  "其他项目", "规费")
+
+
+def _std_summary_total(result: dict, rows: list[dict]) -> dict:
+    """表-08 合计行：多专业时取**项目级权威值**，不是把各专业行相加。
+
+    为什么不能相加：合盛路（措施费覆盖 115,821.65）里三个专业的税前之和是
+    9,435,116.90，而项目税前是 9,416,408.15 —— 差的 18,708.75 正是那个覆盖差额，
+    它发生在项目级、不落在任何单专业上。合计行照抄相加会把 18,708.75 摊没，
+    表-08 与表-13 就对不上。残差同样显式列在「未归属差额」列。
+    """
+    total = {k: round(sum(float(r.get(k) or 0) for r in rows), 2)
+             for k in _SUMMARY_PARTS}
+    if result.get("总价措施费") is not None:
+        total["措施项目"] = round(float(result["总价措施费"]), 2)
+    if result.get("规费") is not None:
+        total["规费"] = round(float(result["规费"]), 2)
+    if result.get("其他项目") is not None:
+        total["其他项目"] = round(float(result["其他项目"]), 2)
+    if result.get("材料价差合计") is not None:
+        total["材料价差"] = round(float(result["材料价差合计"]), 2)
+    pre = result.get("税前工程造价") if result.get("税前工程造价") is not None \
+        else result.get("税前造价")
+    parts = round(sum(total[k] for k in _SUMMARY_PARTS), 2)
+    pre = parts if pre is None else round(float(pre), 2)
+    total["税前工程造价"] = pre
+    gap = round(pre - parts, 2)
+    total["未归属差额"] = 0.0 if abs(gap) <= 0.02 else gap
+    if result.get("税金") is not None:
+        total["税金"] = round(float(_std_amount(result.get("税金"), "税金")["金额"]), 2)
+    grand = result.get("费用合计")
+    if grand is None:
+        grand = result.get("工程总造价")
+    if grand is not None:
+        total["合计"] = round(float(grand), 2)
+    return total
+
+
 _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特征": 40,
                "单位": 8, "工程量": 11, "综合单价": 13, "合价": 15, "source": 20,
                "单位工程": 32, "清单项数": 10, "分部分项": 15, "材料价差": 14,
@@ -363,8 +450,12 @@ _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特�
                "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34}
 
 
-def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=()):
-    """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。"""
+def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None):
+    """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。
+
+    ``total`` 给定时覆盖合计行对应列的默认求和值（多专业表-08 用项目级权威值，
+    见 `_std_summary_total`）；其余列仍按 ``amounts`` 求和。
+    """
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
     ws = wb.create_sheet(title)
@@ -372,12 +463,15 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=()):
     for r in rows:
         ws.append([r.get(c, "") for c in cols])
 
-    total = {c: "" for c in cols}
-    total[cols[0]] = TOTAL_ROW
+    row_total = {c: "" for c in cols}
+    row_total[cols[0]] = TOTAL_ROW
     for c in amounts:
-        total[c] = round(sum(float(r.get(c) or 0) for r in rows), 2)
-    total["source"] = TOTAL_ROW
-    ws.append([total.get(c, "") for c in cols])
+        row_total[c] = round(sum(float(r.get(c) or 0) for r in rows), 2)
+    for k, v in (total or {}).items():
+        if k in row_total:
+            row_total[k] = v
+    row_total["source"] = TOTAL_ROW
+    ws.append([row_total.get(c, "") for c in cols])
 
     for c in ws[1]:
         c.font = Font(name="宋体", size=9, bold=True)
@@ -425,6 +519,9 @@ def export_standard(result: dict, path: str) -> str:
     measures = _std_measures(result)
     tax_rows = _std_tax_rows(result)
     summary = _std_summary_rows(result, bills, measures)
+    # 多专业（一专业一行）时合计行取项目级权威值；单专业时合计行就是那一行之和
+    summary_total = _std_summary_total(result, summary) \
+        if isinstance(result.get("分专业"), list) and result.get("分专业") else None
 
     bill_cols = ["序号", "清单编码", "清单名称", "项目特征", "单位", "工程量",
                  "综合单价", "合价", "source"]
@@ -440,7 +537,8 @@ def export_standard(result: dict, path: str) -> str:
     wb = Workbook()
     wb.remove(wb.active)
     _std_sheet(wb, STANDARD_SHEETS[0], bill_cols, bills, amounts=("合价",))
-    _std_sheet(wb, STANDARD_SHEETS[1], summary_cols, summary, amounts=("合计",))
+    _std_sheet(wb, STANDARD_SHEETS[1], summary_cols, summary, amounts=("合计",),
+               total=summary_total)
     _std_sheet(wb, STANDARD_SHEETS[2], unit_cols, bills, amounts=("合价",))
     _std_sheet(wb, STANDARD_SHEETS[3], measure_cols, measures, amounts=("合价",))
     _std_sheet(wb, STANDARD_SHEETS[4], tax_cols, tax_rows,

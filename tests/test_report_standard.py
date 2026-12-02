@@ -182,6 +182,9 @@ def test_measures_cover_total_measures_residual(tmp_path):
     assert [r["项目名称"] for r in data] == ["综合脚手架", "垂直运输",
                                             "总价措施费（组织措施，未展开明细）"]
     assert data[-1]["合价"] == pytest.approx(300.00)
+    # M2：减法残差不是独立复算，不许标 computed
+    assert data[-1]["source"] == "copied_from_source"
+    assert "减法残差" in data[-1]["依据"]
     assert total["合价"] == pytest.approx(1800.00)
 
 
@@ -216,6 +219,123 @@ def test_integrates_with_real_engine_result(tmp_path):
     _, trows = _rows(wb["表-13税金"])
     assert trows[0]["税金"] == pytest.approx(r["税金"])
     assert trows[0]["合计"] == pytest.approx(r["工程总造价"])
+
+
+def test_multi_unit_residual_is_reported_not_zeroed(tmp_path):
+    """评审 I1：分专业行的残差必须真算，不许硬写 0.0 造「假平衡」。"""
+    result = {
+        "分专业": [
+            {"单位工程": "市政建筑", "分部分项": 100000.00, "措施项目": 0.0,
+             "规费": 0.0, "税前工程造价": 108849.00},        # gap 8,849.00
+            {"单位工程": "建筑", "分部分项": 50000.00, "措施项目": 2000.00,
+             "规费": 1000.00, "税前工程造价": 53000.00,      # 加得平
+             "税金": 4770.00, "合计": 57770.00, "source": "computed"},
+        ],
+        "税前工程造价": 161849.00, "税金": 14566.41, "费用合计": 176415.41,
+    }
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-08清单汇总"])
+    data, total = rows[:-1], rows[-1]
+    assert data[0]["未归属差额"] == pytest.approx(8849.00)   # 是 8849.00，不是 0.0
+    assert data[1]["未归属差额"] == pytest.approx(0.0)
+    # 合计行用项目级权威值，不把两行相加（相加会把 8,849 摊没）
+    assert total["税前工程造价"] == pytest.approx(161849.00)
+    assert total["合计"] == pytest.approx(176415.41)
+
+
+def test_multi_unit_total_row_uses_project_totals(tmp_path):
+    result = {
+        "分专业": [{"单位工程": "A", "分部分项": 100000.00, "总价措施费": 5000.00,
+                    "规费": 3000.00, "税前工程造价": 108000.00},
+                   {"单位工程": "B", "分部分项": 50000.00, "总价措施费": 1000.00,
+                    "规费": 1000.00, "税前工程造价": 52000.00}],
+        "总价措施费": 6000.00, "规费": 4000.00, "其他项目": 0.0,
+        "税前工程造价": 160000.00, "税金": 14400.00, "费用合计": 174400.00,
+    }
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-08清单汇总"])
+    total = rows[-1]
+    assert total["分部分项"] == pytest.approx(150000.00)
+    assert total["措施项目"] == pytest.approx(6000.00)
+    assert total["规费"] == pytest.approx(4000.00)
+    assert total["税前工程造价"] == pytest.approx(160000.00)
+    assert total["税金"] == pytest.approx(14400.00)
+    assert total["合计"] == pytest.approx(174400.00)
+    assert total["未归属差额"] == pytest.approx(0.0)
+
+
+def test_measure_list_incomplete_still_gets_residual(tmp_path):
+    """评审 I2：调用方给了 `措施项目` 列表也不许无条件关掉残差保护。"""
+    result = {"措施项目": [{"名称": "综合脚手架", "合价": 1000.00}],
+              "措施项目合计": 1800.00}
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-11措施"])
+    data, total = rows[:-1], rows[-1]
+    assert len(data) == 2
+    assert "未展开明细" in data[-1]["项目名称"]
+    assert data[-1]["合价"] == pytest.approx(800.00)
+    assert "1,000.00" in data[-1]["依据"] and "1,800.00" in data[-1]["依据"]
+    assert "减法残差" in data[-1]["依据"]
+    assert data[-1]["source"] == "copied_from_source"     # M2：不许冒充引擎算得
+    assert total["合价"] == pytest.approx(1800.00)
+
+
+def test_measure_list_complete_needs_no_residual(tmp_path):
+    result = {"措施项目": [{"名称": "综合脚手架", "合价": 1000.00},
+                         {"名称": "安全文明施工费", "合价": 800.00}],
+              "措施项目合计": 1800.00}
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-11措施"])
+    data = rows[:-1]
+    assert [r["项目名称"] for r in data] == ["综合脚手架", "安全文明施工费"]
+    assert rows[-1]["合价"] == pytest.approx(1800.00)
+
+
+def test_heshenglu_multispecialty_export(tmp_path):
+    """合盛路三专业（Task 3 夹具）真跑：分专业行逐行加平，合计对源表值。
+
+    覆盖口径（`措施费覆盖` = 源表 115,821.65）下，各专业行自身加平（gap 0.00），
+    但「各专业税前之和 9,435,116.90」≠「项目税前 9,416,408.15」——差的 18,708.75
+    正是那个覆盖差额。合计行取项目级权威值，差额在表-11 里以覆盖行显式出现。
+    """
+    from tools.engine import fee_engine
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+    from tests.fixtures_heshenglu import HESHENGLU_PROJECT as P, HESHENGLU_TARGET as T
+
+    r = fee_engine.compute_multi(P["units"], tax_mode="一般计税", region="在市区",
+                                 tax_rate_override=9.0,
+                                 measure_override=P["措施费覆盖"], standard="2017")
+    p = export_standard(r, str(tmp_path / "合盛路成果书.xlsx"))
+    wb = load_workbook(p)
+    assert wb.sheetnames == list(SHEETS)
+
+    _, rows = _rows(wb["表-08清单汇总"])
+    data, total = rows[:-1], rows[-1]
+    assert len(data) == 3                                  # 三专业一专业一行
+    for row in data:
+        assert row["未归属差额"] == pytest.approx(0.0), row
+        parts = (row["分部分项"] + row["材料价差"] + row["管理费与利润"] +
+                 row["措施项目"] + row["其他项目"] + row["规费"] + row["未归属差额"])
+        assert parts == pytest.approx(row["税前工程造价"])
+    assert total["税前工程造价"] == pytest.approx(T["税前"])
+    assert total["税金"] == pytest.approx(T["税金"])
+    assert total["合计"] == pytest.approx(T["工程总造价"])
+    assert total["未归属差额"] == pytest.approx(0.0)
+
+    # 措施费覆盖差额在表-11 显式出现（-18,708.75），合计对齐项目级总价措施费
+    _, mrows = _rows(wb["表-11措施"])
+    mdata, mtotal = mrows[:-1], mrows[-1]
+    cover = [x for x in mdata if "覆盖" in x["项目名称"]]
+    assert len(cover) == 1
+    unit_measures = round(sum(float(u["总价措施费"]) for u in r["分专业"]), 2)
+    assert cover[0]["合价"] == pytest.approx(round(P["措施费覆盖"] - unit_measures, 2))
+    assert cover[0]["source"] == "copied_from_source"
+    assert mtotal["合价"] == pytest.approx(T["措施费"])
+
+    _, trows = _rows(wb["表-13税金"])
+    assert trows[0]["税金"] == pytest.approx(T["税金"])
+    assert trows[0]["合计"] == pytest.approx(T["工程总造价"])
 
 
 def test_existing_export_still_works(tmp_path):
