@@ -96,16 +96,19 @@ def assemble(bill: dict, quota_code: str, *, book: str = "2017",
     if tax_mode == "简易计税":
         mt = _load("mt", "material_tax.py")
         n = 0
+        rates_tbl = mt.rates_of(str(bill.get("价格期间") or ""))
         for c in item.consumptions:
             if c.kind != "材料":
                 continue
-            # 按材料类别取综合税率（一般 12.75%、砂石/砼 3.03%、机械 9.09%）
+            # 按材料类别取平均税率（赣建价〔2019〕1号：砂石/砼 3.01%、一般 12.75%…）
             if "混凝土" in c.name or "砼" in c.name:
-                rate = mt.composite_rate("商品混凝土")
+                rate = rates_tbl["商品混凝土"]
             elif any(k in c.name for k in ("砂", "碎石", "石屑", "土", "粘土")):
-                rate = mt.composite_rate("砂土石")
+                rate = rates_tbl["砂土石"]
+            elif any(k in c.name for k in ("苗木", "原木", "农产品")):
+                rate = rates_tbl["苗木农产品"]
             else:
-                rate = mt.composite_rate("一般材料")
+                rate = rates_tbl["一般材料"]
             newp = mt.in_tax(c.price, rate)     # 定额价为不含税时，简易计税需换回含税
             if abs(newp - c.price) > 1e-9:
                 c.price = newp

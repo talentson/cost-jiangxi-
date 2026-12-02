@@ -13,22 +13,64 @@ from __future__ import annotations
 
 import re
 
-# 计价内材料用「综合税率」（含附加、考虑可抵扣），不是名义增值税率
-#   一般材料 12.75%（≠13%）、砂土石/简易征收品目 3.03%（≠3%）、机械 9.09%
-# 商品混凝土：传统按 3.03%（简易征收）；2024 年后部分地区/企业改一般计税 12.75%
-COMPOSITE_RATES = {
-    "一般材料": 12.75,
-    "砂土石": 3.03,
-    "商品混凝土": 3.03,
-    "商品混凝土(一般计税)": 12.75,
-    "机械": 9.09,
-    "其他": 12.75,
+# 材料可抵扣进项税的「平均税率（综合扣税率）」——权威出处：
+#   《关于调整江西省建设工程计价依据增值税税率的通知》赣建价〔2018〕1号（2018-05-01 起）
+#   《关于重新调整江西省建设工程计价依据增值税税率的通知》赣建价〔2019〕1号（2019-04-01 起）
+#
+# 赣建价〔2019〕1号 表：材料种类 / 适用税率% / 平均税率%
+#   砖、瓦、石灰、砂、土、石、商品水泥混凝土、自来水   3  → 3.01
+#   苗木、原木、各类农业产品、图书、报纸、杂志        9  → 8.86
+#   有色金属、不锈钢制品                            13 → 12.89
+#   其它材料(设备)                                 13 → 12.75
+#   其它材料费                                        — → 11.47
+# 赣建价〔2018〕1号 表（上一版）：砂石/商品混凝土 3 → 3.03；其它材料 16 → 15.68
+RATES_2019 = {
+    "砂土石": 3.01, "商品混凝土": 3.01, "自来水": 3.01,
+    "苗木农产品": 8.86, "有色金属": 12.89,
+    "一般材料": 12.75, "其他材料费": 11.47, "机械": 9.09,
 }
+RATES_2018 = {
+    "砂土石": 3.03, "商品混凝土": 3.03, "自来水": 3.03,
+    "苗木农产品": 9.85, "有色金属": 15.86,
+    "一般材料": 15.68, "其他材料费": 14.12, "机械": 10.0,
+}
+COMPOSITE_RATES = dict(RATES_2019)
+COMPOSITE_RATES["商品混凝土(一般计税)"] = 12.75
 DEFAULT_RATES = COMPOSITE_RATES
 
 
-def composite_rate(kind: str) -> float:
-    """取某类材料的综合税率。"""
+# 商品混凝土税制切换时点（依据信息价库 tax 字段实测）：
+#   2026-09 期：13% 共 455 条、3% 仅 22 条 → 当前已按一般计税 13%（综合 12.75%）
+#   早期期次：3% 为主 → 简易征收（综合 3.03%）
+CONCRETE_GENERAL_SINCE = "2024-01"
+# 平均税率版本切换（赣建价〔2019〕1号自 2019-04-01 起替代〔2018〕1号）
+RATE_VERSION_SINCE = "2019-04"
+
+
+def rates_of(period: str = "") -> dict:
+    """按期间返回适用的平均税率表（2019-04 前用 2018 版）。"""
+    if period and str(period) < RATE_VERSION_SINCE:
+        return dict(RATES_2018)
+    return dict(RATES_2019)
+
+
+def concrete_rate(period: str = "", forced: str = "") -> tuple[float, str]:
+    """按期间取商品混凝土综合税率，返回 (税率, 依据)。"""
+    if forced == "简易":
+        return COMPOSITE_RATES["商品混凝土"], "指定简易征收"
+    if forced == "一般":
+        return COMPOSITE_RATES["商品混凝土(一般计税)"], "指定一般计税"
+    if period and str(period) >= CONCRETE_GENERAL_SINCE:
+        return (COMPOSITE_RATES["商品混凝土(一般计税)"],
+                "期间 %s ≥ %s，按一般计税" % (period, CONCRETE_GENERAL_SINCE))
+    return (COMPOSITE_RATES["商品混凝土"],
+            "期间 %s 按简易征收" % (period or "未知"))
+
+
+def composite_rate(kind: str, period: str = "") -> float:
+    """取某类材料的综合税率（混凝土按期间自动切换）。"""
+    if kind.startswith("商品混凝土") and period:
+        return concrete_rate(period)[0]
     return float(COMPOSITE_RATES.get(kind, COMPOSITE_RATES["一般材料"]))
 
 
@@ -95,6 +137,10 @@ def main() -> int:
     print("=== 综合税率表（计价口径）===")
     for k, v in COMPOSITE_RATES.items():
         print("   %-22s %g%%" % (k, v))
+    print("=== 商品混凝土按期切换 ===")
+    for per in ("2018-06", "2023-06", "2026-09"):
+        r, why = concrete_rate(per)
+        print("   %-8s 综合税率 %g%%  （%s）" % (per, r, why))
     print("=== 含税↔除税 ===")
     for p, t in ((100, "12.75"), (100, "3.03"), (100, "9.09"), (100, 13), (5000, "12.75")):
         print("   含税 %8.2f 税率 %-4s → 除税 %8.4f" % (p, t, ex_tax(p, t)))
