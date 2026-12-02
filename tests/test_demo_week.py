@@ -200,11 +200,87 @@ def test_doctor_readings_are_in_summary(tmp_path):
     assert "数据库" in summary and "临时目录" in summary
 
 
+def test_fixture_load_failure_stops_at_reconcile(monkeypatch, tmp_path):
+    """评审 Important 2：夹具加载失败也只能「返回 dict」，不许把堆栈扔给调用方。
+
+    夹具是演示链的外部输入（文件可能被删、被改坏），它坏了属于「这一步不成」，
+    不是「整个函数崩了」——否则页面会拿到 500 而不是一条 FAIL 记录。
+    """
+    import tools.demo_week as demo
+
+    def boom(name):
+        raise FileNotFoundError("tests/%s.py 不见了" % name)
+
+    monkeypatch.setattr(demo, "_load_fixture", boom)
+    r = demo.run(str(tmp_path))
+
+    assert isinstance(r, dict)
+    assert set(r) == {"步骤", "全绿", "耗时秒"}
+    assert r["全绿"] is False
+    assert [s["步骤"] for s in r["步骤"]] == ["doctor", "reconcile"]
+    step = r["步骤"][-1]
+    assert step["状态"] == "FAIL"
+    assert "夹具加载失败" in step["摘要"]
+    assert "fixtures_heshenglu" in step["摘要"]
+    assert "tests/fixtures_heshenglu.py 不见了" in step["摘要"]   # 原始异常文本要在
+    assert step["产物"] is None
+    assert not (tmp_path / "造价成果书.xlsx").exists()
+
+
+def test_fixture_load_failure_stops_at_compare(monkeypatch, tmp_path):
+    """同一个坑的另一处调用点：第 5 步的夹具坏了，停在第 5 步（前四步保留）。"""
+    import tools.demo_week as demo
+
+    real = demo._load_fixture
+
+    def only_audit_boom(name):
+        if name == "fixtures_audit":
+            raise SyntaxError("fixtures_audit.py 第 60 行语法错")
+        return real(name)
+
+    monkeypatch.setattr(demo, "_load_fixture", only_audit_boom)
+    r = demo.run(str(tmp_path))
+
+    assert r["全绿"] is False
+    assert [s["步骤"] for s in r["步骤"]] == ["doctor", "reconcile", "explain", "report", "compare"]
+    step = r["步骤"][-1]
+    assert step["状态"] == "FAIL"
+    assert "fixtures_audit.py 第 60 行语法错" in step["摘要"]
+    assert (tmp_path / "造价成果书.xlsx").exists()      # 前四步的产物照常留着
+    assert not (tmp_path / "送审审定对比.xlsx").exists()
+
+
+def test_report_summary_says_so_when_full_recalc_gap_unknown(monkeypatch, tmp_path):
+    """评审 M1：引擎自算值取不到时，摘要要点明「无法计算全复算差额」，不许静默留空。
+
+    静默留空的后果是读者以为「没有差额」——这与 Important 1 是同一类病：
+    缺席的那个数被当成了 0。
+    """
+    import tools.demo_week as demo
+
+    monkeypatch.setattr(demo, "_measure_self_computed", lambda result: None)
+    r = demo.run(str(tmp_path))
+
+    assert r["全绿"] is True
+    summary = {s["步骤"]: s for s in r["步骤"]}["report"]["摘要"]
+    assert "无法计算全复算差额" in summary
+    assert "copied_from_source" not in summary        # 算不出来就不许装作算出来了
+
+
 def test_reconcile_summary_carries_both_gaps(tmp_path):
-    """对账摘要必须同时给「含覆盖差额」与「全复算差额」，只给一个等于藏了一半。"""
+    """对账摘要必须同时给「含覆盖差额」与「全复算差额」，只给一个等于藏了一半。
+
+    评审 Important 1：这两个数是**成对**的。
+    - 只报 0.00 → 把「引用源表 1 项」说成「引擎复算一致」（美化）；
+    - 只报 18,708.75 → 读者不知道该数是在 0.00 的覆盖口径下才出现的（刺眼但无上下文）。
+    两者 + 「引用源表」三者齐在才算过：删掉任何一个，这条测试就红。
+    """
     from tools.demo_week import run
     r = run(str(tmp_path))
     summary = {s["步骤"]: s for s in r["步骤"]}["reconcile"]["摘要"]
     assert "合计差额" in summary
     assert "全复算差额" in summary
-    assert "18,708.75" in summary          # 引擎自算措施费与源表的差，必须露出来
+    assert "合计差额 0.00" in summary, "表头的「合计差额 0.00」被删了（结论句里残留的 0.00 不算数）"
+    assert "0.00" in summary, "含覆盖口径的合计差额 0.00 被删了：只剩刺眼的大数，读者会以为没覆盖"
+    assert "18,708.75" in summary, "全复算差额被删了：0.00 会被误读成引擎复算一致"
+    assert "引用源表" in summary, "必须点明 0.00 是引用换来的，不是复算平的"

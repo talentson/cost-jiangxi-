@@ -263,9 +263,17 @@ def run(demo_dir: str) -> dict:
     ok("doctor", _doctor_summary(reading))
 
     # ---- 2/5 全复算对账 -----------------------------------------------
-    fixture = _load_fixture("fixtures_heshenglu")
-    project = fixture.HESHENGLU_PROJECT
-    target = getattr(fixture, "HESHENGLU_TARGET", None)
+    # 夹具加载也必须在 try 里：夹具丢了/语法错时异常不许逃出 run()，否则调用方
+    # 拿到的是堆栈而不是「坏在哪一步」——契约是无论如何都返回 dict。
+    try:
+        fixture = _load_fixture("fixtures_heshenglu")
+        project = fixture.HESHENGLU_PROJECT
+        target = getattr(fixture, "HESHENGLU_TARGET", None)
+    except Exception as exc:                                  # noqa: BLE001
+        return stop("reconcile", "夹具加载失败（fixtures_heshenglu）：%s: %s"
+                    % (type(exc).__name__, exc))
+    if not isinstance(project, dict) or not project.get("units"):
+        return stop("reconcile", "夹具 fixtures_heshenglu 里没有可对账的 HESHENGLU_PROJECT/units")
     try:
         result = reconcile(project, target)
     except Exception as exc:                                  # noqa: BLE001
@@ -304,12 +312,16 @@ def run(demo_dir: str) -> dict:
 
     measure_src = project.get("措施费覆盖")
     measure_self = _measure_self_computed(result)
-    caveat = ""
     if measure_src is not None and measure_self is not None:
         # 方向写清楚：引擎自算值比源表多出来的那部分，就是全复算差额
         caveat = ("；表-11 措施费 %s 标 copied_from_source（引擎自算 %s，比源表多 %s）" % (
             _money(measure_src), _money(measure_self),
             _money(round(float(measure_self) - float(measure_src), 2))))
+    else:
+        # 算不出来就明说：静默省略会让读者以为「没有差额」，比报错更坏
+        caveat = "；⚠ 无法计算全复算差额：%s" % (
+            "全复算明细里没有措施费行，引擎自算值取不到"
+            if measure_self is None else "项目未给「措施费覆盖」，本次不是覆盖口径")
     ok("report", "五表已出（表-04/08/09/11/13）：工程总造价 %s 元"
                  "（税前 %s + 税金 %s）%s" % (
                      _money(computed.get("费用合计")),
@@ -319,8 +331,8 @@ def run(demo_dir: str) -> dict:
        report_path)
 
     # ---- 5/5 送审审定对比 ---------------------------------------------
-    audit_fixture = _load_fixture("fixtures_audit")
     try:
+        audit_fixture = _load_fixture("fixtures_audit")
         compared = compare(list(audit_fixture.MIXED_SEND), list(audit_fixture.MIXED_AUDIT))
         compare_path = os.path.join(root, COMPARE_NAME)
         _write_compare_xlsx(compared, compare_path)

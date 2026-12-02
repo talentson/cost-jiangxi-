@@ -258,3 +258,103 @@ $ git commit -m "feat(demo): 一周演示一键跑通（doctor→对账→归因
 提交后复跑：`9 passed in 0.87s`；`git status --short` 对三个代码文件**无输出**（工作树干净）。
 纪律自查：未派生 subagent；未用 `git reset --hard` / `git checkout --` / `git clean` / `git add -A`；
 只改了 `app/main.py` 一个既有文件，且它是**纯新增**（0 删除）。
+
+---
+
+## 6. 评审 fix 第 1 轮（Important 1 / Important 2 / M1）
+
+评审裁定：判定 A、B 通过，无 Critical，2 条 Important。以下逐条对应修法，**每条都配了
+"能变红"的证明**——修完不加护栏，下一轮还会以另一种形状回来。
+
+### 6.1 Important 1：`0.00` 与 `18,708.75` 必须成对断言
+
+**病**：`test_reconcile_summary_carries_both_gaps` 只字面断言 `18,708.75`。
+把「合计差额 0.00」从摘要删掉，测试仍绿 → 演示退化成"只报刺眼的大数"
+（或反过来只报好看的 0.00），两种都是误导。
+
+**修**：该用例改为**三者齐在，缺一即红**：
+
+```python
+assert "合计差额 0.00" in summary, "表头的「合计差额 0.00」被删了（结论句里残留的 0.00 不算数）"
+assert "0.00" in summary
+assert "18,708.75" in summary
+assert "引用源表" in summary, "必须点明 0.00 是引用换来的，不是复算平的"
+```
+
+为什么多写一条 `"合计差额 0.00"`：`reconcile()` 的结论句里本来就有「含覆盖差额 0.00」，
+只断言裸 `"0.00"` 会被结论句兜住，表头那个数被删了也照样绿。变异验证（见 6.4）
+正好撞上这个情形，所以这条加强断言是必要的，不是画蛇添足。
+
+### 6.2 Important 2：`_load_fixture` 纳入对应步骤的 `try`
+
+**病**：两处 `_load_fixture(...)` 在 `try` 之外（`:266`、`:322`）。夹具被删/语法错时
+异常逃出 `run()`，调用方拿到堆栈而不是 `{"步骤": [...], "全绿": False}`，
+破坏"总返回 dict、坏在哪一步"的契约；页面上会变成 500 而不是一条 FAIL 记录。
+
+**修**：
+
+- `reconcile` 步骤：`_load_fixture("fixtures_heshenglu")` 与取 `HESHENGLU_PROJECT/TARGET`
+  一并进 `try`，失败记 `夹具加载失败（fixtures_heshenglu）：类型: 文本`；
+  另加空值守卫——夹具在但 `units` 空（被改坏）也记 FAIL，不是继续跑出空对账。
+- `compare` 步骤：`_load_fixture("fixtures_audit")` 移入原有 `try`。
+
+**新增两条测试**（两个调用点各一条，证明不是只修了一处）：
+
+| 用例 | 断言 |
+|---|---|
+| `test_fixture_load_failure_stops_at_reconcile` | `isinstance(r, dict)`、键集仍是三键、`全绿=False`、步骤只剩 `["doctor","reconcile"]`、摘要含「夹具加载失败」+「fixtures_heshenglu」+ 原始异常文本、`产物=None`、成果书未生成 |
+| `test_fixture_load_failure_stops_at_compare` | 停在第 5 步（前四步保留）、摘要带原始 `SyntaxError` 文本、`造价成果书.xlsx` 在而 `送审审定对比.xlsx` 不在 |
+
+### 6.3 M1：算不出全复算差额时不许静默
+
+**病**：`_measure_self_computed()` 返回 `None` 时 `caveat` 是空串，report 摘要那句
+「比源表多 18,708.75」无声消失——缺席的那个数会被读成 0。
+
+**修**：`measure_src`/`measure_self` 任一为 `None` 时，摘要显式写
+`；⚠ 无法计算全复算差额：全复算明细里没有措施费行，引擎自算值取不到`
+（另一种情形写「项目未给「措施费覆盖」，本次不是覆盖口径」）。
+
+**新增测试** `test_report_summary_says_so_when_full_recalc_gap_unknown`：
+monkeypatch 让 `_measure_self_computed` 返回 `None`，断言摘要含「无法计算全复算差额」
+且**不含** `copied_from_source`（算不出来就不许装作算出来了）。
+
+> 用例数说明：评审口径是 9 → 11（两条夹具用例）。实际做到 **9 → 12**，多出的一条是 M1 的护栏。
+> 理由：M1 与 Important 1 是同一类病（缺席被当成 0），不加断言下一轮会以别的形状回来。
+
+### 6.4 变异验证（证明断言真的会咬人）
+
+把 `_reconcile_summary` 改成"只报全复算差额"（即评审担心的退化形态），实跑：
+
+```
+$ ... -m pytest tests/test_demo_week.py -o addopts="" -q
+E       AssertionError: assert '合计差额' in '对账 7 项：全复算差额 18,708.75，工程造价层面差 20,392.54；
+        引用源表 1 项。含覆盖差额 0.00 是靠 1 项引用源表换来的，不能作为引擎复算一致的证据。…'
+tests\test_demo_week.py:281: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_demo_week.py::test_reconcile_summary_carries_both_gaps - As...
+1 failed, 11 passed in 1.02s
+```
+
+注意失败信息里结论句仍带 `0.00` —— 这正是 6.1 加强断言的由来。验证完立即还原，
+还原后复跑 `12 passed in 0.94s`。
+
+### 6.5 修完实测
+
+主链实跑（`run('out/演示')`）：五步全绿，**0.417 秒**，摘要与修复前逐字一致
+（合计差额 0.00 / 全复算差额 18,708.75 / 工程造价层面 20,392.54 / 引用源表 1 项 /
+10,263,884.88 / 850.00 / −570.00 / 可盖章=否），说明三条修复没有动任何数字。
+
+目标用例：**12 passed in 0.94s**。
+全量回归：见 6.6。
+
+### 6.6 全量回归（fix 后）
+
+```
+$ TEMP=D:/dsh/_pt TMP=D:/dsh/_pt PYTHONUTF8=1 ./.venv/Scripts/python.exe -m pytest tests -o addopts="" -q
+FAILED tests/test_a0_3_precheck_probes.py::test_negative_m2_result_is_successful_probe
+1 failed, 1140 passed, 3 skipped, 2 warnings in 573.82s (0:09:33)
+```
+
+- 1140 passed = fix 前 1137 + 本次新增 3 条护栏（9 → 12 用例）。
+- 唯一失败仍是既有 M2 `test_a0_3_precheck_probes`（解释器路径字符串 `\.\.venv`），与 Task 7 无关。
+- **没有一条原本绿的用例转红。**
