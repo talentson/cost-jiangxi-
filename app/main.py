@@ -533,6 +533,12 @@ button.ghost{background:#eef3fb;color:#2d6fd1}
   <div id="qOut" class="k" style="margin-top:8px"></div>
 </div>
 <div class="card">
+  <b>待询价材料填价</b> <span class="k">补价后价差自动可算；含税价 + 平均税率（一般材料 12.75）</span>
+  <div style="margin:8px 0"><button class="ghost" onclick="loadPending()">载入待询价清单</button>
+    <button onclick="savePrice()">保存补价</button> <span class="k" id="phint"></span></div>
+  <div id="pbox" style="max-height:320px;overflow:auto"></div>
+</div>
+<div class="card">
   <b>材料含税 / 除税换算</b> <span class="k">信息价发布的是含税价；一般计税用除税价，简易计税用含税价</span>
   <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;align-items:end">
     <label style="flex:1">含税价 <input id="mtP" type="number" step="0.01" value="1000"></label>
@@ -654,6 +660,46 @@ function otherItems(){
     if(base&&rate){ o.基数=base; o.费率=rate; } else { o.金额=amt; }
     return o;
   });
+}
+let PENDING=[];
+function loadPending(){
+  document.getElementById('phint').textContent='载入中…';
+  fetch('/api/cost/pending-materials?limit=200').then(r=>r.json()).then(d=>{
+    PENDING=d['明细']||[];
+    document.getElementById('phint').textContent=
+      '抽样 '+d['抽样子目']+' 子目，待询价 '+d['待询价材料种数']+' 种';
+    let h='<table><thead><tr><th>材料</th><th>单位</th><th class="num">涉及子目</th>'+
+          '<th class="num">定额基准价</th><th style="width:120px">含税价</th>'+
+          '<th style="width:100px">税率%</th><th>建议</th></tr></thead><tbody>';
+    PENDING.forEach((x,i)=>{
+      h+='<tr><td>'+x['材料']+'</td><td>'+x['单位']+'</td>'+
+         '<td class="num">'+x['涉及子目数']+'</td>'+
+         '<td class="num">'+f(x['定额基准价低'])+'</td>'+
+         '<td><input type="number" step="0.01" data-i="'+i+'" class="mp"></td>'+
+         '<td><input type="number" step="0.01" value="12.75" data-i="'+i+'" class="mt"></td>'+
+         '<td class="k">'+(x['建议']||'')+'</td></tr>';
+    });
+    h+='</tbody></table>';
+    document.getElementById('pbox').innerHTML=h;
+  }).catch(e=>document.getElementById('phint').textContent='载入失败：'+e);
+}
+function savePrice(){
+  const ps=[...document.querySelectorAll('input.mp')];
+  const ts=[...document.querySelectorAll('input.mt')];
+  const items=[];
+  ps.forEach((p,i)=>{
+    const v=+p.value;
+    if(!v) return;
+    const x=PENDING[+p.dataset.i];
+    items.push({材料:x['材料'],单位:x['单位'],含税价:v,
+                税率:+ts[i].value||12.75,来源:'界面录入'});
+  });
+  if(!items.length){ alert('先填含税价'); return; }
+  fetch('/api/cost/manual-price',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({材料:items})})
+   .then(r=>r.json()).then(d=>{
+     document.getElementById('phint').textContent='已保存 '+d['已录入']+' 条，累计 '+d['统计']['已补价材料']+' 条';
+   }).catch(e=>alert('保存失败：'+e));
 }
 function calcTax(){
   const p=+document.getElementById('mtP').value||0;
@@ -856,6 +902,32 @@ def api_other_kinds():
     """其他项目费可选类别与计税口径。"""
     mod = _load_tool("other_items.py", "other_items")
     return {"类别": list(mod.KINDS), "口径": mod.build([])["说明"]}
+
+
+@app.get("/api/cost/pending-materials")
+def api_pending_materials(limit: int = 200):
+    """待询价材料清单（按涉及子目数降序）。"""
+    mod = _load_tool("pending_materials.py", "pending_materials")
+    try:
+        r = mod.collect(limit)
+        return {"抽样子目": r["抽样子目"], "待询价材料种数": r["待询价材料种数"],
+                "明细": r["明细"][:200]}
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="取待询价清单失败：%s" % e) from e
+
+
+@app.post("/api/cost/manual-price")
+async def api_manual_price(payload: dict):
+    """录入人工补价（含税价 + 税率），价差计算将优先使用。"""
+    mod = _load_tool("manual_price.py", "manual_price")
+    items = payload.get("材料") or []
+    if not items:
+        raise HTTPException(status_code=400, detail="缺少材料列表")
+    try:
+        n = mod.upsert(items)
+        return {"状态": "OK", "已录入": n, "统计": mod.stats()}
+    except Exception as e:                                   # noqa: BLE001
+        raise HTTPException(status_code=400, detail="补价录入失败：%s" % e) from e
 
 
 @app.post("/api/cost/price-diff")
