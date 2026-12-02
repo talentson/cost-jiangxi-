@@ -273,3 +273,37 @@ prep L185（D 表）把 960 归到对照环境那一行，基线行改写 1004�
 ### 未处理（评审已记为 deferred）
 
 `test.ps1` 行号引用、`913 行`口径、`GPL-3.0` 的 follow-up owner —— 按评审指示本轮不动。
+
+---
+
+## 8 本轮提交与纪律记录
+
+| 项 | 值 |
+|---|---|
+| 首轮提交（Task 0 原始交付） | `a6a0ba3` `docs(prep): 开工前准备记录（环境/库/参考/口径）` —— 1 file, +404 |
+| **fix 第 1 轮提交** | **`7a41fd4`** `docs(prep): Task0 fix1——基线解释器改 ./.venv、测试数改 1004、Step3 逐条列名、补 task-0-report` —— **2 files, +492 / −82** |
+| 改动文件 | ① `docs/superpowers/plans/prep-2026-12-02.md`（修改，+217/−82）② `.superpowers/sdd/2026-12-02-一周可演示交付/task-0-report.md`（新建，本文件） |
+| 代码改动 | **零**（`git status --short app tools` 为空） |
+
+**两条必须交代的操作事实**：
+
+1. **提交用 pathspec 而不是 `git commit`（裸）**。本轮操作时，共享索引里已经有**并行 M2 agent 暂存的 22 个文件**
+   （`.superpowers/memory/*.md`、`.superpowers/sdd/.gitignore`、M2 的 brief/report/review-package、`progress.md` 等）。
+   若裸跑 `git commit`，会把别人的 WIP 卷进我的提交。因此用
+   `git commit -m "..." -- <两个具名文件>`，提交前后对「他人暂存清单」做了 `diff` 比对：**IDENTICAL，未动他人内容**。
+
+2. **`.superpowers/sdd/` 在本机被 `.superpowers/sdd/.gitignore`（内容 `*`，仅放行 `.gitignore` 与 2026-11-30-M2 目录）忽略**，
+   所以本文件是用 `git add -f` **单文件强加**的，**没有改那份 `.gitignore`**。
+   若评审希望本文件只留本地、不入库，一条命令即可回退：`git rm --cached ".superpowers/sdd/2026-12-02-一周可演示交付/task-0-report.md"`。
+
+**本轮核验记录（全部实跑）**：
+
+| 核验项 | 命令 | 结果 |
+|---|---|---|
+| 基线解释器版本 | `./.venv/Scripts/python.exe -c "import sys;print(sys.version)"` | 3.12.15 ✅ |
+| 基线 fastapi | `importlib.metadata.version("fastapi")` | 0.165.0 ✅ |
+| 基线 numpy | `importlib.metadata.version("numpy")` | 2.3.5 ✅ |
+| 其余 13 项版本 | 同上循环 | rapidfuzz 3.14.6 / rapidocr 1.2.3 / openpyxl 3.1.5 / pymupdf 1.28.2 / python-docx 1.2.0 / uvicorn 0.54.0 / starlette 1.10.0 / xlrd 2.0.2 / lxml 6.1.3 / pillow 12.3.0 / psutil 7.2.2 / cryptography 50.0.2 / onnxruntime 1.30.0 / pytest 9.2.0 —— 与 prep A0 表逐项一致 ✅ |
+| 测试收集数 | `pytest tests -o addopts="" -q --collect-only` | 1004 ✅ |
+| 口径清单条数 | 脚本统计 `### [A-E].` 段内 `| X\d` 行 | 39 条 = 32 已确认 + 7 TODO ✅ |
+| prep 表格结构 | 列数一致性检查 | 不一致行 0 ✅ |
