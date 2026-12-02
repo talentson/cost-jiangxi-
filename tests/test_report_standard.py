@@ -1,0 +1,228 @@
+# -*- coding: utf-8 -*-
+"""Task 5：造价成果书五表导出（先红后绿）。
+
+钉死的口径（brief 与 lead 裁定）：
+1. 五张表 sheet 名一字不改：``表-04分部分项`` / ``表-08清单汇总`` / ``表-09综合单价``
+   / ``表-11措施`` / ``表-13税金``。
+2. 每表**最后一列**名为 ``source``，取值只有 ``computed`` / ``copied_from_source``。
+3. 每表**最后一行**是合计，其 ``source`` 写 ``合计``——下游按 ``source`` 过滤数据行时
+   不会把合计当成某一项再加一遍。
+4. ``copied_from_source`` 必须原样活到报表里：报表不许把引用源表的值洗成 ``computed``。
+"""
+import pytest
+
+from tests.fixtures_report import DEMO_RESULT
+
+SHEETS = ("表-04分部分项", "表-08清单汇总", "表-09综合单价", "表-11措施", "表-13税金")
+ENUM = ("computed", "copied_from_source")
+
+
+def _wb(result=DEMO_RESULT, tmp_path=None):
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+    p = export_standard(result, str(tmp_path / "成果书.xlsx"))
+    return load_workbook(p)
+
+
+def _rows(ws):
+    """表头在**第 1 行**（brief 的断言取 ``ws[1]``），数据从第 2 行起，末行为合计。"""
+    header = [c.value for c in ws[1]]
+    rows = []
+    for r in ws.iter_rows(min_row=2, values_only=True):
+        rows.append(dict(zip(header, r)))
+    return header, rows
+
+
+def _num(v):
+    return float(v or 0)
+
+
+def test_export_standard_has_five_sheets(tmp_path):
+    from tools.engine.cost_report import export_standard
+    p = export_standard(DEMO_RESULT, str(tmp_path / "成果书.xlsx"))
+    from openpyxl import load_workbook
+    wb = load_workbook(p)
+    for name in ("表-04分部分项", "表-08清单汇总", "表-09综合单价", "表-11措施", "表-13税金"):
+        assert name in wb.sheetnames
+    assert "source" in [c.value for c in wb["表-11措施"][1]]
+    # 不多不少，且顺序固定：不留下 Workbook 默认空表
+    assert wb.sheetnames == list(SHEETS)
+    assert p.endswith(".xlsx")
+
+
+def test_source_is_last_column(tmp_path):
+    wb = _wb(tmp_path=tmp_path)
+    for name in SHEETS:
+        header, rows = _rows(wb[name])
+        assert header[-1] == "source", name
+        assert header.count("source") == 1, name
+        assert len(rows) >= 2, name                      # 至少一数据行 + 合计行
+
+
+def test_data_rows_source_enum_and_heji_row(tmp_path):
+    wb = _wb(tmp_path=tmp_path)
+    for name in SHEETS:
+        header, rows = _rows(wb[name])
+        data, total = rows[:-1], rows[-1]
+        for r in data:
+            assert r["source"] in ENUM, (name, r)
+        assert total["source"] == "合计", name
+        # 合计行不冒充某一项：首列写「合计」
+        assert str(total[header[0]]).strip() == "合计", name
+
+
+def test_table04_lists_items_with_amounts(tmp_path):
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-04分部分项"])
+    for col in ("清单编码", "清单名称", "单位", "工程量", "综合单价", "合价", "source"):
+        assert col in header, col
+    data, total = rows[:-1], rows[-1]
+    assert len(data) == 2
+    assert data[0]["清单编码"] == "010101003001"
+    assert data[0]["合价"] == pytest.approx(2238.00)
+    # 合价必须与工程量×综合单价 自洽（120 × 18.65 = 2238.00）
+    assert data[0]["工程量"] * data[0]["综合单价"] == pytest.approx(data[0]["合价"])
+    assert total["合价"] == pytest.approx(6840.00)
+
+
+def test_table09_one_row_per_item(tmp_path):
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-09综合单价"])
+    for col in ("清单编码", "清单名称", "单位", "工程量", "综合单价", "合价", "source"):
+        assert col in header, col
+    data = rows[:-1]
+    assert len(data) == len(DEMO_RESULT["清单明细"])      # 一行一个清单项，不展开人材机
+    assert [r["清单编码"] for r in data] == ["010101003001", "010501001001"]
+    assert rows[-1]["合价"] == pytest.approx(6840.00)
+
+
+def test_measure_copied_source_survives(tmp_path):
+    """报表不许把「引用源表」洗成「引擎算得」——这是本表存在的理由。"""
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-11措施"])
+    for col in ("项目名称", "单位", "合价", "source"):
+        assert col in header, col
+    data, total = rows[:-1], rows[-1]
+    by_name = {r["项目名称"]: r for r in data}
+    assert by_name["综合脚手架"]["source"] == "computed"
+    assert by_name["安全文明施工费"]["source"] == "copied_from_source"
+    assert by_name["安全文明施工费"]["合价"] == pytest.approx(3000.00)
+    assert total["合价"] == pytest.approx(4200.00)
+
+
+def test_table08_flags_source_dependency(tmp_path):
+    """汇总行只要混进一笔源表值，就不能标 computed。"""
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-08清单汇总"])
+    for col in ("分部分项", "措施项目", "其他项目", "规费", "税前工程造价",
+                "税金", "合计", "source"):
+        assert col in header, col
+    data, total = rows[:-1], rows[-1]
+    assert len(data) == 1                                # 无分专业时整册一行
+    r = data[0]
+    assert r["分部分项"] == pytest.approx(6840.00)
+    assert r["措施项目"] == pytest.approx(4200.00)
+    assert r["税前工程造价"] == pytest.approx(13540.00)
+    assert r["税金"] == pytest.approx(1218.60)
+    assert r["合计"] == pytest.approx(14758.60)
+    assert r["source"] == "copied_from_source"           # 措施费里有源表值 → 不许标 computed
+    assert total["合计"] == pytest.approx(14758.60)
+
+
+def test_table13_tax_fields(tmp_path):
+    wb = _wb(tmp_path=tmp_path)
+    header, rows = _rows(wb["表-13税金"])
+    for col in ("计税基数", "税率%", "税金", "合计", "source"):
+        assert col in header, col
+    data, total = rows[:-1], rows[-1]
+    assert len(data) == 1
+    r = data[0]
+    assert r["计税基数"] == pytest.approx(13540.00)
+    assert r["税率%"] == pytest.approx(9.0)
+    assert r["税金"] == pytest.approx(1218.60)
+    assert r["合计"] == pytest.approx(14758.60)
+    assert r["合计"] == pytest.approx(r["计税基数"] + r["税金"])   # 自洽，不手填
+    assert r["source"] == "computed"
+    assert "/" not in str(r["source"])                   # source 列只装两个取值
+    assert total["税金"] == pytest.approx(1218.60)
+
+
+def test_missing_source_defaults_to_computed(tmp_path):
+    """未标来源的行不许静默变成「引用源表」（那会凭空造出污染指控）。"""
+    result = {"清单明细": [{"清单编码": "A", "清单名称": "未标来源项", "单位": "m2",
+                          "工程量": 2.0, "综合单价": 5.0, "合价": 10.0}]}
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-04分部分项"])
+    assert rows[0]["source"] == "computed"
+    assert rows[-1]["合价"] == pytest.approx(10.00)
+
+
+def test_table08_foots_to_pretax(tmp_path):
+    """汇总表必须能加出税前工程造价——加不出来这张表就是假的。"""
+    wb = _wb(tmp_path=tmp_path)
+    _, rows = _rows(wb["表-08清单汇总"])
+    r = rows[0]
+    parts = (r["分部分项"] + r["材料价差"] + r["管理费与利润"] +
+             r["措施项目"] + r["其他项目"] + r["规费"] + r["未归属差额"])
+    assert parts == pytest.approx(r["税前工程造价"])
+    assert r["未归属差额"] == pytest.approx(0.0)
+    assert r["合计"] == pytest.approx(r["税前工程造价"] + r["税金"])
+
+
+def test_measures_cover_total_measures_residual(tmp_path):
+    """措施明细只给了单价措施时，总价措施（组织措施）不得从表-11 里消失。"""
+    result = {
+        "措施一明细": {"措施项目": [{"名称": "综合脚手架", "合价": 1000.00}]},
+        "措施二明细": {"措施二": [{"项": "垂直运输", "合价": 500.00}]},
+        "措施项目合计": 1800.00,                     # 多了 300.00 的组织措施
+    }
+    wb = _wb(result=result, tmp_path=tmp_path)
+    _, rows = _rows(wb["表-11措施"])
+    data, total = rows[:-1], rows[-1]
+    assert [r["项目名称"] for r in data] == ["综合脚手架", "垂直运输",
+                                            "总价措施费（组织措施，未展开明细）"]
+    assert data[-1]["合价"] == pytest.approx(300.00)
+    assert total["合价"] == pytest.approx(1800.00)
+
+
+def test_integrates_with_real_engine_result(tmp_path):
+    """真跑一遍 full_cost：五表出得来、`表-08` 能加平、合计等于引擎总造价。"""
+    from tools.engine import full_cost
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export_standard
+
+    project = {"专业": "建筑工程", "结构类型": "框架结构", "檐高": 45, "建筑面积": 8000,
+               "层高": 4.2,
+               "清单": [{"名称": "现浇混凝土矩形梁", "单位": "m3", "工程量": 120,
+                        "定额": "FJ17-5-17"}],
+               "混凝土": [{"构件": "梁", "体积": 120, "b": 0.3, "h": 0.6}],
+               "大型机械": [{"机型": "自升式塔式起重机", "台次": 1}]}
+    r = full_cost.build(project, {"计税": "一般计税", "税率": 9})
+    p = export_standard(r, str(tmp_path / "真引擎成果书.xlsx"))
+    wb = load_workbook(p)
+    assert wb.sheetnames == list(SHEETS)
+
+    _, rows = _rows(wb["表-08清单汇总"])
+    row = rows[0]
+    parts = (row["分部分项"] + row["材料价差"] + row["管理费与利润"] +
+             row["措施项目"] + row["其他项目"] + row["规费"] + row["未归属差额"])
+    assert parts == pytest.approx(row["税前工程造价"])
+    assert row["未归属差额"] == pytest.approx(0.0)
+    assert row["税前工程造价"] == pytest.approx(r["税前造价"])
+    assert row["合计"] == pytest.approx(r["工程总造价"])
+
+    _, mrows = _rows(wb["表-11措施"])
+    assert mrows[-1]["合价"] == pytest.approx(r["措施项目合计"])
+    _, trows = _rows(wb["表-13税金"])
+    assert trows[0]["税金"] == pytest.approx(r["税金"])
+    assert trows[0]["合计"] == pytest.approx(r["工程总造价"])
+
+
+def test_existing_export_still_works(tmp_path):
+    """回归护栏：新增 export_standard 不许动坏既有 export()。"""
+    from openpyxl import load_workbook
+    from tools.engine.cost_report import export
+    p = export({}, str(tmp_path / "旧报表.xlsx"))
+    wb = load_workbook(p)
+    assert wb.sheetnames == ["造价汇总"]
+    assert "source" not in [c.value for c in wb["造价汇总"][2]]

@@ -99,6 +99,358 @@ def export(result: dict, path: str) -> str:
     return path
 
 
+# ---------------------------------------------------------------------------
+# 造价成果书（江西标准五表，带 source 列）
+#
+# 与上面的 export() 是**两条并行**的出件路线：export() 给内部看（造价汇总/清单明细/
+# 材料价差），export_standard() 给人签字（表-04/08/09/11/13）。后者不改前者一个字节。
+#
+# 五表都多一列 source，取值只有 provenance 层的两个：computed / copied_from_source。
+# 这一列是本任务的全部意义：成果书里「金额对上了」必须能一眼看出是**引擎算的**还是
+# **抄源表的**。三条硬约定：
+#   1. source 是每表最后一列，列名就是 source；
+#   2. 每表最后一行是合计，其 source 写「合计」——下游按 source 过滤数据行时
+#      不会把同一笔钱再加一遍（与 provenance.summary() 排除汇总层级同一纪律）；
+#   3. 一行里只要混进一笔 copied_from_source，该行就不能标 computed（见 _std_merge）。
+# ---------------------------------------------------------------------------
+
+#: 五张表的 sheet 名（一字不改，测试与下游按名取表）
+STANDARD_SHEETS = ("表-04分部分项", "表-08清单汇总", "表-09综合单价",
+                   "表-11措施", "表-13税金")
+
+#: 合计行的 source 取值
+TOTAL_ROW = "合计"
+
+COMPUTED = "computed"
+COPIED = "copied_from_source"
+
+
+def _std_merge(sources) -> str:
+    """一行的 source：全是引擎算的才标 computed，混进一笔源表值就降级。"""
+    seen = [s for s in sources if s in (COMPUTED, COPIED)]
+    if not seen:
+        return COMPUTED
+    return COMPUTED if all(s == COMPUTED for s in seen) else COPIED
+
+
+def _std_amount(x, *keys) -> dict:
+    """取一个字段块的金额 + 来源。
+
+    支持两种写法，因为结果字典里两种都会出现：
+    - provenance.mark() 产出 ``{"金额", "source", "note", "depends_on_source"}``
+    - 自带字段的行 ``{"合价": ...}`` / ``{"税金": ..., "合计": ...}`` / 裸数值
+    取不到值时金额记 0.0（不抛错），但 source 仍按输入取，不因缺值改口径。
+    """
+    item = {"金额": 0.0, "source": COMPUTED, "note": "", "depends_on_source": False}
+    if isinstance(x, dict):
+        item["source"] = x.get("source") or COMPUTED
+        item["note"] = x.get("note") or ""
+        item["depends_on_source"] = bool(x.get("depends_on_source"))
+        for k in tuple(keys) + ("金额", "合价", "税金", "合计"):
+            if x.get(k) is not None:
+                item["金额"] = float(x[k])
+                break
+        return item
+    if x is None:
+        return item
+    item["金额"] = float(x)
+    return item
+
+
+def _std_bills(result: dict) -> list[dict]:
+    """清单项（表-04 / 表-09 共用）。一行一个清单项，不展开人材机明细。"""
+    raw = None
+    for key in ("清单明细", "分部分项明细", "分部分项"):
+        if isinstance(result.get(key), list):
+            raw = result[key]
+            break
+    rows = []
+    for i, x in enumerate(raw or [], 1):
+        x = x if isinstance(x, dict) else {"合价": x}
+        code = str(x.get("清单编码") or "").strip()
+        name = str(x.get("清单名称") or x.get("名称") or x.get("清单") or "").strip()
+        if not code and name[:1].isdigit():
+            head, _, tail = name.partition(" ")
+            if head.isdigit() and len(head) >= 9:
+                code, name = head, tail or ""
+        qty = x.get("工程量")
+        price = x.get("综合单价")
+        amount = x.get("合价")
+        if amount is None and qty is not None and price is not None:
+            amount = float(qty) * float(price)          # 合价与量价自洽，不手填
+        rows.append({
+            "序号": i, "清单编码": code, "清单名称": name,
+            "项目特征": x.get("项目特征") or "", "单位": x.get("单位") or "",
+            "工程量": "" if qty is None else float(qty),
+            "综合单价": "" if price is None else round(float(price), 2),
+            "合价": round(float(amount or 0), 2),
+            "source": x.get("source") or COMPUTED,
+        })
+    return rows
+
+
+def _std_measures(result: dict) -> list[dict]:
+    """措施项。优先读 ``措施项目``；否则从既有 ``措施一明细``/``措施二明细`` 取。"""
+    raw = result.get("措施项目")
+    if not isinstance(raw, list):
+        raw = []
+        for x in (result.get("措施一明细") or {}).get("措施项目") or []:
+            raw.append({"名称": x.get("名称"), "子目": x.get("子目"),
+                        "单位": x.get("单位"), "合价": x.get("合价"),
+                        "依据": x.get("依据"), "source": x.get("source")})
+        for x in (result.get("措施二明细") or {}).get("措施二") or []:
+            raw.append({"名称": x.get("项"), "单位": x.get("单位"),
+                        "合价": x.get("合价"), "依据": x.get("说明"),
+                        "source": x.get("source")})
+    rows = []
+    for i, x in enumerate(raw, 1):
+        x = x if isinstance(x, dict) else {"合价": x}
+        name = (x.get("名称") or x.get("项") or x.get("项目") or
+                x.get("子目") or "")
+        rate = x.get("费率%")
+        rows.append({
+            "序号": i, "项目名称": str(name),
+            "单位": x.get("单位") or "",
+            "工程量": "" if x.get("工程量") is None else float(x["工程量"]),
+            "计算基础": x.get("计算基础") or "",
+            "费率%": "" if rate is None else float(rate),
+            "合价": round(float(x.get("合价") or 0), 2),
+            "依据": x.get("依据") or x.get("说明") or "",
+            "source": x.get("source") or COMPUTED,
+        })
+    # 明细没覆盖到「总价措施（组织措施）」时补一行差额：full_cost 的
+    # 措施一/措施二明细只列单价措施，总价措施只给合计。宁可显式列一行
+    # 「未展开明细」，也不让表-11 的合计与措施项目合计对不上。
+    authoritative = result.get("措施项目合计")
+    if isinstance(result.get("措施项目"), list):
+        authoritative = None                       # 调用方已给全量措施项，以它为准
+    if authoritative is not None:
+        residual = round(float(authoritative) - sum(float(r["合价"]) for r in rows), 2)
+        if abs(residual) > 0.02:
+            rows.append({
+                "序号": len(rows) + 1, "项目名称": "总价措施费（组织措施，未展开明细）",
+                "单位": "项", "工程量": 1.0, "计算基础": "分部分项工程费",
+                "费率%": "", "合价": residual,
+                "依据": "措施项目合计 − 单价措施明细", "source": COMPUTED,
+            })
+    return rows
+
+
+def _std_tax_rows(result: dict) -> list[dict]:
+    """税金一行：计税基数 / 税率 / 税金 / 合计。合计由基数+税金推出，不手填。"""
+    tax = result.get("税金")
+    pre = _std_amount(result.get("税前造价") if result.get("税前造价") is not None
+                      else result.get("税前工程造价"))
+    if isinstance(tax, dict):
+        base = tax.get("计税基数")
+        base = pre["金额"] if base is None else float(base)
+        rate = tax.get("税率%")
+        if rate is None:
+            rate = tax.get("税率")
+        amount = tax.get("税金")
+        amount = tax.get("金额") if amount is None else amount
+        amount = 0.0 if amount is None else float(amount)
+        total = tax.get("合计")
+        total = base + amount if total is None else float(total)
+        return [{"序号": 1,
+                 "计税依据": tax.get("计税依据") or "税前工程造价",
+                 "计税基数": round(base, 2),
+                 "税率%": 0.0 if rate is None else float(rate),
+                 "税金": round(amount, 2),
+                 "合计": round(total, 2),
+                 "备注": tax.get("note") or "",
+                 "source": tax.get("source") or COMPUTED}]
+    if tax is None:
+        return []
+    rate = result.get("税率%")
+    if rate is None:
+        rate = result.get("税率")
+    amount = float(tax)
+    return [{"序号": 1, "计税依据": "税前工程造价",
+             "计税基数": round(pre["金额"], 2),
+             "税率%": 0.0 if rate is None else float(rate),
+             "税金": round(amount, 2), "合计": round(pre["金额"] + amount, 2),
+             "备注": "", "source": COMPUTED}]
+
+
+def _std_summary_rows(result: dict, bills: list[dict],
+                      measures: list[dict]) -> list[dict]:
+    """表-08 清单汇总：有分专业就一专业一行，否则整册一行。
+
+    分列口径（**必须能加出税前工程造价**，否则这张表就是假的）：
+
+        分部分项 + 材料价差 + 管理费与利润 + 措施项目 + 其他项目 + 规费
+        + 未归属差额 = 税前工程造价
+
+    ``管理费与利润`` 单列：full_cost 把管理费/利润放在顶层（清单合价里不含），
+    折进「分部分项」会让人误以为清单综合单价含管理费利润。``未归属差额`` 是本表
+    没建模的费用项的显式残差（正常为 0.00），不藏在任何一列里。
+    """
+    units = result.get("分专业")
+    if isinstance(units, list) and units:
+        rows = []
+        for i, p in enumerate(units, 1):
+            rows.append({
+                "序号": i,
+                "单位工程": p.get("单位工程") or p.get("专业") or "",
+                "清单项数": p.get("清单项数") or "",
+                "分部分项": round(float(p.get("分部分项") or 0), 2),
+                "材料价差": round(float(p.get("材料价差") or 0), 2),
+                "管理费与利润": round(float(p.get("管理费") or 0), 2) +
+                                round(float(p.get("利润") or 0), 2),
+                "措施项目": round(float(p.get("措施项目") or
+                                        p.get("措施项目合计") or
+                                        p.get("总价措施费") or p.get("措施费") or 0), 2),
+                "其他项目": round(float(p.get("其他项目") or 0), 2),
+                "规费": round(float(p.get("规费") or 0), 2),
+                "未归属差额": 0.0,
+                "税前工程造价": round(float(p.get("税前工程造价") or 0), 2),
+                "税金": round(float(_std_amount(p.get("税金"), "税金")["金额"]), 2),
+                "合计": round(float(p.get("合计") or p.get("工程总造价") or 0), 2),
+                "source": p.get("source") or COMPUTED,
+            })
+        return rows
+
+    fx = _std_amount(result.get("分部分项"))
+    fx_amount = fx["金额"] or round(sum(float(r["合价"]) for r in bills), 2)
+    diff = _std_amount(result.get("材料价差合计"), "材料价差合计")
+    fee_mp = round(float(_std_amount(result.get("管理费"))["金额"] +
+                         _std_amount(result.get("利润"))["金额"]), 2)
+    cs_authoritative = result.get("措施项目合计")
+    cs = round(sum(float(r["合价"]) for r in measures), 2)
+    if cs_authoritative is not None:
+        cs = round(float(cs_authoritative), 2)
+    other = _std_amount(result.get("其他项目"))
+    guifei = _std_amount(result.get("规费"))
+    pre = _std_amount(result.get("税前造价") if result.get("税前造价") is not None
+                      else result.get("税前工程造价"))
+    parts = round(fx_amount + diff["金额"] + fee_mp + cs + other["金额"] +
+                  guifei["金额"], 2)
+    pre_amount = pre["金额"] or parts
+    residual = round(pre_amount - parts, 2)          # 本表未建模的费用项，显式列残差
+    if abs(residual) <= 0.02:
+        residual = 0.0
+    tax = _std_amount(result.get("税金"), "税金")
+    tot = _std_amount(result.get("工程总造价"), "合计")
+    total_amount = tot["金额"] or round(pre_amount + tax["金额"], 2)
+    sources = ([r["source"] for r in bills] + [r["source"] for r in measures] +
+               [fx["source"], diff["source"], other["source"], guifei["source"],
+                pre["source"], tax["source"]])
+    return [{
+        "序号": 1,
+        "单位工程": result.get("工程名称") or "本工程",
+        "清单项数": len(bills),
+        "分部分项": round(fx_amount, 2),
+        "材料价差": round(diff["金额"], 2),
+        "管理费与利润": fee_mp,
+        "措施项目": cs,
+        "其他项目": round(other["金额"], 2),
+        "规费": round(guifei["金额"], 2),
+        "未归属差额": residual,
+        "税前工程造价": round(pre_amount, 2),
+        "税金": round(tax["金额"], 2),
+        "合计": round(total_amount, 2),
+        "source": _std_merge(sources),
+    }]
+
+
+_STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特征": 40,
+               "单位": 8, "工程量": 11, "综合单价": 13, "合价": 15, "source": 20,
+               "单位工程": 32, "清单项数": 10, "分部分项": 15, "材料价差": 14,
+               "管理费与利润": 16, "措施项目": 15, "未归属差额": 14,
+               "其他项目": 13, "规费": 13, "税前工程造价": 16, "税金": 14,
+               "合计": 16, "项目名称": 24, "计算基础": 20, "费率%": 9,
+               "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34}
+
+
+def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=()):
+    """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。"""
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    ws = wb.create_sheet(title)
+    ws.append(list(cols))
+    for r in rows:
+        ws.append([r.get(c, "") for c in cols])
+
+    total = {c: "" for c in cols}
+    total[cols[0]] = TOTAL_ROW
+    for c in amounts:
+        total[c] = round(sum(float(r.get(c) or 0) for r in rows), 2)
+    total["source"] = TOTAL_ROW
+    ws.append([total.get(c, "") for c in cols])
+
+    for c in ws[1]:
+        c.font = Font(name="宋体", size=9, bold=True)
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.fill = PatternFill("solid", fgColor="F2F2F2")
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+        for c in row:
+            c.font = Font(name="宋体", size=9, bold=row[0].row == ws.max_row)
+            c.alignment = Alignment(vertical="center", wrap_text=True)
+    for i, name in enumerate(cols, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = _STD_WIDTHS.get(name, 14)
+    ws.freeze_panes = "A2"
+    return ws
+
+
+def export_standard(result: dict, path: str) -> str:
+    """把结果写成**江西标准造价成果书**（表-04/08/09/11/13，每表带 source 列）。
+
+    输入 ``result`` 口径（与 ``full_cost.build()`` / ``reconcile()`` 产出兼容）::
+
+        result = {
+          "工程名称": str,
+          "清单明细":   [{"清单编码","清单名称","项目特征","单位","工程量",
+                          "综合单价","合价","source","note"}],
+          "措施项目":   [{"名称","单位","工程量","计算基础","费率%","合价",
+                          "依据","source","note"}],
+          "其他项目":   {"金额","source"} | 数值,
+          "规费":       {"金额","source"} | 数值,
+          "税前造价":   {"金额","source","depends_on_source"} | 数值,
+          "税金":       {"计税依据","计税基数","税率%","税金","合计","source","note"},
+          "工程总造价": {"金额","source"} | 数值,
+          "分专业":     [{"单位工程","分部分项","总价措施费",...}]（可选）
+        }
+
+    缺项不抛错：未给金额按 0.0 出、未给 ``source`` 按 ``computed`` 记（本函数不替调用方
+    猜「这是抄来的」——凭空造一笔污染指控和凭空洗白一样坏）。真正的来源必须由
+    ``provenance.mark()`` 在算的时候打上。
+
+    返回写出的路径（与原路径一致，便于链式调用）。
+    """
+    from openpyxl import Workbook
+
+    result = result if isinstance(result, dict) else {}
+    bills = _std_bills(result)
+    measures = _std_measures(result)
+    tax_rows = _std_tax_rows(result)
+    summary = _std_summary_rows(result, bills, measures)
+
+    bill_cols = ["序号", "清单编码", "清单名称", "项目特征", "单位", "工程量",
+                 "综合单价", "合价", "source"]
+    summary_cols = ["序号", "单位工程", "清单项数", "分部分项", "材料价差",
+                    "管理费与利润", "措施项目", "其他项目", "规费", "未归属差额",
+                    "税前工程造价", "税金", "合计", "source"]
+    unit_cols = ["序号", "清单编码", "清单名称", "单位", "工程量", "综合单价",
+                 "合价", "source"]
+    measure_cols = ["序号", "项目名称", "单位", "工程量", "计算基础", "费率%",
+                    "合价", "依据", "source"]
+    tax_cols = ["序号", "计税依据", "计税基数", "税率%", "税金", "合计", "备注", "source"]
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    _std_sheet(wb, STANDARD_SHEETS[0], bill_cols, bills, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[1], summary_cols, summary, amounts=("合计",))
+    _std_sheet(wb, STANDARD_SHEETS[2], unit_cols, bills, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[3], measure_cols, measures, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[4], tax_cols, tax_rows,
+               amounts=("计税基数", "税金", "合计"))
+
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    wb.save(path)
+    return path
+
+
 def main() -> int:
     import importlib.util
     here = os.path.dirname(os.path.abspath(__file__))
