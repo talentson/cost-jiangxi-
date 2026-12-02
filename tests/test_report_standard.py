@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Task 5：造价成果书五表导出（先红后绿）。
+"""Task 5：造价成果书导出（先红后绿；2026-12-03 补表-03/表-12，共七表）。
 
 钉死的口径（brief 与 lead 裁定）：
-1. 五张表 sheet 名一字不改：``表-04分部分项`` / ``表-08清单汇总`` / ``表-09综合单价``
-   / ``表-11措施`` / ``表-13税金``。
+1. 七张表 sheet 名一字不改（顺序即江西标准顺序）：``表-03单项工程汇总`` /
+   ``表-04分部分项`` / ``表-08清单汇总`` / ``表-09综合单价`` / ``表-11措施`` /
+   ``表-12规费税金`` / ``表-13税金``。
 2. 每表**最后一列**名为 ``source``，取值只有 ``computed`` / ``copied_from_source``。
 3. 每表**最后一行**是合计，其 ``source`` 写 ``合计``——下游按 ``source`` 过滤数据行时
    不会把合计当成某一项再加一遍。
@@ -13,7 +14,8 @@ import pytest
 
 from tests.fixtures_report import DEMO_RESULT
 
-SHEETS = ("表-04分部分项", "表-08清单汇总", "表-09综合单价", "表-11措施", "表-13税金")
+SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-08清单汇总", "表-09综合单价",
+          "表-11措施", "表-12规费税金", "表-13税金")
 ENUM = ("computed", "copied_from_source")
 
 
@@ -37,12 +39,13 @@ def _num(v):
     return float(v or 0)
 
 
-def test_export_standard_has_five_sheets(tmp_path):
+def test_export_standard_has_all_standard_sheets(tmp_path):
     from tools.engine.cost_report import export_standard
     p = export_standard(DEMO_RESULT, str(tmp_path / "成果书.xlsx"))
     from openpyxl import load_workbook
     wb = load_workbook(p)
-    for name in ("表-04分部分项", "表-08清单汇总", "表-09综合单价", "表-11措施", "表-13税金"):
+    for name in ("表-03单项工程汇总", "表-04分部分项", "表-08清单汇总",
+                 "表-09综合单价", "表-11措施", "表-12规费税金", "表-13税金"):
         assert name in wb.sheetnames
     assert "source" in [c.value for c in wb["表-11措施"][1]]
     # 不多不少，且顺序固定：不留下 Workbook 默认空表
@@ -59,16 +62,28 @@ def test_source_is_last_column(tmp_path):
         assert len(rows) >= 2, name                      # 至少一数据行 + 合计行
 
 
+def _is_note_row(r, header):
+    """表脚注行：首列写「注」，``source`` 留空（不是数据行，也不是合计行）。"""
+    return (str(r.get(header[0]) or "").strip() == "注"
+            and str(r.get("source") or "").strip() == "")
+
+
 def test_data_rows_source_enum_and_heji_row(tmp_path):
     wb = _wb(tmp_path=tmp_path)
     for name in SHEETS:
         header, rows = _rows(wb[name])
-        data, total = rows[:-1], rows[-1]
+        total = [r for r in rows if r.get("source") == "合计"]
+        assert len(total) == 1, name
+        total = total[0]
+        data = [r for r in rows if r.get("source") in ENUM]
         for r in data:
             assert r["source"] in ENUM, (name, r)
         assert total["source"] == "合计", name
         # 合计行不冒充某一项：首列写「合计」
         assert str(total[header[0]]).strip() == "合计", name
+        # 除数据行/合计行外只允许表脚注行（表-03/表-12 各带一句口径说明）
+        for r in rows:
+            assert r is total or r in data or _is_note_row(r, header), (name, r)
 
 
 def test_table04_lists_items_with_amounts(tmp_path):
@@ -574,11 +589,19 @@ def test_third_source_value_is_visible_in_row_and_footnote(tmp_path):
 
 
 def test_no_footnote_when_all_sources_are_enum(tmp_path):
-    """只有两个合法取值时表脚不许出现：正常成果书一行都不许多。"""
+    """只有两个合法取值时不许出现**来源核验表脚**（表-03/12 自带的口径表脚不算）。
+
+    口径表脚（与表-08/表-13 的关系）首列写「注」、``source`` 留空，且不提
+    「非 computed/copied_from_source 的取值」；来源核验表脚则必须点名第三个取值。
+    """
     wb = _wb(tmp_path=tmp_path)
     for name in SHEETS:
-        _, rows = _rows(wb[name])
-        assert rows[-1]["source"] == "合计", name
+        header, rows = _rows(wb[name])
+        assert [r for r in rows if r.get("source") == "合计"], name
+        for r in rows:
+            if _is_note_row(r, header):
+                text = " ".join(str(v) for v in r.values() if v not in (None, ""))
+                assert "非 computed/copied_from_source" not in text, (name, text)
 
 
 def test_cost_report_imports_source_enum_from_provenance():
