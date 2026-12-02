@@ -327,3 +327,34 @@ def test_project_level_gap_decomposes_without_residue():
     tax_gap = by["税金"]["差额"]
     assert measure_gap + tax_gap == pytest.approx(r["全复算工程造价差额"], abs=TOL)
     assert round(measure_gap * 0.09, 2) == pytest.approx(tax_gap, abs=TOL)
+
+
+def test_measure_fee_base_is_labor_cost():
+    """「取费基数不同」这条归因的证据前提：措施费确实是「基数 × 费率」算出来的。
+
+    分专业实测（2017 口径）：措施费 = 人工费 × 专业费率，三个专业分毫不差::
+
+        市政建筑  700,000.00 × 16.50% = 115,500.00
+        建筑      100,000.00 × 17.63% =  17,630.00
+        市政安装   12,000.00 × 11.67% =   1,400.40
+        合计                          134,530.40   ✓ 等于全复算措施费
+
+    这条把「取费基数不同」从「按项名猜」变成「有算式支撑」：措施费随基数和费率走，
+    而源表 115,821.65 比它低 18,708.75（16.15%），所以差异只可能落在基数或费率口径上。
+    注意**不能**再往下断言是基数还是费率——五值枚举把这二者并进「取费基数不同」，
+    而源表没给分专业措施费，分不出落在哪个专业。那一步是待核，不是结论。
+    """
+    from tools.engine import fee_engine
+
+    rates = {"市政建筑": 0.165, "建筑": 0.1763, "市政安装": 0.1167}
+    total = 0.0
+    for unit, (name, rate) in zip(HESHENGLU_PROJECT["units"], rates.items()):
+        out = fee_engine.compute_multi(
+            [unit], tax_mode="一般计税", region="在市区",
+            tax_rate_override=9.0, standard="2017", bill_includes_manage=True)
+        measure = out["provenance"]["措施费"]["金额"]
+        assert measure == pytest.approx(unit["人工费"] * rate, abs=TOL), name
+        total += measure
+
+    assert total == pytest.approx(134530.40, abs=TOL)       # = 引擎全复算措施费
+    assert total - 115821.65 == pytest.approx(18708.75, abs=TOL)
