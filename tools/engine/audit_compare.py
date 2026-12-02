@@ -7,37 +7,54 @@
 口径（写死在这里，不随调用方变）
 --------------------------------
 1. ``审减额 = 送审金额 - 审定金额``，**一律带符号**：正数=审减（少给钱），
-   负数=审增（多给钱）。本模块内不出现 ``abs()``——审计要看方向，
+   负数=审增（多给钱）。**字段值与合计都不取绝对值**——审计要看方向，
    取绝对值会把审增伪装成审减，把「该追的钱」写成「省下的钱」。
+   唯一按「量级」处理的是 TOP 排序键（见 :func:`_rank_key`），它只决定名次，
+   不碰字段值。
 2. ``审减率% = 审减额 / 送审金额 × 100``；送审金额为 0 时返回 ``None``，
    不返回 0 也不返回 100：0 元基数上的比率没有意义，写死一个数就会被误读
    （「0」读成没减，「100」读成减到底）。
 3. 缺项：送审有、审定无 → 审定记 0、原因「审定未列此项」；审定有、送审无 →
    送审记 0、审减额取负（加钱）、原因「送审漏项」。
-4. 金额为 ``None`` / 空串 / 不可解析 → 不猜 0，审减额记 ``None``、原因「金额缺失」，
-   且该行不进任何一个合计（合计是给审计盖章用的数，不能掺估计值）。
-5. 原因取值见 :data:`REASONS`，永不为空。同金额不成的行记「金额未变」，
+4. 金额为 ``None`` / 空串 / 不可解析 → 不猜 0，审减额记 ``None``、原因「金额缺失」。
+5. 三个合计（送审/审定/审减）**同口径**：只收「审减额算得出」的行，所以恒等式
+   ``审减合计 == 送审合计 - 审定合计`` 永远成立。算不出的行被排除后**不许悄悄低报**：
+   ``未计入合计行数`` / ``未计入金额`` 把它们交代清楚，``可盖章`` 直接给出结论。
+6. 原因取值见 :data:`REASONS`，永不为空。金额未变的行记「金额未变」，
    与「调整过但恰好抵平」区分开。
-6. 同一编码重复出现 → 金额相加（丢行等于丢钱）；只要其中一行为 ``None``，
+7. 同一编码重复出现 → 金额相加（丢行等于丢钱）；只要其中一行为 ``None``，
    该编码合计记为未知。
-7. 编码为空的行不丢弃：编码记 ``None``、原因「编码缺失」，金额照算并在缺项统计里计一次。
+8. 编码为空的行不丢弃：编码记 ``None``、原因「编码缺失」，金额照算并在缺项统计里计一次。
 
 返回结构::
 
     {"明细": [{"编码","名称","送审金额","审定金额","审减额","审减率%","原因"}],
-     "审减合计": float, "送审合计": float, "审定合计": float,
-     "TOP": [按审减额降序前 10 条（金额未知的行不进榜）],
+     "审减合计": float,          # 带符号净额：正=净省钱，负=净加钱
+     "送审合计": float, "审定合计": float,
+     "审增合计": float,          # 负值之和，与「审减额」同号约定（负数=加钱）
+     "审增行数": int,
+     "未计入合计行数": int,      # 审减额算不出来的行数（金额缺失/不可解析）
+     "未计入金额": {"送审": float, "审定": float},   # 被排除的已知金额，防止低报无告警
+     "可盖章": bool,             # 未计入合计行数 == 0 才 True
+     "TOP": [按审减额量级降序前 10 条，0 值与金额未知的行不进榜],
+     "TOP候选行数": int, "TOP已截断": bool,
      "缺项统计": {"送审有审定无": int, "审定有送审无": int}}
+
+``审增合计`` 为什么是负数：与 :data:`审减额` 同一套符号约定，直接相加才有意义
+（``审减合计 = 纯审减额之和 + 审增合计``）。要看「审增多少」取 ``-审增合计``。
 """
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-__all__ = ["compare", "REASONS", "MISSING_CODE_PREFIX"]
+__all__ = ["compare", "REASONS", "MISSING_CODE_PREFIX", "TOP_LIMIT"]
 
 #: 金额按分收口，避免 float 尾差在 TOP 榜上抖序
 _CENT = Decimal("0.01")
 _RATE_PLACE = Decimal("0.0001")
+
+#: TOP 榜默认取前 10 条
+TOP_LIMIT = 10
 
 #: 「原因」的全部取值；四种主口径 + 两种数据缺陷/无变化
 REASONS = ("金额调整", "金额未变", "审定未列此项", "送审漏项", "金额缺失", "编码缺失")
@@ -127,10 +144,21 @@ def _sorted_keys(keys):
     return sorted(keys, key=lambda k: (str(k).startswith(MISSING_CODE_PREFIX), str(k)))
 
 
+def _rank_key(row):
+    """TOP 排序键：按审减额的**量级**降序（审减 800 与审增 -900 都该上榜）。
+
+    只决定名次，不改字段符号——返回的 ``审减额`` 依旧带符号。
+    同量级时送审金额大的在前，再按编码定序，保证同输入同输出。
+    """
+    diff = row["审减额"]
+    magnitude = diff if diff >= 0 else -diff
+    return (-magnitude, -(row["送审金额"] or 0.0), str(row["编码"] or ""))
+
+
 def compare(send: list, audit: list, key: str = "清单编码") -> dict:
     """逐清单比对送审版与审定版，算出审减额/审减率并给出 TOP 榜。
 
-    :param send: 送审清单，行是 dict，至少含 ``key``；金额读 ``AMOUNT_FIELDS`` 里第一个有值的字段
+    :param send: 送审清单，行是 dict，至少含 ``key``；金额读 ``_AMOUNT_FIELDS`` 里第一个有值的字段
     :param audit: 审定清单，结构同上
     :param key: 关联键，默认「清单编码」
     :return: 见模块文档的返回结构
@@ -139,7 +167,10 @@ def compare(send: list, audit: list, key: str = "清单编码") -> dict:
     everything = set(send_map) | set(audit_map)
 
     rows = []
-    send_total = audit_total = diff_total = Decimal(0)
+    send_total = audit_total = diff_total = increase_total = Decimal(0)
+    excluded_rows = 0
+    excluded_send = excluded_audit = Decimal(0)
+    increase_rows = 0
     for inner in _sorted_keys(everything):
         send_entry, audit_entry = send_map.get(inner), audit_map.get(inner)
         in_send, in_audit = send_entry is not None, audit_entry is not None
@@ -177,24 +208,40 @@ def compare(send: list, audit: list, key: str = "清单编码") -> dict:
             "原因": reason,
         })
 
-        # 三个合计同口径：只有「审减额算得出来」的行才进合计。
-        # 金额缺失的行若只把已知的那一侧计进来，会出现「审减合计 ≠ 送审合计 − 审定合计」
-        # 的暗账；审计要的是能对账的数，算不出的那几行在明细里以「金额缺失」标出来手工补。
-        if diff is not None:
+        # 三个合计同口径：只收「审减额算得出来」的行，恒等式才成立。
+        # 算不出的行不许安静地消失——落到「未计入」三个字段里，盖章前一眼能看见。
+        if diff is None:
+            excluded_rows += 1
+            if send_amount is not None:
+                excluded_send += send_amount
+            if audit_amount is not None:
+                excluded_audit += audit_amount
+        else:
             send_total += send_amount
             audit_total += audit_amount
             diff_total += diff
+            if diff < 0:
+                increase_rows += 1
+                increase_total += diff
 
-    # TOP：审减额降序（负号保留），金额未知的行无法排序，不进榜；同额时送审额大的在前
-    ranked = [row for row in rows if row["审减额"] is not None]
-    ranked.sort(key=lambda r: (-r["审减额"], -(r["送审金额"] or 0.0), str(r["编码"] or "")))
+    # TOP：0 值与金额未知的行不进榜（榜上全是「没动的清单」等于没有线索），
+    # 审增行按量级参与排名（负号保留，方向由字段自己说）
+    candidates = [row for row in rows if row["审减额"] is not None and row["审减额"] != 0]
+    candidates.sort(key=_rank_key)
 
     return {
         "明细": rows,
         "审减合计": _money(diff_total),
         "送审合计": _money(send_total),
         "审定合计": _money(audit_total),
-        "TOP": ranked[:10],
+        "审增合计": _money(increase_total),
+        "审增行数": increase_rows,
+        "未计入合计行数": excluded_rows,
+        "未计入金额": {"送审": _money(excluded_send), "审定": _money(excluded_audit)},
+        "可盖章": excluded_rows == 0,
+        "TOP": candidates[:TOP_LIMIT],
+        "TOP候选行数": len(candidates),
+        "TOP已截断": len(candidates) > TOP_LIMIT,
         "缺项统计": {
             "送审有审定无": sum(1 for k in send_map if k not in audit_map),
             "审定有送审无": sum(1 for k in audit_map if k not in send_map),
