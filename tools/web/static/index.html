@@ -159,7 +159,7 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
       <div class="card"><h2>子目 / 换算 / 人材机</h2><div id="detail" class="small">← 点左侧清单</div></div>
       <div class="card"><h2>费用汇总（右）</h2><div id="summary" class="small">计算中…</div>
         <div id="versions" class="small"></div></div>
-      <div class="card" style="grid-column:2 / span 2"><h2>P6.3 编辑（写库，留痕 operation_log）</h2>
+      <div class="card" style="grid-column:2 / span 2"><h2>P6.3 编辑（旧工程库编辑，不是 v1 编制台；写库，留痕 operation_log）</h2>
         <div class="row">
           <input type="text" id="e-code" placeholder="清单编码" style="width:170px">
           <input type="text" id="e-comps" placeholder="组价 定额:含量|定额:含量" style="width:280px">
@@ -1126,7 +1126,7 @@ async function loadProjects(){
   if(!DIR || !known) DIR = PROJ_ROWS.length ? PROJ_ROWS[0].dir : r.default;
   renderProjects();
   if(!PROJ_ROWS.length){
-    $("#b-proj").textContent = "没有工程：用「引导 → 新建项目」或 CLI init 建一个";
+    $("#b-proj").textContent = "没有工程：要编制请到编制页导入表-08/表-09。用「引导 → 新建项目」或 CLI init 建一个";
   }
   localStorage.setItem("jxjia_dir", DIR || "");
   $("#proj-sel").onchange = async ()=>{
@@ -1167,7 +1167,7 @@ async function loadProject(){
 }
 function renderItems(){
   if(!ITEMS.length){
-    $("#items").innerHTML = `<div class="empty">这个工程还没有清单。<br>用 CLI 导入：<span class="mono">import-csv</span> / <span class="mono">import-boq-xlsx</span>；<br>或从「引导」里打开示例工程看结构。页面不代填清单与组价。</div>`;
+    $("#items").innerHTML = `<div class="empty">这个工程还没有清单。<br>要编制请到编制页导入表-08/表-09。<br>用 CLI 导入：<span class="mono">import-csv</span> / <span class="mono">import-boq-xlsx</span>；<br>或从「引导」里打开示例工程看结构。页面不代填清单与组价。</div>`;
     return;
   }
   $("#items").innerHTML = ITEMS.map(it=>`
@@ -1177,7 +1177,7 @@ function renderItems(){
       <div class="m">${it.unit} · ${it.qty} · ${it.subs.length
         ? `<span class="tag ok">已组价·有源</span> ${it.subs.length} 子目`
         : `<span class="tag q">未组价·缺源</span>`}${it.import_status && it.import_status!=="OK" ? ` · <span class="tag q">${it.import_status}</span>`:""}${it.ref_price?` · 参考单价 ${fmt(it.ref_price)}`:""}
-        <button class="gh item-quota" data-code="${it.code}" title="W2 编制闭环入口（骨架，尚未接入：不写库）">挂定额…</button></div>
+        <button class="gh item-quota" data-code="${it.code}" title="旧工程库编辑，不是 v1 编制台（骨架，尚未接入：不写库）">挂定额…</button></div>
     </div>`).join("");
   document.querySelectorAll("#items .item").forEach(el=>el.onclick=()=>selectItem(el.dataset.code));
   document.querySelectorAll("#items .item-quota").forEach(el=>el.onclick=(ev)=>{
@@ -1248,7 +1248,7 @@ async function qeRefresh(){
     <div class="row" style="margin-top:6px">${ro?"":`<button class="act" id="qe-save">保存含量</button>`}
       <span class="small" id="qe-msg"></span></div>
 
-    <div class="small" style="margin-top:10px"><b>② 挂定额</b>（检索定额库 → 选一条 → 填含量 → 挂上；替换本条清单的全部子目）</div>
+    <div class="small" style="margin-top:10px"><b>② 挂定额</b>（旧工程库编辑，不是 v1 编制台；检索定额库 → 选一条 → 填含量 → 挂上；替换本条清单的全部子目）</div>
     <div class="row" style="margin-top:4px">
       <input type="text" id="qe-q" placeholder="定额编号或名称关键字，如 9-14 / 防水" style="width:240px" ${ro?"disabled":""}>
       <button class="gh" id="qe-search" ${ro?"disabled":""}>检索</button>
