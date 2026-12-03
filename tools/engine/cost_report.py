@@ -2039,9 +2039,12 @@ def _std_cover(wb, result: dict):
     for i, width in enumerate((18, 22, 22, 22, 22, 18), start=1):
         ws.column_dimensions[chr(ord("A") + i - 1)].width = width
 
-    name = str(result.get("工程名称") or result.get("项目名称") or "").strip() or "未提供"
-    builder = str(result.get("建设单位") or result.get("发包人") or "").strip() or "未提供"
-    compiler = str(result.get("编制单位") or result.get("咨询单位") or "").strip() or "未提供"
+    # 取不到不写「未提供」——封面是客户逐字核对的地方，"未提供"三个字会让人以为漏填。
+    # 用下划线占位（纸质件可直接手写补），并在表脚统一说明。
+    BLANK = "＿＿＿＿＿＿＿＿＿＿"
+    name = str(result.get("工程名称") or result.get("项目名称") or "").strip() or BLANK
+    builder = str(result.get("建设单位") or result.get("发包人") or "").strip() or BLANK
+    compiler = str(result.get("编制单位") or result.get("咨询单位") or "").strip() or BLANK
     day = str(result.get("编制日期") or "").strip() or date.today().strftime("%Y年%m月%d日")
     grand = _std_project_grand(result)
     money = _money_text(grand) if grand is not None else NO_AMOUNT

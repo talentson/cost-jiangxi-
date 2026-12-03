@@ -108,3 +108,31 @@ def test_manifest_contract_has_v1_and_quota_db(tmp_path, monkeypatch):
     assert doc["v1"]["entry"] == "tools/web/v1_workbench.py"
     assert doc["v1"]["model"] == "tools/model/project.py"
     assert doc["v1"]["sample"] == "out/samples/v1_import_sample.xls"
+
+
+def test_files_include_pricing_cli_root_module():
+    # export_pack.py（产品路径）import tools.pricing_cli；该模块在 tools 根，不在 PKG_DIRS
+    dsts = {dst.replace("\\", "/") for _src, dst in make_release.FILES}
+    assert "tools/pricing_cli.py" in dsts
+
+
+def test_oneoff_chain_rebar_not_packaged(tmp_path):
+    # chain_rebar.py：硬编码 D:\dsh\计价软件、模块级连真实 project.db、
+    # 依赖已删除的 info_price.InfoPrice（仅存于 _bak_ 备份）——一次性取证脚本，非产品路径
+    make_release.copy_pkg_dir("tools\\reports", str(tmp_path))
+    reports = tmp_path / "tools" / "reports"
+    assert not (reports / "chain_rebar.py").exists()
+    assert (reports / "export_pack.py").exists()
+
+
+def test_files_include_2004_fee_program_csv():
+    # v1 jx-2013-2004 组价硬依赖 fee_program.FEE_CSV_2004；缺件时 /price 返回 422
+    dsts = {dst.replace("\\", "/") for _src, dst in make_release.FILES}
+    assert "out/取费程序_江西2004.csv" in dsts
+
+
+def test_files_include_total_gate_for_cli_fee():
+    # cli.py fee 用 importlib 按路径加载 tools/qa/total_gate.py；qa 目录不入包，
+    # 缺件时 quota 模式 FileNotFoundError，fee_result 无 2013 行
+    dsts = {dst.replace("\\", "/") for _src, dst in make_release.FILES}
+    assert "tools/qa/total_gate.py" in dsts

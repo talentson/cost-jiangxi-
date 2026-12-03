@@ -242,14 +242,17 @@ def test_cover_follows_result_not_hardcoded(tmp_path):
 
 
 def test_cover_placeholders_when_missing(tmp_path):
-    """取不到就写「未提供」，金额写占位符——不许编一个名字或一个零。"""
+    """取不到就留下划线占位（纸质件可直接手写补），金额写占位符——不许编名字或写零。"""
     from tools.engine.cost_report import NO_AMOUNT
     text = _text(_wb({"计税方式": "一般计税"}, tmp_path, name="空.xlsx")[COVER])
-    assert "项目名称：未提供" in text
-    assert "建设单位：未提供" in text
-    assert "编制单位：未提供" in text
+    UNDERSCORE = "＿＿＿＿＿＿＿＿＿＿"
+    assert "项目名称：" + UNDERSCORE in text
+    assert "建设单位：" + UNDERSCORE in text
+    assert "编制单位：" + UNDERSCORE in text
     assert NO_AMOUNT in text
     assert "大写：未提供" in text
+    # 反证：取不到时不得出现「未提供」三个字冒充填写内容
+    assert "项目名称：未提供" not in text
 
 
 def test_cover_reads_unit_name_from_result(tmp_path):
