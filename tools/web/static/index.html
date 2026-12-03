@@ -19,9 +19,12 @@ label#proj-noise-lab.on{background:#fdf3e3;border-color:#f0d3a8;color:var(--warn
 .badge.ok{border-color:#b7e1c6;background:#e9f7ef;color:var(--ok)}
 .badge.warn{border-color:#f0d3a8;background:#fdf3e3;color:var(--warn)}
 .badge.bad{border-color:#f2c2bd;background:#fdeeed;color:var(--bad)}
-nav{display:flex;gap:4px;padding:8px 16px 0;background:var(--card);border-bottom:1px solid var(--line)}
+nav{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px;padding:8px 16px 0;background:var(--card);border-bottom:1px solid var(--line)}
 nav button{border:1px solid var(--line);border-bottom:none;background:#eef2f8;color:var(--ink2);padding:6px 14px;border-radius:6px 6px 0 0;cursor:pointer;font-size:13px}
 nav button.on{background:var(--bg);color:var(--ink);font-weight:600}
+nav details.nav-group{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px}
+nav details.nav-group > summary{cursor:pointer;font-size:12px;color:var(--ink2);padding:6px 10px;border:1px dashed var(--line);border-radius:6px 6px 0 0;background:#f7f8fb;user-select:none}
+nav .nav-group-tabs{display:flex;flex-wrap:wrap;gap:4px}
 main{padding:12px 16px}
 .pane{display:none}.pane.on{display:block}
 .tbl{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}
@@ -110,23 +113,33 @@ tr.v1-unpriced td.mono{color:var(--warn);font-weight:600}
 </header>
 <nav>
   <button class="on" data-tab="v1">编制</button>
-  <button data-tab="proj">旧工程库 / 预览</button>
-  <button data-tab="quota">定额换算（点选）</button>
-  <button data-tab="mat">材料价</button>
-  <button data-tab="rep">报表产物</button>
-  <button data-tab="health">健康</button>
-  <button data-tab="unit24">2024 单位（待核实）</button>
-  <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
-  <button data-tab="iprice">信息价库（只读）</button>
-  <button data-tab="modts">台班参考价</button>
-  <button data-tab="modregs">规范条文</button>
-  <button data-tab="modinfo">材料信息价</button>
-  <button data-tab="modindlib">造价指标库</button>
-  <button data-tab="modquota">定额库推荐</button>
-  <button data-tab="modmeasure">措施项目</button>
-  <button data-tab="modres">人材机汇总</button>
-  <button data-tab="modind">造价指标</button>
-  <button data-tab="modq">数据质量</button>
+  <details class="nav-group">
+    <summary>旧工程库 / 预览</summary>
+    <div class="nav-group-tabs">
+      <button data-tab="proj">旧工程库 / 预览</button>
+      <button data-tab="quota">定额换算（点选）</button>
+      <button data-tab="mat">材料价</button>
+      <button data-tab="rep">报表产物</button>
+      <button data-tab="health">健康</button>
+      <button data-tab="unit24">2024 单位（待核实）</button>
+      <button data-tab="defects">旧工程口径事项（预览，不是编制主路径）</button>
+      <button data-tab="iprice">信息价库（只读）</button>
+    </div>
+  </details>
+  <details class="nav-group">
+    <summary>参考资料 / 模块</summary>
+    <div class="nav-group-tabs">
+      <button data-tab="modts">台班参考价</button>
+      <button data-tab="modregs">规范条文</button>
+      <button data-tab="modinfo">材料信息价</button>
+      <button data-tab="modindlib">造价指标库</button>
+      <button data-tab="modquota">定额库推荐</button>
+      <button data-tab="modmeasure">措施项目</button>
+      <button data-tab="modres">人材机汇总</button>
+      <button data-tab="modind">造价指标</button>
+      <button data-tab="modq">数据质量</button>
+    </div>
+  </details>
 </nav>
 <main>
   <section class="pane on" id="pane-v1">
@@ -546,6 +559,8 @@ let META=null, ITEMS=[], CUR=null, DIR=localStorage.getItem("jxjia_dir")||"";
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   document.querySelectorAll("nav button").forEach(x=>x.classList.remove("on"));
   b.classList.add("on");
+  const g = b.closest("details");
+  if(g) g.open = true;
   document.querySelectorAll(".pane").forEach(p=>p.classList.remove("on"));
   $("#pane-"+b.dataset.tab).classList.add("on");
   if(b.dataset.tab==="rep") { loadReports(); loadCaliber(); resumeGen(); loadTaxState(); }
