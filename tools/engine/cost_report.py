@@ -133,9 +133,14 @@ def export(result: dict, path: str) -> str:
 # ---------------------------------------------------------------------------
 
 #: 江西标准成果书本轮应有的表（一字不改，测试与下游按名取表）。
-#: 顺序即 sheet 顺序：表-03 在表-04 之前，表-12 在表-11 之后、表-13 之前。
-STANDARD_SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-08清单汇总",
-                   "表-09综合单价", "表-11措施", "表-12规费税金", "表-13税金")
+#: 顺序即 sheet 顺序：表-03 在表-04 之前；表-07 在表-04 之后、表-08 之前；
+#: 表-12 在表-11 之后、表-13 之前。
+STANDARD_SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-07人工材料机械汇总",
+                   "表-08清单汇总", "表-09综合单价", "表-11措施",
+                   "表-12规费税金", "表-13税金")
+
+#: 表-07 的 sheet 名（出件与测试都按这个常量取，避免两处字面量分叉）
+SHEET_07 = STANDARD_SHEETS[2]
 
 #: 合计行的 source 取值
 TOTAL_ROW = "合计"
@@ -167,6 +172,34 @@ def _load_provenance():
 
 
 _PROV = _load_provenance()
+
+
+def _load_resource_summary():
+    """加载 resource_summary（表-07 的查询模块）。
+
+    与 `_load_provenance` 同一套三路兼容写法：包内导入 / tools.engine 导入 /
+    单文件 spec 加载。查询逻辑（锁册、补价、未计价排除）只在那一处，本模块不复制。
+    """
+    try:
+        from . import resource_summary as m             # tools.engine.cost_report
+        return m
+    except ImportError:
+        pass
+    try:
+        from tools.engine import resource_summary as m
+        return m
+    except ImportError:
+        pass
+    import importlib.util as _iu
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sp = _iu.spec_from_file_location("_cr_resource_summary",
+                                      os.path.join(_here, "resource_summary.py"))
+    m = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(m)
+    return m
+
+
+_RS = _load_resource_summary()
 
 COMPUTED = _PROV.COMPUTED
 COPIED = _PROV.COPIED
@@ -944,6 +977,172 @@ def _std_table03_rows(result: dict, bills: list[dict], measures: list[dict],
     return rows, notes, amounts, total
 
 
+#: 表-07 列头。``规格型号`` 保留（江西成果书体例），但消耗量库无此字段，
+#: 一律留空并在表脚说明 —— 留空是「库里没有」，编一个是「骗人」。
+RS07_COLS = ("序号", "类别", "名称", "规格型号", "单位", "数量", "单价", "合价",
+             "备注", "source")
+
+#: 表-07 没有定额编号时的说明（与表-04/09 的 NO_AMOUNT 同一纪律：不给空表、不给假数）
+TABLE07_NO_BILL = ("无清单明细，无法汇总：本结果只有金额、没有逐条定额编号与定额量，"
+                   "人材机无法展开（分部分项金额见表-04/表-08）。")
+
+#: 表-07 表脚：与表-04/表-08 的关系（人材机是直接费，分部分项含管理费与利润）
+TABLE07_NOTE = ("本表为定额人材机合计（直接费口径）：数量 = Σ(定额量×消耗量)、"
+                "合价 = Σ(数量×单价)，单价取消耗量库定额单价，不含企业管理费与利润。"
+                "与表-04分部分项 {fx} 元相比差 {diff} 元（占分部分项 {ratio}）；"
+                "两表**不要求相等**——{why}")
+
+#: 差额在舍入范围内时的解释（分部分项本身不含管理费利润的情形）
+TABLE07_WHY_ROUND = ("本工程差额在逐笔舍入范围内：分部分项即 Σ(基价×定额量)，"
+                     "管理费与利润在表-08「管理费与利润」列单列，未折进分部分项。")
+#: 差额超出舍入范围时的解释（compute_multi 口径：分部分项含管理费利润）
+TABLE07_WHY_FEE = ("差额是综合单价里人材机以外的费用（管理费与利润、材料价差等），"
+                   "本表只到直接费。")
+
+
+def _std_table07_rows(result: dict, *, db: str | None = None):
+    """表-07 人工材料机械汇总：按类别分段 + 段小计 + 全表总计。
+
+    数据全部来自 ``resource_summary.summarize``（本函数只排版，不改数）：
+
+    - 有清单明细（含定额编号）→ 逐条人材机：人工段 / 材料段 / 机械段，
+      段内按合价降序，每段小计，最后总计；
+    - 无定额编号 → 一行说明 + 一行合计（金额写 ``NO_AMOUNT``）。「无法汇总」与
+      「合计为零」必须一眼分得开，多专业汇总结果正是这一支。
+
+    返回 ``(rows, notes, total)``；``total`` 覆盖合计行（``own_total=True`` 时本表
+    自带小计/总计行，`_std_sheet` 不再自动追加合计）。
+    """
+    bills = result.get("清单明细")
+    bills = bills if isinstance(bills, list) else []
+    got = _RS.summarize(bills, db=db or _RS.default_db(),
+                        tax_mode=str(result.get("计税方式") or result.get("计税")
+                                     or "一般计税"))
+    items = got["items"]
+    stats = got["stats"]
+
+    if not items:
+        reason = TABLE07_NO_BILL
+        if stats.get("子目数"):
+            reason = ("无清单明细，无法汇总：清单明细里有 {n} 条记录，但一条都没有"
+                      "可用的定额编号与定额量。").format(n=stats["子目数"])
+        if not stats.get("库存在", True):
+            reason = ("无法汇总：消耗量库不存在（{db}），人材机无从展开。"
+                      .format(db=stats.get("库")))
+        note = {c: "" for c in RS07_COLS}
+        # 说明行按全本通行的表脚写法（首列「注」、source 留空）：它既不是数据行，
+        # 也不是合计行，下游按 source 过滤数据行时不会把它当钱。
+        note["序号"] = "注"
+        note["名称"] = reason
+        grand = {c: "" for c in RS07_COLS}
+        grand.update({"序号": TOTAL_ROW, "类别": "总计",
+                      "名称": "人工＋材料＋机械 合计",
+                      "数量": NO_AMOUNT, "单价": NO_AMOUNT, "合价": NO_AMOUNT,
+                      "source": TOTAL_ROW})
+        notes = []
+        miss = stats.get("未命中") or []
+        if miss:
+            notes.append("以下定额编号在消耗量库中查不到，未计入本表：%s。"
+                         % "、".join(miss))
+        return [note, grand], notes, {"合价": NO_AMOUNT}
+
+    rows: list[dict] = []
+    seq = 0
+    for cat in _RS.CATEGORY_ORDER:
+        seg = [x for x in items if x["类别"] == cat]
+        if not seg:
+            continue
+        for x in seg:
+            seq += 1
+            rows.append({
+                "序号": seq, "类别": x["类别"], "名称": x["名称"],
+                "规格型号": "", "单位": x["单位"],
+                "数量": x["数量"], "单价": x["单价"], "合价": x["合价"],
+                "备注": x["备注"], "source": x["source"],
+            })
+        seg_total = round(sum(x["合价"] for x in seg), 2)
+        rows.append({
+            "序号": "小计", "类别": cat, "名称": "%s小计" % cat,
+            "规格型号": "", "单位": "",
+            "数量": "", "单价": "", "合价": seg_total, "备注": "",
+            "source": TOTAL_ROW,          # 小计是同一笔钱的另一种说法，不得再被相加
+        })
+    total_amount = round(got["total"], 2)
+    rows.append({
+        "序号": TOTAL_ROW, "类别": "总计", "名称": "人工＋材料＋机械 合计",
+        "规格型号": "", "单位": "", "数量": "", "单价": "",
+        "合价": total_amount, "备注": "", "source": TOTAL_ROW,
+    })
+
+    # ---- 表脚：关系 + 实测差额 + 数据边界，一条也不许省 ------------------
+    notes = []
+    fx_block = result.get("分部分项")
+    fx = None
+    if fx_block is not None:
+        try:
+            fx = round(float(_std_amount(fx_block)["金额"]), 2)
+        except (TypeError, ValueError):
+            fx = None
+    if fx:
+        diff = round(fx - total_amount, 2)
+        ratio = abs(diff) / fx
+        why = TABLE07_WHY_ROUND if abs(diff) <= 0.05 else TABLE07_WHY_FEE
+        notes.append(TABLE07_NOTE.format(
+            fx=_money_text(fx), diff=_money_text(diff),
+            ratio="{:,.2f}%".format(ratio * 100), why=why))
+    else:
+        notes.append("本表为定额人材机合计（直接费口径）：数量 = Σ(定额量×消耗量)、"
+                     "合价 = Σ(数量×单价)，单价取消耗量库定额单价，不含企业管理费与利润。"
+                     "分部分项金额未取到，本表与表-04 的差额无法实测，故不列占比。")
+    direct = stats.get("直接费")
+    if direct is not None:
+        gap = round(total_amount - float(direct), 2)
+        text = ("定额单价口径的直接费（Σ 基价×定额量）为 {d} 元，本表合计 {t} 元"
+                .format(d=_money_text(direct), t=_money_text(total_amount)))
+        if abs(gap) > 0.005 and stats.get("补价行"):
+            text += ("，差 {g} 元来自 {n} 行人工补价替换（{names}）：本表按补价出数，"
+                     "直接费按定额单价算。").format(
+                         g=_money_text(gap), n=len(stats["补价行"]),
+                         names="、".join(stats["补价行"]))
+        elif abs(gap) > 0.005:
+            text += ("，差 {g} 元是逐笔金额按两位小数舍入的累计差（无补价替换）。"
+                     .format(g=_money_text(gap)))
+        else:
+            text += "，两者一致（无补价替换）。"
+        notes.append(text)
+    if stats.get("未计价行数"):
+        notes.append("另有 {n} 行未计价主材/设备（消耗量库类别 4/5，单价为占位值、"
+                     "不计入定额基价，涉及 {m} 个子目）未列入本表：它们是甲供/待定价"
+                     "主材，进本表就成了假钱。".format(
+                         n=stats["未计价行数"], m=stats.get("未计价子目数") or 0))
+    if stats.get("多册同名"):
+        notes.append("{n} 个定额编号跨多册同名，本表按清单明细的基价锁定单册"
+                     "（例：{sample} → {book}），未跨册相加。".format(
+                         n=len(stats["多册同名"]),
+                         sample=stats["多册同名"][0],
+                         book=str(stats["锁册"].get(stats["多册同名"][0]) or "")
+                         .split("/")[-1].strip()[:24]))
+    if stats.get("基价差异"):
+        notes.append("{n} 个子目的库算基价与清单明细基价不符（差 {d} 元），"
+                     "可能为组价时换算或换价所致，请核验：{codes}。".format(
+                         n=len(stats["基价差异"]),
+                         d=_money_text(round(sum(abs(x["库算基价"] - x["清单基价"])
+                                                for x in stats["基价差异"]), 2)),
+                         codes="、".join(x["定额编号"] for x in stats["基价差异"][:5])))
+    if stats.get("换算子目"):
+        notes.append("{n} 个子目在组价时做过换算（清单明细三费与消耗量库原始值不符），"
+                     "本表按库内原始消耗量汇总，未还原换算结果：{codes}。".format(
+                         n=len(stats["换算子目"]),
+                         codes="、".join(x["定额编号"] for x in stats["换算子目"][:5])))
+    if stats.get("未命中"):
+        notes.append("以下定额编号在消耗量库中查不到，未计入本表（不猜、不补）：%s。"
+                     % "、".join(stats["未命中"]))
+    notes.append("消耗量库无「规格型号」字段（只有人材机编号），「规格型号」列留空；"
+                 "规格信息含在名称内。本表只汇总分部分项清单明细，"
+                 "措施项目的人材机未纳入（结果未给措施定额量与定额编号）。")
+    return rows, notes, {"合价": total_amount}
+
+
 def _std_reguifei_note(result: dict) -> str:
     """规费段「取不到明细」时写在说明列的文本。"""
     standard = str(result.get("口径") or "")
@@ -1095,11 +1294,15 @@ def _std_no_detail_note(title: str) -> str:
 
 
 def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
-               no_detail: bool = False, notes=()):
+               no_detail: bool = False, notes=(), own_total: bool = False):
     """表头在第 1 行（不设大标题行），数据从第 2 行起，最后一行合计。
 
     ``total`` 给定时覆盖合计行对应列的默认求和值（多专业表-08 用项目级权威值，
     见 `_std_summary_total`）；其余列仍按 ``amounts`` 求和。
+
+    ``own_total=True``（表-07）：``rows`` 里已经自带「小计 / 合计」行，本函数**不再**
+    追加合计行，只把首列写「小计」「合计」的行加粗。表-07 的分段小计与总计是
+    按类别算的，不是对整列求和——再追加一行自动合计就成了第二本账。
 
     ``no_detail=True``（表-04/09 无逐条清单明细）：不求和、不写 0.00。金额列一律
     写 ``NO_AMOUNT``，并先插一行说明——「没有明细」与「金额为零」必须一眼分得开。
@@ -1128,28 +1331,38 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     for r in rows:
         ws.append([r.get(c, "") for c in cols])
 
-    row_total = {c: "" for c in cols}
-    row_total[cols[0]] = TOTAL_ROW
-    for c in amounts:
-        if no_detail:
-            row_total[c] = NO_AMOUNT
-            continue
-        # 列里只要有一格是占位符，这一列的合计就写占位符：
-        # `float("—")` 会抛错，`or 0` 会把「没有值」静默算成 0.00 —— 两种都不是真话。
-        if any(r.get(c) == NO_AMOUNT for r in rows):
-            row_total[c] = NO_AMOUNT
-        else:
-            row_total[c] = round(
-                sum(float(r.get(c) or 0) for r in rows), 2)
-    if DEPENDS_COL in cols:
-        # 合计行自己也要表态：任一行含源表依赖，这笔钱的基数里就混了源表值
-        row_total[DEPENDS_COL] = any(bool(r.get(DEPENDS_COL)) for r in rows)
-    for k, v in (total or {}).items():
-        if k in row_total:
-            row_total[k] = v
-    row_total["source"] = TOTAL_ROW
-    ws.append([row_total.get(c, "") for c in cols])
-    total_row_idx = ws.max_row
+    bold_rows = set()
+    if own_total:
+        # 自带小计/总计：末行是总计，首列写「小计」的行也加粗
+        total_row_idx = ws.max_row
+        bold_rows = {total_row_idx}
+        for i, r in enumerate(rows, start=2):
+            if str(r.get(cols[0]) or "").strip() in ("小计", TOTAL_ROW):
+                bold_rows.add(i)
+    else:
+        row_total = {c: "" for c in cols}
+        row_total[cols[0]] = TOTAL_ROW
+        for c in amounts:
+            if no_detail:
+                row_total[c] = NO_AMOUNT
+                continue
+            # 列里只要有一格是占位符，这一列的合计就写占位符：
+            # `float("—")` 会抛错，`or 0` 会把「没有值」静默算成 0.00 —— 两种都不是真话。
+            if any(r.get(c) == NO_AMOUNT for r in rows):
+                row_total[c] = NO_AMOUNT
+            else:
+                row_total[c] = round(
+                    sum(float(r.get(c) or 0) for r in rows), 2)
+        if DEPENDS_COL in cols:
+            # 合计行自己也要表态：任一行含源表依赖，这笔钱的基数里就混了源表值
+            row_total[DEPENDS_COL] = any(bool(r.get(DEPENDS_COL)) for r in rows)
+        for k, v in (total or {}).items():
+            if k in row_total:
+                row_total[k] = v
+        row_total["source"] = TOTAL_ROW
+        ws.append([row_total.get(c, "") for c in cols])
+        total_row_idx = ws.max_row
+        bold_rows = {total_row_idx}
 
     # 表脚：source 列一旦出现非枚举取值（透传的第三种来源），就必须在表上说出来。
     # 只把原值写进某一行等于「看得见但没人看」—— 这一行是把「可见」兑现成「可见」。
@@ -1165,7 +1378,8 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     for text in foot_texts:
         foot = {c: "" for c in cols}
         foot[cols[0]] = "注"
-        label = "清单名称" if "清单名称" in cols else cols[min(1, len(cols) - 1)]
+        label = ("清单名称" if "清单名称" in cols
+                 else "名称" if "名称" in cols else cols[min(1, len(cols) - 1)])
         foot[label] = text
         ws.append([foot.get(c, "") for c in cols])
 
@@ -1175,7 +1389,7 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
         c.fill = PatternFill("solid", fgColor="F2F2F2")
     for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
         for c in row:
-            c.font = Font(name="宋体", size=9, bold=row[0].row == total_row_idx)
+            c.font = Font(name="宋体", size=9, bold=row[0].row in bold_rows)
             c.alignment = Alignment(vertical="center", wrap_text=True)
     for i, name in enumerate(cols, start=1):
         ws.column_dimensions[get_column_letter(i)].width = _STD_WIDTHS.get(name, 14)
@@ -1183,11 +1397,12 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
     return ws
 
 
-def export_standard(result: dict, path: str, *, allocate_tax: bool = True) -> str:
-    """把结果写成**江西标准造价成果书**（表-03/04/08/09/11/12/13，每表带 source 列）。
+def export_standard(result: dict, path: str, *, allocate_tax: bool = True,
+                    resource_db: str | None = None) -> str:
+    """把结果写成**江西标准造价成果书**（表-03/04/07/08/09/11/12/13，每表带 source 列）。
 
-    表顺序即江西标准顺序：``表-03 → 表-04 → 表-08 → 表-09 → 表-11 → 表-12 → 表-13``。
-    表-01/02/05/06/07/10 尚未实现（封面/总说明/措施汇总/其他项目/人材机汇总/主要材料）。
+    表顺序即江西标准顺序：``表-03 → 表-04 → 表-07 → 表-08 → 表-09 → 表-11 → 表-12
+    → 表-13``。表-01/02/05/06/10 尚未实现（封面/总说明/措施汇总/其他项目/主要材料）。
 
     输入 ``result`` 口径（与 ``full_cost.build()`` / ``reconcile()`` 产出兼容）::
 
@@ -1213,6 +1428,10 @@ def export_standard(result: dict, path: str, *, allocate_tax: bool = True) -> st
     税前工程造价占比分摊项目级税金**，不是各专业独立计税；表脚写明这一点，并给出
     「分摊税率＝分摊税金÷该专业税前」。``False`` 时与旧行为一字不差（分专业行留空、
     不多列、不加表脚），供需要「原始未分摊」对照的场合使用。
+
+    ``resource_db``：表-07 查消耗量用的库（默认 ``resource_summary.DB``，即
+    ``out/sjms_quota.sqlite``，只读打开）。测试用夹具库时传这个参数，
+    出件逻辑不用改。
 
     返回写出的路径（与原路径一致，便于链式调用）。
     """
@@ -1254,24 +1473,30 @@ def export_standard(result: dict, path: str, *, allocate_tax: bool = True) -> st
     (table12_rows, table12_notes,
      table12_amounts, table12_total) = _std_table12_rows(result)
 
+    # 表-07 人工材料机械汇总：逐条查消耗量库（只读）。没有定额编号时本函数自己给出
+    # 「无清单明细，无法汇总」+ 占位符，故不参与 no_detail（那是表-04/09 的口径）。
+    table07_rows, table07_notes, table07_total = _std_table07_rows(result, db=resource_db)
+
     # 表-04/09 没有逐条清单明细时：不写「合计 0.00」，改插说明行 + 金额占位符。
     # 这两张表与表-08 是同一本成果书，写 0.00 等于对客户说「分部分项为零」。
     no_detail = not bills
     wb = Workbook()
     wb.remove(wb.active)
-    # 顺序即江西标准成果书顺序：03 → 04 → 08 → 09 → 11 → 12 → 13
+    # 顺序即江西标准成果书顺序：03 → 04 → 07 → 08 → 09 → 11 → 12 → 13
     _std_sheet(wb, STANDARD_SHEETS[0], table03_cols, table03_rows,
                amounts=table03_amounts, total=table03_total, notes=table03_notes)
     _std_sheet(wb, STANDARD_SHEETS[1], bill_cols, bills, amounts=("合价",),
                no_detail=no_detail)
-    _std_sheet(wb, STANDARD_SHEETS[2], summary_cols, summary, amounts=("合计",),
+    _std_sheet(wb, SHEET_07, RS07_COLS, table07_rows,
+               total=table07_total, notes=table07_notes, own_total=True)
+    _std_sheet(wb, STANDARD_SHEETS[3], summary_cols, summary, amounts=("合计",),
                total=summary_total, notes=summary_notes)
-    _std_sheet(wb, STANDARD_SHEETS[3], unit_cols, bills, amounts=("合价",),
+    _std_sheet(wb, STANDARD_SHEETS[4], unit_cols, bills, amounts=("合价",),
                no_detail=no_detail)
-    _std_sheet(wb, STANDARD_SHEETS[4], measure_cols, measures, amounts=("合价",))
-    _std_sheet(wb, STANDARD_SHEETS[5], table12_cols, table12_rows,
+    _std_sheet(wb, STANDARD_SHEETS[5], measure_cols, measures, amounts=("合价",))
+    _std_sheet(wb, STANDARD_SHEETS[6], table12_cols, table12_rows,
                amounts=table12_amounts, total=table12_total, notes=table12_notes)
-    _std_sheet(wb, STANDARD_SHEETS[6], tax_cols, tax_rows,
+    _std_sheet(wb, STANDARD_SHEETS[7], tax_cols, tax_rows,
                amounts=("计税基数", "税金", "合计"))
 
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

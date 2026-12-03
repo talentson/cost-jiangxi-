@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Task 5：造价成果书导出（先红后绿；2026-12-03 补表-03/表-12，共七表）。
+"""Task 5：造价成果书导出（先红后绿；2026-12-03 补表-03/表-12，再补表-07，共八表）。
 
 钉死的口径（brief 与 lead 裁定）：
-1. 七张表 sheet 名一字不改（顺序即江西标准顺序）：``表-03单项工程汇总`` /
-   ``表-04分部分项`` / ``表-08清单汇总`` / ``表-09综合单价`` / ``表-11措施`` /
-   ``表-12规费税金`` / ``表-13税金``。
+1. 八张表 sheet 名一字不改（顺序即江西标准顺序）：``表-03单项工程汇总`` /
+   ``表-04分部分项`` / ``表-07人工材料机械汇总`` / ``表-08清单汇总`` /
+   ``表-09综合单价`` / ``表-11措施`` / ``表-12规费税金`` / ``表-13税金``。
 2. 每表**最后一列**名为 ``source``，取值只有 ``computed`` / ``copied_from_source``。
 3. 每表**最后一行**是合计，其 ``source`` 写 ``合计``——下游按 ``source`` 过滤数据行时
    不会把合计当成某一项再加一遍。
@@ -14,8 +14,8 @@ import pytest
 
 from tests.fixtures_report import DEMO_RESULT
 
-SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-08清单汇总", "表-09综合单价",
-          "表-11措施", "表-12规费税金", "表-13税金")
+SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-07人工材料机械汇总",
+          "表-08清单汇总", "表-09综合单价", "表-11措施", "表-12规费税金", "表-13税金")
 ENUM = ("computed", "copied_from_source")
 
 
@@ -72,7 +72,9 @@ def test_data_rows_source_enum_and_heji_row(tmp_path):
     wb = _wb(tmp_path=tmp_path)
     for name in SHEETS:
         header, rows = _rows(wb[name])
-        total = [r for r in rows if r.get("source") == "合计"]
+        total = [r for r in rows
+                 if r.get("source") == "合计"
+                 and str(r.get(header[0])).strip() != "小计"]
         assert len(total) == 1, name
         total = total[0]
         data = [r for r in rows if r.get("source") in ENUM]
@@ -83,7 +85,10 @@ def test_data_rows_source_enum_and_heji_row(tmp_path):
         assert str(total[header[0]]).strip() == "合计", name
         # 除数据行/合计行外只允许表脚注行（表-03/表-12 各带一句口径说明）
         for r in rows:
-            assert r is total or r in data or _is_note_row(r, header), (name, r)
+            # 表-07 的分段小计行：首列「小计」、source 也是「合计」（同一笔钱不许被再加
+            # 一遍）——它既不是数据行也不是合计行，单独认这一种，别的表没有这种行。
+            assert (r is total or r in data or _is_note_row(r, header)
+                    or str(r.get(header[0])).strip() == "小计"), (name, r)
 
 
 def test_table04_lists_items_with_amounts(tmp_path):
