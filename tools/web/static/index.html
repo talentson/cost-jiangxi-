@@ -2516,6 +2516,56 @@ function v1SourceAnalysisDetail(bill){
 }
 
 
+function v1SourceQuotaCompareDetail(bill){
+  const srcItems = bill.source_quotas || [];
+  const confItems = bill.quotas || [];
+  const analysis = bill.source_analysis;
+  const head = `<div>源表子目与已确认套法对照（只读，不写入套法、不自动组价）</div>`;
+  let body = "";
+  if(!srcItems.length){
+    body += `<div>无源表子目</div>`;
+  }
+  const usedConf = [];
+  const rows = [];
+  srcItems.forEach(s=>{
+    let hit = -1;
+    confItems.forEach((c,i)=>{
+      if(hit<0 && c && c.no===s.no && usedConf.indexOf(i)<0) hit = i;
+    });
+    let c = null;
+    if(hit>=0){ usedConf.push(hit); c = confItems[hit]; }
+    rows.push({s:s, c:c});
+  });
+  confItems.forEach((c,i)=>{
+    if(usedConf.indexOf(i)<0) rows.push({s:null, c:c});
+  });
+  if(rows.length){
+    const trs = rows.map(row=>{
+      const s = row.s;
+      const c = row.c;
+      const left = s
+        ? (`编号 <span class="mono">${esc(s.no||"")}</span>　名称 ${esc(s.name||"")}　工程量 <span class="num">${esc(s.qty==null?"":String(s.qty))}</span>`)
+        : "无对应源表子目";
+      const right = c
+        ? (`编号 <span class="mono">${esc(c.no||"")}</span>　名称 ${esc(c.name||"")}　数量 <span class="num">${esc(c.qty==null?"":String(c.qty))}</span>`)
+        : "无对应已确认套法";
+      const mark = (s && c && s.no===c.no) ? "编号一致" : "编号不一致";
+      return `<tr><td>${left}</td><td>${right}</td><td>${mark}</td></tr>`;
+    }).join("");
+    body += `<table class="tbl" style="margin-top:6px"><thead><tr><th>源表子目编号/名称/工程量</th><th>本软件已确认套法编号/名称/数量</th><th>对照</th></tr></thead><tbody>${trs}</tbody></table>`;
+  }
+  let anal = "";
+  if(!analysis){
+    anal = `<div>无源表分析</div>`;
+  } else {
+    const qrows = (analysis.quotas||[]).map(q=>{
+      return `<div>编号 <span class="mono">${esc(q.no||"")}</span>　名称 ${esc(q.name||"")}　含量 <span class="num">${esc(q.qty==null?"":String(q.qty))}</span></div>`;
+    }).join("");
+    anal = `<div style="margin-top:8px">源表分析含量（另列，不写入套法数量）</div>${qrows}`;
+  }
+  return `<div class="small" style="margin-top:8px" id="v1-source-quota-compare">${head}${body}${anal}</div>`;
+}
+
 async function renderV1Current(){
   const box = $("#v1-current");
   if(!box) return;
@@ -2543,6 +2593,7 @@ async function renderV1Current(){
     ${v1SourceCompositionDetail(bill)}
     ${v1SourceQuotasDetail(bill)}
     ${v1SourceAnalysisDetail(bill)}
+    ${v1SourceQuotaCompareDetail(bill)}
     <div style="margin-top:8px">${qh}</div>
     <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>
     <div id="v1-mod-reco" class="small" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">
