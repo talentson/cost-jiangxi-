@@ -2567,6 +2567,8 @@ function ensureV1Shell(){
     const laborKeep = $("#v1-labor-box") ? $("#v1-labor-box").innerHTML : "";
     const priceKeep = $("#v1-price-out") ? $("#v1-price-out").innerHTML : "";
     const sugKeep = $("#v1-suggest") ? $("#v1-suggest").innerHTML : "";
+    const qKeep = $("#v1-quota-q") ? $("#v1-quota-q").value : "";
+    const qResKeep = $("#v1-quota-results") ? $("#v1-quota-results").innerHTML : "";
     root.innerHTML = `
       <div id="v1-status"></div>
       <div class="grid" id="v1-grid">
@@ -2575,7 +2577,12 @@ function ensureV1Shell(){
           <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
           <div id="v1-bills-wrap"></div>
         </div>
-        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div><div id="v1-suggest" style="margin-top:10px"></div></div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div>
+          <div id="v1-quota-search" class="small" style="margin-top:10px">
+            <div class="row"><input id="v1-quota-q" placeholder="定额编号或名称" style="flex:1"> <button type="button" id="v1-quota-go">查询定额</button></div>
+            <div id="v1-quota-results" style="margin-top:6px"></div>
+          </div>
+          <div id="v1-suggest" style="margin-top:10px"></div></div>
       </div>
       <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
       <div class="row" style="margin-top:10px">
@@ -2587,12 +2594,20 @@ function ensureV1Shell(){
     if(laborKeep && !$("#v1-labor-tj-rule")) $("#v1-labor-box").innerHTML = laborKeep;
     if(priceKeep) $("#v1-price-out").innerHTML = priceKeep;
     if(sugKeep) $("#v1-suggest").innerHTML = sugKeep;
+    if(qKeep && $("#v1-quota-q")) $("#v1-quota-q").value = qKeep;
+    if(qResKeep && $("#v1-quota-results")) $("#v1-quota-results").innerHTML = qResKeep;
   }
   const cur = $("#v1-current");
-  const sug = $("#v1-suggest");
-  if(cur && sug && cur.parentNode && sug.parentNode !== cur.parentNode){
-    cur.parentNode.insertBefore(sug, cur.nextSibling);
+  if(cur && cur.parentNode && !$("#v1-quota-search")){
+    cur.parentNode.insertBefore(v1QuotaSearchNode(), cur.nextSibling);
   }
+  const sug = $("#v1-suggest");
+  const qbox = $("#v1-quota-search");
+  if(cur && sug && cur.parentNode && sug.parentNode !== cur.parentNode){
+    const anchor = (qbox && qbox.parentNode === cur.parentNode) ? qbox : cur;
+    cur.parentNode.insertBefore(sug, anchor.nextSibling);
+  }
+  bindV1QuotaSearch();
 }
 
 function renderV1Workbench(r, bills){
@@ -2632,7 +2647,12 @@ function renderV1Workbench(r, bills){
           <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
           <div id="v1-bills-wrap"></div>
         </div>
-        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div><div id="v1-suggest" style="margin-top:10px"></div></div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div>
+          <div id="v1-quota-search" class="small" style="margin-top:10px">
+            <div class="row"><input id="v1-quota-q" placeholder="定额编号或名称" style="flex:1"> <button type="button" id="v1-quota-go">查询定额</button></div>
+            <div id="v1-quota-results" style="margin-top:6px"></div>
+          </div>
+          <div id="v1-suggest" style="margin-top:10px"></div></div>
       </div>
       <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
       <div class="row" style="margin-top:10px">
@@ -2994,6 +3014,116 @@ document.addEventListener("click", ev => {
     withBusy(rec, () => showV1Suggest(code));
   }
 });
+
+
+function v1QuotaSearchNode(){
+  const wrap = document.createElement("div");
+  wrap.id = "v1-quota-search";
+  wrap.className = "small";
+  wrap.style.marginTop = "10px";
+  wrap.innerHTML = `<div class="row"><input id="v1-quota-q" placeholder="定额编号或名称" style="flex:1"> <button type="button" id="v1-quota-go">查询定额</button></div>
+    <div id="v1-quota-results" style="margin-top:6px"></div>`;
+  return wrap;
+}
+
+function bindV1QuotaSearch(){
+  const btn = $("#v1-quota-go");
+  if(btn) btn.onclick = ()=> withBusy(btn, searchV1Quota);
+}
+
+function ensureV1SuggestList(code){
+  const box = $("#v1-suggest");
+  if(!box) return null;
+  if(code) box.dataset.code = code;
+  if(!box._cands) box._cands = [];
+  if(!box.querySelector("tbody") || !$("#v1-confirm")){
+    const rows = (box._cands||[]).map((c,i) => `<tr>
+      <td><input type="checkbox" class="v1-cand" data-idx="${i}"></td>
+      <td class="mono">${esc(c.no||"")}</td>
+      <td>${esc(c.name||"")}</td>
+      <td class="num">${esc(c.qty==null?"":String(c.qty))}</td>
+      <td class="small">${esc(c.source||"")}</td>
+    </tr>`).join("");
+    box.innerHTML = `
+    <div class="small">请勾选后点确认，查询或打开列表不会写入。</div>
+    <table style="margin-top:6px"><thead><tr>
+      <th></th><th>定额号</th><th>名称</th><th>数量</th><th>来源与依据</th>
+    </tr></thead><tbody>${rows}</tbody></table>
+    <div style="margin-top:8px">
+      <button type="button" class="act" id="v1-confirm">确认写入勾选套法</button>
+    </div>`;
+    bindV1SuggestConfirm();
+  }
+  return box;
+}
+
+function bindV1SuggestConfirm(){
+  const box = $("#v1-suggest");
+  const btn = $("#v1-confirm");
+  if(!box || !btn) return;
+  btn.onclick = ()=> withBusy(btn, async ()=>{
+    const code = box.dataset.code;
+    const live = box._cands || [];
+    const picked = [...box.querySelectorAll(".v1-cand:checked")].map(el => live[Number(el.getAttribute("data-idx"))]).filter(Boolean);
+    if(!picked.length) throw uiErr({code:"E_NO_CAND", message:"请先勾选要确认的套法", hint:"打开推荐列表不会自动写入"});
+    const quotas = picked.map(c => ({no:c.no, name:c.name, qty: c.qty || "1"}));
+    await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills/" + encodeURIComponent(code) + "/confirm", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({quotas})
+    });
+    await refreshV1Bills();
+    const msg = $("#v1-suggest");
+    if(msg) msg.innerHTML = `<div class="okbox" id="v1-confirm-msg">已确认写入 ${picked.length} 条套法，尚未组价。</div>`;
+    v1MarkStaleIfPriced();
+  });
+}
+
+async function searchV1Quota(){
+  const out = $("#v1-quota-results");
+  if(!v1Pid || !v1SelectedCode){
+    if(out) out.innerHTML = `<div class="warnbox">请先选择一条清单，再查询定额。</div>`;
+    return;
+  }
+  const q = (($("#v1-quota-q") && $("#v1-quota-q").value) || "").trim();
+  if(!q){
+    if(out) out.innerHTML = `<div class="warnbox">请先填写定额编号或名称，不查询。</div>`;
+    return;
+  }
+  if(!out) return;
+  out.innerHTML = "正在查询…";
+  const r = await j("/api/quota/search?q=" + encodeURIComponent(q) + "&limit=20");
+  const rows = r.rows || [];
+  if(!r.count){
+    out.innerHTML = `<div class="warnbox">定额库里没检索到「${esc(q)}」，不会编造子目。</div>`;
+    return;
+  }
+  out.innerHTML = `<table style="margin-top:4px"><thead><tr><th>编号</th><th>名称</th><th>依据</th><th></th></tr></thead><tbody>${
+    rows.map((x,i)=>`<tr>
+      <td class="mono">${esc(x.code||"")}</td>
+      <td>${esc(x.name||"")}</td>
+      <td class="small">${esc(x.series||"")} / ${esc(x.book||"")}</td>
+      <td><button type="button" class="gh v1-quota-pick" data-idx="${i}">选入待确认</button></td>
+    </tr>`).join("")}</tbody></table>
+    <div class="small">点选后进入待确认列表，查询本身不会写入。</div>`;
+  out.querySelectorAll(".v1-quota-pick").forEach(b=>b.onclick=()=>{
+    const x = rows[Number(b.getAttribute("data-idx"))];
+    if(!x) return;
+    const box = ensureV1SuggestList(v1SelectedCode);
+    if(!box) return;
+    const item = {no: x.code, name: x.name, qty: "1", source: (x.series||"") + " / " + (x.book||"")};
+    box._cands = (box._cands||[]).concat([item]);
+    const i = box._cands.length-1;
+    const tb = box.querySelector("tbody");
+    if(tb) tb.insertAdjacentHTML("beforeend", `<tr>
+      <td><input type="checkbox" class="v1-cand" data-idx="${i}" checked></td>
+      <td class="mono">${esc(item.no||"")}</td>
+      <td>${esc(item.name||"")}</td>
+      <td class="num">${esc(item.qty)}</td>
+      <td class="small">${esc(item.source||"")}</td>
+    </tr>`);
+  });
+}
 
 async function showV1Suggest(code){
   const box = $("#v1-suggest");
