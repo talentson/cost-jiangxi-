@@ -2292,6 +2292,29 @@ function v1PriceBody(){
   return body;
 }
 
+function v1LaborStatusText(){
+  const lp = v1LaborPayload();
+  if(!lp) return "本次只发体系，不带市场人工";
+  return "本次将带 " + Object.keys(lp).join("/");
+}
+
+function renderV1LaborStatus(){
+  const box = $("#v1-labor-box");
+  if(!box) return;
+  let el = $("#v1-labor-status");
+  if(!el){
+    const wrap = document.createElement("div");
+    wrap.className = "small";
+    wrap.style.marginTop = "4px";
+    wrap.appendChild(document.createTextNode("组价前（只读）："));
+    el = document.createElement("span");
+    el.id = "v1-labor-status";
+    wrap.appendChild(el);
+    box.appendChild(wrap);
+  }
+  el.textContent = v1LaborStatusText();
+}
+
 function renderV1Status(r, bills){
   const box = $("#v1-status");
   if(!box) return;
@@ -2733,8 +2756,10 @@ function renderV1Workbench(r, bills){
       <label class="small" style="display:block;margin-top:4px">
         <input type="checkbox" id="v1-labor-confirmed" ${v1Labor.confirmed?"checked":""}>
         我确认以上市场人工单价用于本工程（两库都填齐才生效；清空任一项即按未确认处理，不带 labor_price）
-      </label>`;
+      </label>
+      <div class="small" style="margin-top:4px">组价前（只读）：<span id="v1-labor-status"></span></div>`;
   }
+  renderV1LaborStatus();
   renderV1Status(r, bills);
   renderV1Tree();
   renderV1BillsTable();
@@ -3058,11 +3083,13 @@ document.addEventListener("input", ev => {
   const key = t && V1_LABOR_INPUTS[t.id];
   if(!key) return;
   v1Labor = Object.assign({}, v1Labor, {[key]: t.value});
+  renderV1LaborStatus();
 });
 document.addEventListener("change", ev => {
   const t = ev.target;
   if(!t || t.id !== "v1-labor-confirmed") return;
   v1Labor = Object.assign({}, v1Labor, {confirmed: !!t.checked});
+  renderV1LaborStatus();
 });
 
 document.addEventListener("click", ev => {
