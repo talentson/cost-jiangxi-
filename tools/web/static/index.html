@@ -2391,11 +2391,13 @@ function renderV1BillsTable(){
         </div>
       </td>
       <td>${b.source_composition ? "已导入" : "无"}</td>
+      <td>${b.source_quota_count ? "已导入" : "无"}</td>
+      <td>${b.source_analysis_present || b.source_analysis_quota_count ? "已导入" : "无"}</td>
       <td class="num">${esc(b.source_amount||"")}</td>
     </tr>`;
   }).join("");
   box.innerHTML = `<table><thead><tr>
-      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表构成</th><th>源表金额</th>
+      <th>编码</th><th>名称</th><th>单位</th><th>数量</th><th>套法</th><th>源表构成</th><th>源表子目</th><th>源表分析</th><th>源表金额</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
   box.querySelectorAll("tr.v1-bill-row").forEach(tr=>{
     tr.addEventListener("click", ev=>{
@@ -2437,13 +2439,101 @@ function v1SourceCompositionDetail(bill){
     ${delta}</div>`;
 }
 
-function renderV1Current(){
+function v1SourceQuotasDetail(bill){
+  const items = bill.source_quotas || [];
+  const amount = bill.source_amount || "";
+  const label = `<div>源表子目，不是本软件套法或组价结果</div>`;
+  if(!items.length){
+    return `<div class="small" style="margin-top:8px">${label}<div>无源表子目</div></div>`;
+  }
+  const compItems = [
+    ["labor","人工费"],["material","材料费"],["machine","机械费"],
+    ["overhead","管理费"],["profit","利润"],["measure","总价措施"],
+    ["statutory","规费"],["vat","增值税"]
+  ];
+  const rows = items.map(q=>{
+    let comp = "";
+    const c = q.composition;
+    if(c){
+      comp = compItems.map(([k,lab])=>`<div>${esc(lab)} <span class="num">${esc(c[k]==null?"":String(c[k]))}</span></div>`).join("");
+    }
+    return `<div style="margin-top:6px">
+      <div>编号 <span class="mono">${esc(q.no||"")}</span>　名称 ${esc(q.name||"")}　单位 ${esc(q.unit||"")}</div>
+      <div>工程量 <span class="num">${esc(q.qty==null?"":String(q.qty))}</span>
+      　源表综合单价 <span class="num">${esc(q.price==null?"":String(q.price))}</span>
+      　源表综合合价 <span class="num">${esc(q.amount==null?"":String(q.amount))}</span></div>
+      ${comp}
+    </div>`;
+  }).join("");
+  let delta = "";
+  let fenSum = 0;
+  let ok = true;
+  items.forEach(q=>{
+    const fen = Math.round(Number(q.amount)*100);
+    if(!isFinite(fen)) ok = false;
+    else fenSum += fen;
+  });
+  const fenAmount = Math.round(Number(amount)*100);
+  if(ok && amount!=="" && isFinite(fenAmount) && fenSum!==fenAmount){
+    const d = (fenSum-fenAmount)/100;
+    const sign = d>0 ? "+" : "";
+    delta = `<div class="small">子目合价之和与源表合价分位差 ${sign}${d.toFixed(2)}，数字未改。</div>`;
+  }
+  return `<div class="small" style="margin-top:8px">${label}${rows}${delta}</div>`;
+}
+
+
+function v1SourceAnalysisDetail(bill){
+  const analysis = bill.source_analysis;
+  const label = `<div>源表分析，不是本软件组价结果；综合工日单价不是官方或审定单价</div>`;
+  if(!analysis){
+    return `<div class="small" style="margin-top:8px">${label}<div>无源表分析</div></div>`;
+  }
+  const dayRates = (analysis.day_rate_labels||[]).map(s=>`<div>${esc(s)}</div>`).join("");
+  const compItems = [
+    ["labor","人工费"],["material","材料费"],["machine","机械费"],
+    ["overhead_and_profit","管理费和利润"],["measure","总价措施"],
+    ["statutory","规费"],["tax","税金"]
+  ];
+  const rows = (analysis.quotas||[]).map(q=>{
+    const rates = q.unit_rates
+      ? `<div>单价构成</div>` + compItems.map(([k,lab])=>`<div>${esc(lab)} <span class="num">${esc(q.unit_rates[k]==null?"":String(q.unit_rates[k]))}</span></div>`).join("")
+      : "";
+    const amounts = q.amounts
+      ? `<div>合价构成</div>` + compItems.map(([k,lab])=>`<div>${esc(lab)} <span class="num">${esc(q.amounts[k]==null?"":String(q.amounts[k]))}</span></div>`).join("")
+      : "";
+    return `<div style="margin-top:6px">
+      <div>编号 <span class="mono">${esc(q.no||"")}</span>　名称 ${esc(q.name||"")}　单位 ${esc(q.unit||"")}</div>
+      <div>含量 <span class="num">${esc(q.qty==null?"":String(q.qty))}</span></div>
+      ${rates}${amounts}
+    </div>`;
+  }).join("");
+  const mats = (analysis.materials||[]).map(m=>`<div>名称 ${esc(m.name||"")}　进项税率 ${esc(m.input_tax_rate==null?"":String(m.input_tax_rate))}　单位 ${esc(m.unit||"")}　数量 <span class="num">${esc(m.qty==null?"":String(m.qty))}</span>　单价 <span class="num">${esc(m.price==null?"":String(m.price))}</span>　合价 <span class="num">${esc(m.amount==null?"":String(m.amount))}</span>　暂估单价 <span class="num">${esc(m.provisional_price==null?"":String(m.provisional_price))}</span>　暂估合价 <span class="num">${esc(m.provisional_amount==null?"":String(m.provisional_amount))}</span></div>`).join("");
+  const unitPrice = (analysis.unit_price==null || analysis.unit_price==="")
+    ? ""
+    : `<div>源表分析综合单价 <span class="num">${esc(String(analysis.unit_price))}</span></div>`;
+  return `<div class="small" style="margin-top:8px">${label}${dayRates}${unitPrice}${rows}${mats}</div>`;
+}
+
+
+async function renderV1Current(){
   const box = $("#v1-current");
   if(!box) return;
-  const bill = (v1Bills||[]).find(b=>b.code===v1SelectedCode);
-  if(!bill){
+  const listBill = (v1Bills||[]).find(b=>b.code===v1SelectedCode);
+  if(!listBill){
     box.innerHTML = `<div class="empty">请选择一条清单，查看已有套法并推荐套法。</div>`;
     return;
+  }
+  const code = listBill.code;
+  let bill = listBill;
+  if(v1Pid && code){
+    try{
+      const detail = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills/" + encodeURIComponent(code));
+      if(v1SelectedCode!==code) return;
+      bill = Object.assign({}, listBill, detail);
+    }catch(e){
+      if(v1SelectedCode!==code) return;
+    }
   }
   const qh = (bill.quotas||[]).map(q=>`<div class="mono">${esc(q.no)} × ${esc(q.qty)} ${esc(q.name||"")}</div>`).join("")
     || `<div class="small" style="color:var(--warn)">缺套法</div>`;
@@ -2451,6 +2541,8 @@ function renderV1Current(){
   box.innerHTML = `<div><b class="mono">${esc(bill.code)}</b> ${esc(bill.name||"")}</div>
     <div class="small">${esc(v1GroupLabel(bill.unit_name))} / ${esc(v1GroupLabel(bill.section_name))}</div>
     ${v1SourceCompositionDetail(bill)}
+    ${v1SourceQuotasDetail(bill)}
+    ${v1SourceAnalysisDetail(bill)}
     <div style="margin-top:8px">${qh}</div>
     <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>
     <div id="v1-mod-reco" class="small" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">

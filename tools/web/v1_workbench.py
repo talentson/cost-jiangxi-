@@ -36,7 +36,19 @@ from tools.import_.gbq_source import (
     detect_caliber,
     load_source_project,
 )
-from tools.model.project import BillItem, PriceComposition, Project, QuotaItem, Section, SourceQuotaItem, Unit
+from tools.model.project import (
+    BillItem,
+    PriceComposition,
+    Project,
+    QuotaItem,
+    Section,
+    SourceAnalysis,
+    SourceAnalysisComposition,
+    SourceAnalysisMaterial,
+    SourceAnalysisQuota,
+    SourceQuotaItem,
+    Unit,
+)
 from tools.reports.export_pack import QTY_BASIS_LIST
 
 router = APIRouter()
@@ -198,6 +210,139 @@ def _source_quota_view(item: SourceQuotaItem) -> dict:
     }
 
 
+def _parse_source_analysis_composition(raw) -> SourceAnalysisComposition | None:
+    """恢复表-05 合并口径构成；缺字段或非法则视为无构成。"""
+    if not isinstance(raw, dict):
+        return None
+    keys = ("labor", "material", "machine", "overhead_and_profit", "measure", "statutory", "tax")
+    if not any(k in raw for k in keys):
+        return None
+    try:
+        return SourceAnalysisComposition(**{k: Decimal(str(raw.get(k) or "0")) for k in keys})
+    except Exception:
+        return None
+
+
+def _parse_source_analysis_quotas(raw) -> list[SourceAnalysisQuota]:
+    if not isinstance(raw, list):
+        return []
+    out: list[SourceAnalysisQuota] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            out.append(
+                SourceAnalysisQuota(
+                    no=str(item.get("no") or ""),
+                    name=str(item.get("name") or ""),
+                    unit=str(item.get("unit") or ""),
+                    qty=Decimal(str(item.get("qty") or "0")),
+                    unit_rates=_parse_source_analysis_composition(item.get("unit_rates")),
+                    amounts=_parse_source_analysis_composition(item.get("amounts")),
+                )
+            )
+        except Exception:
+            continue
+    return out
+
+
+def _parse_source_analysis_materials(raw) -> list[SourceAnalysisMaterial]:
+    if not isinstance(raw, list):
+        return []
+    out: list[SourceAnalysisMaterial] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            out.append(
+                SourceAnalysisMaterial(
+                    name=str(item.get("name") or ""),
+                    input_tax_rate=str(item.get("input_tax_rate") or ""),
+                    unit=str(item.get("unit") or ""),
+                    qty=Decimal(str(item.get("qty") or "0")),
+                    price=Decimal(str(item.get("price") or "0")),
+                    amount=Decimal(str(item.get("amount") or "0")),
+                    provisional_price=Decimal(str(item.get("provisional_price") or "0")),
+                    provisional_amount=Decimal(str(item.get("provisional_amount") or "0")),
+                )
+            )
+        except Exception:
+            continue
+    return out
+
+
+def _parse_source_analysis(raw) -> SourceAnalysis | None:
+    """从工程 JSON 恢复源表分析；缺字段、空或非法则视为无分析，不中断打开旧工程。"""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        unit_price_raw = raw.get("unit_price")
+        unit_price = None
+        if unit_price_raw is not None and str(unit_price_raw).strip() != "":
+            unit_price = Decimal(str(unit_price_raw))
+        labels_raw = raw.get("day_rate_labels")
+        if isinstance(labels_raw, list):
+            labels = [str(x) for x in labels_raw if x is not None]
+        else:
+            labels = []
+        return SourceAnalysis(
+            day_rate_labels=labels,
+            quotas=_parse_source_analysis_quotas(raw.get("quotas")),
+            materials=_parse_source_analysis_materials(raw.get("materials")),
+            unit_price=unit_price,
+        )
+    except Exception:
+        return None
+
+
+def _analysis_composition_view(comp: SourceAnalysisComposition | None) -> dict | None:
+    if comp is None:
+        return None
+    return {
+        "labor": format(comp.labor, "f"),
+        "material": format(comp.material, "f"),
+        "machine": format(comp.machine, "f"),
+        "overhead_and_profit": format(comp.overhead_and_profit, "f"),
+        "measure": format(comp.measure, "f"),
+        "statutory": format(comp.statutory, "f"),
+        "tax": format(comp.tax, "f"),
+    }
+
+
+def _source_analysis_view(analysis: SourceAnalysis | None) -> dict | None:
+    """只读接口里的源表分析。不是本软件套法或组价结果。"""
+    if analysis is None:
+        return None
+    return {
+        "day_rate_labels": list(analysis.day_rate_labels),
+        "quotas": [
+            {
+                "no": item.no,
+                "name": item.name,
+                "unit": item.unit,
+                "qty": format(item.qty, "f"),
+                "unit_rates": _analysis_composition_view(item.unit_rates),
+                "amounts": _analysis_composition_view(item.amounts),
+            }
+            for item in analysis.quotas
+        ],
+        "materials": [
+            {
+                "name": item.name,
+                "input_tax_rate": item.input_tax_rate,
+                "unit": item.unit,
+                "qty": format(item.qty, "f"),
+                "price": format(item.price, "f"),
+                "amount": format(item.amount, "f"),
+                "provisional_price": format(item.provisional_price, "f"),
+                "provisional_amount": format(item.provisional_amount, "f"),
+            }
+            for item in analysis.materials
+        ],
+        "unit_price": format(analysis.unit_price, "f") if analysis.unit_price is not None else None,
+    }
+
+
 def _project_from_payload(data: dict) -> Project:
     proj = data.get("project") or {}
     units: list[Unit] = []
@@ -229,6 +374,7 @@ def _project_from_payload(data: dict) -> Project:
                         quotas=quotas,
                         composition=_parse_composition(bill.get("composition")),
                         source_quotas=_parse_source_quotas(bill.get("source_quotas")),
+                        source_analysis=_parse_source_analysis(bill.get("source_analysis")),
                     )
                 )
             sections.append(Section(name=str(section.get("name") or ""), bills=bills))
@@ -486,6 +632,10 @@ def list_bills(project_id: str):
                 "source_amount": format(bill.amount, "f"),
                 "source_composition": _source_composition_view(bill),
                 "source_quota_count": len(bill.source_quotas),
+                "source_analysis_present": bill.source_analysis is not None,
+                "source_analysis_quota_count": (
+                    len(bill.source_analysis.quotas) if bill.source_analysis is not None else 0
+                ),
             }
         )
     return {
@@ -546,6 +696,7 @@ def _bill_view(unit, section, bill) -> dict:
         "source_amount": format(bill.amount, "f"),
         "source_composition": _source_composition_view(bill),
         "source_quotas": [_source_quota_view(item) for item in bill.source_quotas],
+        "source_analysis": _source_analysis_view(bill.source_analysis),
     }
 
 

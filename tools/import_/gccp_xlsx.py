@@ -8,6 +8,10 @@
     * 表头可能两行（"金额（元）" 下分 综合单价 / 综合合价），按列名扫描定位
     * 分部行（无项目编码、有名称/小计）→ 新建 Section，不计入清单
     * 空金额 / "—" → Decimal 0
+  - 表-05 综合单价分析表（全费，源表分析）；挂到 source_analysis，不写入 quotas / source_quotas，不送入 fee_engine
+    * 按卡片解析，数量是含量；构成保持「管理费和利润」「税金」合并口径
+    * 综合工日 91 / 102 只作源表标注，不升为官方或审定单价
+    * 页眉不得清空当前清单；材料明细可跨页
 
 口径：金额一律 Decimal；清单数量与单价按原表读取，不做单位换算。
 表-04「工程量」已是定额工程量，不要再乘清单量。
@@ -19,7 +23,18 @@ from decimal import Decimal, InvalidOperation
 
 import openpyxl
 
-from tools.model.project import BillItem, PriceComposition, Project, Section, SourceQuotaItem, Unit
+from tools.model.project import (
+    BillItem,
+    PriceComposition,
+    Project,
+    Section,
+    SourceAnalysis,
+    SourceAnalysisComposition,
+    SourceAnalysisMaterial,
+    SourceAnalysisQuota,
+    SourceQuotaItem,
+    Unit,
+)
 
 # 清单编码：9 位/12 位数字，或补充清单（如 04B001）
 CODE_RE = re.compile(r"^(?:\d{9}|\d{12}|\d{2}[A-Z]\d{3})$")
@@ -166,6 +181,10 @@ def load_workbook_project(path: str) -> Project:
         if quota_ws is not None:
             by_quota = read_source_quota_rows(rows_of_sheet(quota_ws))
             _apply_source_quotas(sections, by_quota)
+        analysis_ws = _find_source_analysis_sheet(wb)
+        if analysis_ws is not None:
+            by_analysis = read_source_analysis_rows(rows_of_sheet(analysis_ws))
+            _apply_source_analysis(sections, by_analysis)
         unit = Unit(name=ws.title, sections=sections)
         return Project(name=project_name or ws.title, units=[unit])
     finally:
@@ -315,3 +334,93 @@ def _apply_source_quotas(sections: list[Section], by_code: dict[str, list[Source
             items = by_code.get(bill.code)
             if items:
                 bill.source_quotas = list(items)
+
+
+def _find_source_analysis_sheet(wb):
+    """取表-05 综合单价分析表。不是分析表的表-05 不得命中。"""
+    for ws in wb.worksheets:
+        title = ws.title.replace(" ", "")
+        if title.startswith("表-05") and "综合单价分析" in title:
+            return ws
+    return None
+
+
+def _split_day_rate_labels(raw: str) -> list[str]:
+    return [part.strip() for part in raw.split(";") if part.strip()]
+
+
+def _analysis_composition(row: tuple, idxs: tuple[int, ...]) -> SourceAnalysisComposition:
+    values = [_dec(_cell(row, idx)) for idx in idxs]
+    return SourceAnalysisComposition(
+        labor=values[0],
+        material=values[1],
+        machine=values[2],
+        overhead_and_profit=values[3],
+        measure=values[4],
+        statutory=values[5],
+        tax=values[6],
+    )
+
+
+def read_source_analysis_rows(rows: list[tuple]) -> dict[str, SourceAnalysis]:
+    """读表-05 卡片 → 清单编码到源表分析。页眉不清空当前清单；不去重。"""
+    by_code: dict[str, SourceAnalysis] = {}
+    current: SourceAnalysis | None = None
+    in_materials = False
+    for row in rows:
+        c0 = _cell(row, 0)
+        c1 = _cell(row, 1)
+        if c0 == "项目编码" and CODE_RE.match(_cell(row, 2)):
+            code = _cell(row, 2)
+            current = by_code.setdefault(code, SourceAnalysis())
+            in_materials = False
+            continue
+        if current is None:
+            continue
+        joined = "".join("" if v is None else str(v).replace("\n", "") for v in row)
+        if "主要材料名称" in joined:
+            in_materials = True
+            continue
+        if in_materials:
+            name = c1
+            if not name or name.startswith("主要材料名称"):
+                continue
+            current.materials.append(
+                SourceAnalysisMaterial(
+                    name=name,
+                    input_tax_rate=_cell(row, 6),
+                    unit=_cell(row, 8),
+                    qty=_dec(_cell(row, 9)),
+                    price=_dec(_cell(row, 12)),
+                    amount=_dec(_cell(row, 14)),
+                    provisional_price=_dec(_cell(row, 16)),
+                    provisional_amount=_dec(_cell(row, 18)),
+                )
+            )
+            continue
+        if SOURCE_QUOTA_NO_RE.match(c0):
+            current.quotas.append(
+                SourceAnalysisQuota(
+                    no=c0,
+                    name=c1,
+                    unit=_cell(row, 2),
+                    qty=_dec(_cell(row, 3)),
+                    unit_rates=_analysis_composition(row, (4, 5, 6, 8, 9, 10, 11)),
+                    amounts=_analysis_composition(row, (12, 14, 15, 16, 17, 18, 19)),
+                )
+            )
+            continue
+        if "综合工日" in c0 and "综合人工工日" not in c0:
+            current.day_rate_labels.extend(_split_day_rate_labels(c0))
+            continue
+        if c0.startswith("清单项目综合单价"):
+            current.unit_price = _dec(_cell(row, 12))
+    return by_code
+
+
+def _apply_source_analysis(sections: list[Section], by_code: dict[str, SourceAnalysis]) -> None:
+    for section in sections:
+        for bill in section.bills:
+            analysis = by_code.get(bill.code)
+            if analysis is not None:
+                bill.source_analysis = analysis
