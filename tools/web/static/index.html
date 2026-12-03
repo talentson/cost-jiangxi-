@@ -2853,6 +2853,47 @@ function renderV1Price(r){
   const altBlock = altRows.length
     ? `<div class="small" id="v1-alt-calibers">对照口径（接口原文，不相加）：${altRows.join("；")}</div>`
     : "";
+  // 费用分层与拒价披露：只照抄接口已有字段 fee / status_basis /
+  // official_rejected / official_unverified。不出总价时只要接口有值仍应可见；
+  // 页面不改写 fee、不把源表构成写入、不把拒价加进总价，也不在这里自动组价。
+  const feeBits = (()=>{
+    const f = r.fee;
+    if(f==null || typeof f!=="object") return [];
+    const bits = [];
+    if(f.A!=null && f.A!=="") bits.push("A " + fmt(f.A));
+    if(f.labor!=null && f.labor!=="") bits.push("人工 " + fmt(f.labor));
+    if(f.material!=null && f.material!=="") bits.push("材料 " + fmt(f.material));
+    if(f.machine!=null && f.machine!=="") bits.push("机械 " + fmt(f.machine));
+    return bits;
+  })();
+  const feeBlock = feeBits.length
+    ? `<div class="small" id="v1-fee">本软件取费（接口原文，不含拒价）：${feeBits.join(" | ")}</div>`
+    : "";
+  const basisText = (r.status_basis != null && r.status_basis !== "") ? String(r.status_basis) : "";
+  const basisBlock = basisText
+    ? `<div class="small" id="v1-status-basis">可用依据：${esc(basisText)}</div>`
+    : "";
+  const rejectedBlock = (()=>{
+    const xs = Array.isArray(r.official_rejected) ? r.official_rejected : [];
+    if(!xs.length) return "";
+    const rows = xs.map(x => {
+      const quota = (x && x.quota!=null) ? String(x.quota) : "";
+      let reason = (x && x.reason) ? String(x.reason) : "名称不符·待核实";
+      if(reason.indexOf("待核实") < 0) reason += "·待核实";
+      return `<span class="mono">${esc(quota)}（${esc(reason)}）</span>`;
+    }).join("；");
+    return `<div class="warnbox" id="v1-official-rejected">名称不符被拒 ${xs.length} 条（不进总价）：${rows}</div>`;
+  })();
+  const unverifiedBlock = (()=>{
+    const xs = Array.isArray(r.official_unverified) ? r.official_unverified : [];
+    if(!xs.length) return "";
+    const rows = xs.map(x => {
+      const quota = (x && x.quota!=null) ? String(x.quota) : "";
+      const note = (x && x.note) ? String(x.note) : "待核实";
+      return `<span class="mono">${esc(quota)}（${esc(note)}）</span>`;
+    }).join("；");
+    return `<div class="warnbox" id="v1-official-unverified">官方待核实 ${xs.length} 条：${rows}</div>`;
+  })();
   out.innerHTML = `
     <div class="card" style="margin-top:10px">
       <h2>组价结果 · ${esc(r.system_id||"")} · 专业 ${esc(r.profession||"")}（${esc(r.profession_source||"")}）</h2>
@@ -2860,8 +2901,12 @@ function renderV1Price(r){
         ? `<div class="small" id="v1-labor-sent">本次按请求传入的市场人工单价组价（${esc(Object.keys(r.request_labor_price).join("、"))}）；「库内基价」与「接人工」两组各自闭合。</div>`
         : `<div class="small" id="v1-labor-sent">本次未带市场人工单价（未填写/未确认），对照只有「库内基价」。</div>`}
       ${amount}
+      ${feeBlock}
+      ${basisBlock}
       ${caliber}
       ${altBlock}
+      ${rejectedBlock}
+      ${unverifiedBlock}
       <div class="small">状态 ${esc(r.status||"")}｜恒等式 ${esc(r.identity_check||"")}（${r.identity_ok?"闭合":"不闭合"}）</div>
       ${r.note?`<div class="small" id="v1-note">${esc(r.note)}</div>`:""}
       ${r.labor_source_note?`<div class="small">${esc(r.labor_source_note)}</div>`:""}
