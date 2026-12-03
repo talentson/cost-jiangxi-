@@ -271,10 +271,10 @@ def _t02_rows(wb):
 
 
 def test_table02_has_the_five_required_blocks(tmp_path):
-    """编制依据 / 计价方式 / 材料价格来源 / 重要提示 / 未包含内容，五项都在。"""
+    """编制依据 / 计价方式 / 复算构成与材料价格来源 / 重要提示 / 未包含内容，五项都在。"""
     rows = _t02_rows(_wb(DEMO_RESULT, tmp_path))
     names = " ".join(str(r.get("说明项目") or "") for r in rows)
-    for block in ("编制依据", "计价方式", "材料价格来源", "重要提示", "未包含内容"):
+    for block in ("编制依据", "计价方式", "复算构成与材料价格来源", "重要提示", "未包含内容"):
         assert block in names, block
 
 
@@ -316,13 +316,13 @@ def test_table02_material_note_distinguishes_no_items_from_no_reprice(tmp_path):
     """「有材料明细但没补价」与「根本没有材料明细」是两件事，不能一句话糊过去。"""
     # 有明细、无补价
     rows = _t02_rows(_wb(_resource_result(), tmp_path, name="有明细.xlsx"))
-    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]
+    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]  # 标题已含「复算构成与」前缀
     content = str(row["内容"])
     assert "逐条人材机" in content
     assert "无逐条人材机" not in content
     # 无明细（DEMO_RESULT 没有定额编号）
     rows = _t02_rows(_wb(DEMO_RESULT, tmp_path, name="无明细.xlsx"))
-    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]
+    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]  # 标题已含「复算构成与」前缀
     assert "无逐条人材机" in str(row["内容"])
 
 
@@ -492,7 +492,7 @@ def test_table02_explains_negative_copied_amount(tmp_path):
     """
     r = dict(DEMO_RESULT, 措施项目合计=0.0)
     rows = _t02_rows(_wb(r, tmp_path, name="负残差.xlsx"))
-    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]
+    row = [x for x in rows if "材料价格来源" in str(x.get("说明项目") or "")][0]  # 标题已含「复算构成与」前缀
     content = str(row["内容"])
     assert "-1,200.00" in content
     assert "9,340.00" in content                     # 10,540 − 1,200
