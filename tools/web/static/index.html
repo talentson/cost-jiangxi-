@@ -2547,6 +2547,7 @@ async function renderV1Current(){
     <div class="small" style="margin-top:8px">${rec}（打开列表不会写入；须确认后才保存，且不自动组价）</div>
     <div id="v1-mod-reco" class="small" style="margin-top:10px;border-top:1px dashed #e5e7eb;padding-top:8px">
       <span class="small">定额库推荐（模块）加载中…</span></div>`;
+  if(bill.quota_status==="缺套法") await showV1Suggest(code);
   loadV1ModuleReco(bill.code);
 }
 
@@ -2574,7 +2575,7 @@ function ensureV1Shell(){
           <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
           <div id="v1-bills-wrap"></div>
         </div>
-        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div><div id="v1-suggest" style="margin-top:10px"></div></div>
       </div>
       <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
       <div class="row" style="margin-top:10px">
@@ -2582,11 +2583,15 @@ function ensureV1Shell(){
         <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
       </div>
       <div class="warnbox" id="v1-stale-note" style="display:none"></div>
-      <div id="v1-price-out"></div>
-      <div id="v1-suggest" style="margin-top:10px"></div>`;
+      <div id="v1-price-out"></div>`;
     if(laborKeep && !$("#v1-labor-tj-rule")) $("#v1-labor-box").innerHTML = laborKeep;
     if(priceKeep) $("#v1-price-out").innerHTML = priceKeep;
     if(sugKeep) $("#v1-suggest").innerHTML = sugKeep;
+  }
+  const cur = $("#v1-current");
+  const sug = $("#v1-suggest");
+  if(cur && sug && cur.parentNode && sug.parentNode !== cur.parentNode){
+    cur.parentNode.insertBefore(sug, cur.nextSibling);
   }
 }
 
@@ -2627,7 +2632,7 @@ function renderV1Workbench(r, bills){
           <div class="small">「源表金额」来自导出件，不是本软件组价结果。改套法只保存，不自动组价。</div>
           <div id="v1-bills-wrap"></div>
         </div>
-        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div></div>
+        <div class="card"><h2>当前清单套法与推荐</h2><div id="v1-current" class="small">请选择一条清单</div><div id="v1-suggest" style="margin-top:10px"></div></div>
       </div>
       <div id="v1-labor-box" class="card" style="margin-top:10px;border-color:#c9dbfb"></div>
       <div class="row" style="margin-top:10px">
@@ -2635,8 +2640,7 @@ function renderV1Workbench(r, bills){
         <span class="small">未取到价的清单在结果里标黄，并且不给总价。</span>
       </div>
       <div class="warnbox" id="v1-stale-note" style="display:none"></div>
-      <div id="v1-price-out"></div>
-      <div id="v1-suggest" style="margin-top:10px"></div>`;
+      <div id="v1-price-out"></div>`;
   }
   ensureV1Shell();
   if(switched){
@@ -2672,14 +2676,13 @@ async function loadV1ModuleReco(code){
     const r=await fetch(`/mod/${encodeURIComponent(v1Pid)}/suggest?code=${encodeURIComponent(code)}&k=5`);
     const d=await r.json(); const items=d.items||[];
     if(!items.length){ box.innerHTML='<span class="small">定额库无候选（该专业名称可能不可用）</span>'; return; }
-    box.innerHTML='<div class="small" style="margin-bottom:4px">定额库推荐（模块，据此采用会直接写入本工程）</div>'+
+    box.innerHTML='<div class="small" style="margin-bottom:4px">定额库推荐（模块，勾选后到右栏确认写入，打开列表不会写入）</div>'+
       items.map(x=>`<div style="display:flex;gap:8px;align-items:center;padding:3px 0">
         <span style="flex:1">${x.name} <span class="small">${x.src||""} · 基价 ${x.base} · ${x.score}</span></span>
         ${x.priceable?'<span class="small" style="color:#15803d">可计价</span>':'<span class="small" style="color:#b91c1c">不可计价</span>'}
         ${x.reference?'<span class="small" style="color:#6b7280">异版</span>':''}
         <button type="button" class="gh" data-rg="${encodeURIComponent(x.name||"")}">条文</button>
-      <button type="button" class="act" data-q="${encodeURIComponent(x.quota)}" data-n="${encodeURIComponent(x.name||"")}"
-          data-u="${encodeURIComponent(x.unit||"")}" data-p="${x.base||0}">采用</button></div>`).join("");
+      </div>`).join("");
     box.querySelectorAll("button[data-rg]").forEach(b=>b.onclick=async()=>{
       const nm=decodeURIComponent(b.dataset.rg);
       const r=await fetch(`/mod/regs/for-quota?name=${encodeURIComponent(nm)}&limit=3`);
@@ -2690,14 +2693,30 @@ async function loadV1ModuleReco(code){
         ${x.doc}　第 ${x.page ? x.page : "—"} 页${x.clause?"　"+x.clause:""}　<span style="color:#64748b">${(x.body||"").slice(0,80)}</span></div>`).join("")
         || '<div>未命中条文</div>') + `</div>`);
     });
-    box.querySelectorAll("button[data-q]").forEach(b=>b.onclick=async()=>{
-      const q=decodeURIComponent(b.dataset.q), nm=decodeURIComponent(b.dataset.n), u=decodeURIComponent(b.dataset.u);
-      b.disabled=true;
-      const rr=await fetch(`/mod/${encodeURIComponent(v1Pid)}/attach?code=${encodeURIComponent(code)}&quota=${encodeURIComponent(q)}&name=${encodeURIComponent(nm)}&unit=${encodeURIComponent(u)}&price=${b.dataset.p}`,{method:"POST"});
-      const dd=await rr.json().catch(()=>({}));
-      if(rr.ok){ b.textContent="已采用"; await refreshV1Bills(); }
-      else { b.disabled=false; b.textContent="采用失败"; box.insertAdjacentHTML("beforeend",`<div class="small" style="color:#b91c1c">${dd.detail||"采用失败"}</div>`); }
-    });
+    const sugBox=$("#v1-suggest");
+    if(sugBox && sugBox.dataset.code===code){
+      const have=new Set((sugBox._cands||[]).map(c=>c.no));
+      const extras=items.filter(x=>x.quota && !have.has(x.quota)).map(x=>({
+        no: x.quota, name: x.name, qty: "1",
+        source: (x.src||"定额库模块")+(x.score==null?"":" · 分数 "+String(x.score))
+      }));
+      if(extras.length){
+        const tb=sugBox.querySelector("tbody");
+        if(tb){
+          extras.forEach(c=>{
+            sugBox._cands=(sugBox._cands||[]).concat([c]);
+            const i=sugBox._cands.length-1;
+            tb.insertAdjacentHTML("beforeend", `<tr>
+      <td><input type="checkbox" class="v1-cand" data-idx="${i}"></td>
+      <td class="mono">${esc(c.no||"")}</td>
+      <td>${esc(c.name||"")}</td>
+      <td class="num">${esc(c.qty==null?"":String(c.qty))}</td>
+      <td class="small">${esc(c.source||"")}</td>
+    </tr>`);
+          });
+        }
+      }
+    }
   }catch(e){ box.innerHTML='<span class="small">定额库推荐不可用</span>'; }
 }
 
@@ -2982,31 +3001,31 @@ async function showV1Suggest(code){
   box.innerHTML = "正在取推荐…";
   const sug = await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills/" + encodeURIComponent(code) + "/suggest");
   const cands = sug.candidates || [];
-  if(!cands.length){
-    box.innerHTML = `<div class="warnbox">清单 ${esc(code)} ${esc(sug.name||"")}：参考不足，没有可确认的候选，不会编造子目。</div>`;
-    return;
-  }
-  const rows = cands.map((c,i) => `<tr>
+  box.dataset.code = code;
+  box._cands = cands.slice();
+  const rows = box._cands.map((c,i) => `<tr>
       <td><input type="checkbox" class="v1-cand" data-idx="${i}"></td>
       <td class="mono">${esc(c.no||"")}</td>
       <td>${esc(c.name||"")}</td>
       <td class="num">${esc(c.qty==null?"":String(c.qty))}</td>
       <td class="small">${esc(c.source||"")}${c.score==null?"":" · 分数 "+esc(String(c.score))}</td>
     </tr>`).join("");
+  const head = cands.length
+    ? `<div class="okbox">清单 <b class="mono">${esc(code)}</b> ${esc(sug.name||"")} 的推荐结果。</div>`
+    : `<div class="warnbox">清单 ${esc(code)} ${esc(sug.name||"")}：参考不足，没有可确认的候选，不会编造子目。</div>`;
   box.innerHTML = `
-    <div class="okbox">清单 <b class="mono">${esc(code)}</b> ${esc(sug.name||"")} 的推荐结果。</div>
+    ${head}
     <div class="small">${esc(sug.note||"")} 请勾选后点确认，打开列表不会写入。</div>
     <table style="margin-top:6px"><thead><tr>
       <th></th><th>定额号</th><th>名称</th><th>数量</th><th>来源与依据</th>
     </tr></thead><tbody>${rows}</tbody></table>
     <div style="margin-top:8px">
-      <button type="button" id="v1-confirm">确认写入勾选套法</button>
+      <button type="button" class="act" id="v1-confirm">确认写入勾选套法</button>
     </div>`;
-  box.dataset.code = code;
-  box._cands = cands;
   const btn = $("#v1-confirm");
   if(btn) btn.onclick = ()=> withBusy(btn, async ()=>{
-    const picked = [...box.querySelectorAll(".v1-cand:checked")].map(el => cands[Number(el.getAttribute("data-idx"))]).filter(Boolean);
+    const live = box._cands || [];
+    const picked = [...box.querySelectorAll(".v1-cand:checked")].map(el => live[Number(el.getAttribute("data-idx"))]).filter(Boolean);
     if(!picked.length) throw uiErr({code:"E_NO_CAND", message:"请先勾选要确认的套法", hint:"打开推荐列表不会自动写入"});
     const quotas = picked.map(c => ({no:c.no, name:c.name, qty: c.qty || "1"}));
     await j("/api/v1/projects/" + encodeURIComponent(v1Pid) + "/bills/" + encodeURIComponent(code) + "/confirm", {
@@ -3019,6 +3038,7 @@ async function showV1Suggest(code){
     if(msg) msg.innerHTML = `<div class="okbox" id="v1-confirm-msg">已确认写入 ${picked.length} 条套法，尚未组价。</div>`;
     v1MarkStaleIfPriced();
   });
+  await loadV1ModuleReco(code);
 }
 
 /* ---- 打开广联达工程文件（只读预览，不写库）---- */
