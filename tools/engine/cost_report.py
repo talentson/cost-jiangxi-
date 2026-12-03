@@ -132,15 +132,27 @@ def export(result: dict, path: str) -> str:
 # 在 ``含源表依赖`` 列标 True（结构化，可机检），source 列仍只装两个取值。
 # ---------------------------------------------------------------------------
 
-#: 江西标准成果书本轮应有的表（一字不改，测试与下游按名取表）。
-#: 顺序即 sheet 顺序：表-03 在表-04 之前；表-07 在表-04 之后、表-08 之前；
+#: 江西标准成果书的 13 张表（一字不改，测试与下游按名取表）。
+#: 顺序即 sheet 顺序：封面/总说明在最前，表-03 在表-04 之前；
+#: 表-05/06 紧接表-04；表-07 在表-06 之后、表-08 之前；表-10 在表-09 之后、表-11 之前；
 #: 表-12 在表-11 之后、表-13 之前。
-STANDARD_SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-07人工材料机械汇总",
-                   "表-08清单汇总", "表-09综合单价", "表-11措施",
-                   "表-12规费税金", "表-13税金")
+SHEET_01 = "表-01封面"
+SHEET_02 = "表-02总说明"
+SHEET_03 = "表-03单项工程汇总"
+SHEET_04 = "表-04分部分项"
+SHEET_05 = "表-05措施项目汇总"
+SHEET_06 = "表-06其他项目"
+SHEET_07 = "表-07人工材料机械汇总"
+SHEET_08 = "表-08清单汇总"
+SHEET_09 = "表-09综合单价"
+SHEET_10 = "表-10主要材料"
+SHEET_11 = "表-11措施"
+SHEET_12 = "表-12规费税金"
+SHEET_13 = "表-13税金"
 
-#: 表-07 的 sheet 名（出件与测试都按这个常量取，避免两处字面量分叉）
-SHEET_07 = STANDARD_SHEETS[2]
+STANDARD_SHEETS = (SHEET_01, SHEET_02, SHEET_03, SHEET_04, SHEET_05, SHEET_06,
+                   SHEET_07, SHEET_08, SHEET_09, SHEET_10, SHEET_11, SHEET_12,
+                   SHEET_13)
 
 #: 合计行的 source 取值
 TOTAL_ROW = "合计"
@@ -200,6 +212,30 @@ def _load_resource_summary():
 
 
 _RS = _load_resource_summary()
+
+
+def _load_cn_amount():
+    """加载中文大写金额模块（表-01 封面用；与上面同一套三路兼容写法）。"""
+    try:
+        from . import cn_amount as m                    # tools.engine.cost_report
+        return m
+    except ImportError:
+        pass
+    try:
+        from tools.engine import cn_amount as m
+        return m
+    except ImportError:
+        pass
+    import importlib.util as _iu
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _sp = _iu.spec_from_file_location("_cr_cn_amount",
+                                      os.path.join(_here, "cn_amount.py"))
+    m = _iu.module_from_spec(_sp)
+    _sp.loader.exec_module(m)
+    return m
+
+
+_CN = _load_cn_amount()
 
 COMPUTED = _PROV.COMPUTED
 COPIED = _PROV.COPIED
@@ -343,6 +379,9 @@ def _std_bills(result: dict) -> list[dict]:
             "工程量": "" if qty is None else float(qty),
             "综合单价": "" if price is None else round(float(price), 2),
             "合价": round(float(amount or 0), 2),
+            # note 不占报表列，但要一路带到表-02「重要提示」：引用源表的清单项
+            # 必须说得出「为什么引用」，note 是唯一记得原因的地方。
+            "note": x.get("note") or "",
             "source": x.get("source") or COMPUTED,
         })
     return rows
@@ -350,7 +389,12 @@ def _std_bills(result: dict) -> list[dict]:
 
 def _std_measures(result: dict) -> list[dict]:
     """措施项。优先读 ``措施项目``；否则从既有 ``措施一明细``/``措施二明细`` 取；
-    多专业（compute_multi）结果没有措施明细，就按专业取 ``总价措施费`` 分行。"""
+    多专业（compute_multi）结果没有措施明细，就按专业取 ``总价措施费`` 分行。
+
+    每行另带 ``措施类型``（``单价措施`` / ``组织措施``）：表-05 的两段视角靠它分开，
+    表-11 不显示这一列。口径见 `_measure_kind`：结构化字段优先，其次按名称关键词，
+    都没有时归组织措施（2017/2024 的单价措施只有那 6 类，见 `UNIT_MEASURE_KINDS`）。
+    """
     raw = result.get("措施项目")
     explicit = isinstance(raw, list)
     if not explicit:
@@ -358,11 +402,13 @@ def _std_measures(result: dict) -> list[dict]:
         for x in (result.get("措施一明细") or {}).get("措施项目") or []:
             raw.append({"名称": x.get("名称"), "子目": x.get("子目"),
                         "单位": x.get("单位"), "合价": x.get("合价"),
-                        "依据": x.get("依据"), "source": x.get("source")})
+                        "依据": x.get("依据"), "source": x.get("source"),
+                        "note": x.get("note"), "措施类型": "单价措施"})
         for x in (result.get("措施二明细") or {}).get("措施二") or []:
             raw.append({"名称": x.get("项"), "单位": x.get("单位"),
                         "合价": x.get("合价"), "依据": x.get("说明"),
-                        "source": x.get("source")})
+                        "source": x.get("source"), "note": x.get("note"),
+                        "措施类型": "单价措施"})
         if not raw:
             for u in result.get("分专业") or []:
                 if isinstance(u, dict) and u.get("总价措施费") is not None:
@@ -371,7 +417,7 @@ def _std_measures(result: dict) -> list[dict]:
                         "单位": "项", "工程量": 1.0,
                         "计算基础": "分部分项工程费",
                         "合价": u.get("总价措施费"),
-                        "依据": "各专业按费率取费"})
+                        "依据": "各专业按费率取费", "措施类型": "组织措施"})
     rows = []
     for i, x in enumerate(raw, 1):
         x = x if isinstance(x, dict) else {"合价": x}
@@ -386,6 +432,8 @@ def _std_measures(result: dict) -> list[dict]:
             "费率%": "" if rate is None else float(rate),
             "合价": round(float(x.get("合价") or 0), 2),
             "依据": x.get("依据") or x.get("说明") or "",
+            "note": x.get("note") or "",
+            "措施类型": x.get("措施类型") or x.get("类别") or x.get("类型") or "",
             "source": x.get("source") or COMPUTED,
         })
     # 明细没覆盖到「总价措施（组织措施）」/「措施费覆盖」时补一行差额：
@@ -414,6 +462,9 @@ def _std_measures(result: dict) -> list[dict]:
                 "费率%": "", "合价": residual,
                 "依据": "措施项目合计 {:,.2f} − 明细合计 {:,.2f}（减法残差，非独立复算）"
                         .format(float(authoritative), detail_sum),
+                # 残差是「总价/未展开」那一段的差额（单价措施逐项有定额量，不需要残差），
+                # 故归组织措施；名称照写原样，读者在表-05 上看得到它是残差。
+                "措施类型": "组织措施",
                 "source": COPIED,
             })
     return rows
@@ -1000,7 +1051,22 @@ TABLE07_WHY_FEE = ("差额是综合单价里人材机以外的费用（管理费
                    "本表只到直接费。")
 
 
-def _std_table07_rows(result: dict, *, db: str | None = None):
+def _std_resource_summary(result: dict, *, db: str | None = None) -> dict:
+    """表-07 / 表-10 共用的**一次**消耗量库查询（只读）。
+
+    两张表必须从同一份 ``summarize`` 结果出发：表-10 自称「表-07 材料段前 N 条」，
+    各查一次库等于给同一批材料两套数（补价表被改、库被重建时立刻分叉）。查询逻辑
+    与锁册/补价口径只在 ``resource_summary`` 一处，本模块不复制。
+    """
+    bills = result.get("清单明细")
+    bills = bills if isinstance(bills, list) else []
+    return _RS.summarize(bills, db=db or _RS.default_db(),
+                         tax_mode=str(result.get("计税方式") or result.get("计税")
+                                      or "一般计税"))
+
+
+def _std_table07_rows(result: dict, *, db: str | None = None,
+                      got: dict | None = None):
     """表-07 人工材料机械汇总：按类别分段 + 段小计 + 全表总计。
 
     数据全部来自 ``resource_summary.summarize``（本函数只排版，不改数）：
@@ -1010,14 +1076,13 @@ def _std_table07_rows(result: dict, *, db: str | None = None):
     - 无定额编号 → 一行说明 + 一行合计（金额写 ``NO_AMOUNT``）。「无法汇总」与
       「合计为零」必须一眼分得开，多专业汇总结果正是这一支。
 
+    ``got`` 给定时直接用它（``export_standard`` 只查一次库，与表-10 共用），
+    为 None 时才自己调 `_std_resource_summary`。
+
     返回 ``(rows, notes, total)``；``total`` 覆盖合计行（``own_total=True`` 时本表
     自带小计/总计行，`_std_sheet` 不再自动追加合计）。
     """
-    bills = result.get("清单明细")
-    bills = bills if isinstance(bills, list) else []
-    got = _RS.summarize(bills, db=db or _RS.default_db(),
-                        tax_mode=str(result.get("计税方式") or result.get("计税")
-                                     or "一般计税"))
+    got = got if isinstance(got, dict) else _std_resource_summary(result, db=db)
     items = got["items"]
     stats = got["stats"]
 
@@ -1276,15 +1341,750 @@ def _std_table12_rows(result: dict):
     return rows, notes, ("税金", "合计"), total
 
 
+# ---------------------------------------------------------------------------
+# 表-01 封面 / 表-02 总说明 / 表-05 措施项目汇总 / 表-06 其他项目 / 表-10 主要材料
+#
+# 这五张表与前面八张表的关系：
+#   · 表-01/02 是**封面与口径页**——读者先看它们，再看钱；
+#   · 表-05 是表-11 的**汇总视角**（两段分开，单价措施 / 组织措施）；
+#   · 表-06 是「其他项目」的分类展开（五类，专业工程暂估价计税时扣除）；
+#   · 表-10 是表-07 材料段的**前 N 条**（不是全部材料）。
+# 三个不许犯的错：把「没有明细」写成 0.00；把「前 30 条」读成「全部材料」；
+# 把「引用源表」藏在明细里（表-02 第 4 条就是为它存在的）。
+# ---------------------------------------------------------------------------
+
+#: 表-05 单价措施段的六类（2017/2024 口径一致：这几类才有定额量与单价分析）
+UNIT_MEASURE_KINDS = ("脚手架", "模板", "垂直运输", "机械进出场", "安拆", "降水")
+#: 表-05 组织措施段的三类（按费率计取，无定额量）
+ORG_MEASURE_KINDS = ("安全文明施工", "临时设施", "其他总价措施")
+
+#: 名称关键词 → 类别。顺序有意义：「进出场及安拆」先命中进出场（两类同在单价段，
+#: 归哪一类不影响小计，只影响展开展示位置）。
+MEASURE_KEYWORDS = (
+    ("脚手架", ("脚手架",)),
+    ("模板", ("模板", "支模")),
+    ("垂直运输", ("垂直运输",)),
+    ("机械进出场", ("进出场", "场外运输")),
+    ("安拆", ("安拆", "拆装", "安装拆除")),
+    ("降水", ("降水", "井点", "排水")),
+    ("安全文明施工", ("安全文明", "安全施工", "文明施工", "环境保护")),
+    ("临时设施", ("临时设施",)),
+)
+
+
+def _measure_kind(row: dict) -> tuple[str, str]:
+    """一个措施项 → ``(段, 类别)``。段只有 ``单价措施`` / ``组织措施`` 两种。
+
+    判定顺序（结构化优先，名称关键词兜底，最后按「单价措施只有六类」的常识归类）：
+
+    1. 行上带 ``措施类型``（``_std_measures`` 从 ``措施一/二明细`` 与 ``总价措施费``
+       打好的标记）时以它为准；
+    2. 名称命中 `MEASURE_KEYWORDS` 时按命中的类别定段；
+    3. 都没命中 → 组织措施。理由：单价措施就是那 6 类（脚手架/模板/垂直运输/
+       机械进出场/安拆/降水），名称里一个都不含却要给定额量的情形不存在；
+       残差行（「措施明细未覆盖的差额」等）也走这一支。原项目名照写，读者可核。
+    """
+    explicit = str(row.get("措施类型") or "").strip()
+    name = str(row.get("项目名称") or "")
+    hit = ""
+    for kind, words in MEASURE_KEYWORDS:
+        if any(w in name for w in words):
+            hit = kind
+            break
+    if "单价" in explicit or "措施一" in explicit or "措施二" in explicit:
+        seg = "单价措施"
+    elif "组织" in explicit or "总价" in explicit:
+        seg = "组织措施"
+    elif hit:
+        seg = "单价措施" if hit in UNIT_MEASURE_KINDS else "组织措施"
+    else:
+        seg = "组织措施"
+    if seg == "单价措施":
+        kind = hit if hit in UNIT_MEASURE_KINDS else "其他单价措施"
+    else:
+        kind = hit if hit in ORG_MEASURE_KINDS else "其他总价措施"
+    return seg, kind
+
+
+def _std_measure_total(result: dict):
+    """项目级措施费合计（``措施项目合计`` 优先，退到 ``总价措施费``）；取不到返回 None。"""
+    for key in ("措施项目合计", "措施费合计", "总价措施费"):
+        if result.get(key) is not None:
+            return round(float(_std_amount(result.get(key), "合计")["金额"]), 2)
+    return None
+
+
+def _std_table05_rows(result: dict, measures: list[dict]):
+    """表-05 措施项目汇总：单价措施段 + 组织措施段，各段小计，最后合计。
+
+    与表-11（明细）的关系写在表脚：本表是**汇总视角**，逐项工程量/费率/依据在表-11。
+    两条硬约束：
+
+    1. ``单价小计 + 组织小计 == 合计``（本表内部自洽）；
+    2. ``合计 == result 的措施项目合计``（取得到时）—— 差额由表-11 的残差行带出，
+       本表把它归入组织措施段，故两段的分类口径不会把差额吞掉。
+
+    **本工程没有的类别不占金额行**：写 0.00 是「算出来是零」，与「没有这一项」是
+    两件事；也不能写 ``NO_AMOUNT`` 塞进段里（那样小计就不是各行之各了）。
+    做法是把缺的类别在表脚点名——「本工程无此项」比一行假零更有信息量。
+
+    **两段的「小计」行无条件出现**（该段没有项时金额写 ``NO_AMOUNT``）：两段分开
+    是本表的立表口径，某段为空就整段消失的话，读者会以为我们只做了组织措施。
+
+    返回 ``(rows, notes, total)``。
+    """
+    segs = {"单价措施": [], "组织措施": []}
+    for m in measures or []:
+        seg, kind = _measure_kind(m)
+        segs[seg].append((kind, m))
+
+    rows: list[dict] = []
+    if not any(segs[k] for k in segs):
+        # 一个措施项都没有：先说清为什么，再照样给出两段小计与合计（都写占位符）
+        rows.append({
+            "序号": "注", "项目名称": ("本工程无措施项目明细：结果既未给出措施项，"
+                                    "也未给出措施项目合计，两段均无从汇总。"),
+            "措施类别": "", "金额": NO_AMOUNT, "计算依据": "", "备注": "",
+            "source": "",
+        })
+    seg_totals: dict[str, float | None] = {}
+    seq = 0                      # 只给数据行编号：小计行不占号（否则序号会跳号）
+    for seg, kinds in (("单价措施", UNIT_MEASURE_KINDS + ("其他单价措施",)),
+                       ("组织措施", ORG_MEASURE_KINDS)):
+        total = 0.0
+        has_any = False
+        for kind in kinds:
+            members = [m for k, m in segs[seg] if k == kind]
+            if not members:
+                continue
+            has_any = True
+            amount = round(sum(float(m["合价"]) for m in members), 2)
+            total += amount
+            names = [str(m["项目名称"]) for m in members]
+            # 备注永远写清这个类别是由哪个（些）措施项凑出来的：读者核表-11 时
+            # 要能一眼对上，只有一个子目时也不留空。
+            note = (names[0] if len(names) == 1
+                    else "含 %d 项：%s" % (len(names), "、".join(names)))
+            seq += 1
+            rows.append({
+                "序号": seq, "项目名称": kind, "措施类别": seg,
+                "金额": amount,
+                "计算依据": "按定额/费率逐项计取（明细见表-11）",
+                "备注": note,
+                "source": _std_merge([m.get("source") for m in members]),
+            })
+        seg_totals[seg] = round(total, 2) if has_any else None
+        rows.append({
+            "序号": "小计", "项目名称": "%s小计" % seg, "措施类别": seg,
+            "金额": NO_AMOUNT if not has_any else round(total, 2),
+            "计算依据": "本段各行金额之和",
+            "备注": "" if has_any else "本段无此项（不是金额为零）",
+            "source": TOTAL_ROW,
+        })
+
+    authoritative = _std_measure_total(result)
+    seg_sum = round(sum(v for v in seg_totals.values() if v is not None), 2)
+    if any(segs[k] for k in segs) or authoritative is not None:
+        total_amount = authoritative if authoritative is not None else seg_sum
+    else:
+        total_amount = None
+
+    rows.append({
+        "序号": TOTAL_ROW,
+        "项目名称": "措施项目合计（单价措施 + 组织措施）",
+        "措施类别": "",
+        "金额": NO_AMOUNT if total_amount is None else round(total_amount, 2),
+        "计算依据": "单价措施小计 + 组织措施小计",
+        "备注": "",
+        "source": TOTAL_ROW,
+    })
+
+    # ---- 表脚 ------------------------------------------------------------
+    notes: list[str] = []
+    if total_amount is not None:
+        notes.append("本表与表-11「措施」是同一批措施费的两个视角：本表按"
+                     "单价措施/组织措施两段汇总（单价小计 %s 元 + 组织小计 %s 元 = "
+                     "%s 元），表-11 列逐项的工程量、费率与计价依据；两表合计一致。"
+                     % (_money_text(seg_totals.get("单价措施")),
+                        _money_text(seg_totals.get("组织措施")),
+                        _money_text(total_amount)))
+    if authoritative is not None and abs(round(authoritative - seg_sum, 2)) > 0.02:
+        notes.append("措施项目合计 %s 元与措施明细之和 %s 元相差 %s 元：差额由表-11 末行"
+                     "的「减法残差」带出（标 copied_from_source），本表已计入组织措施段。"
+                     % (_money_text(authoritative), _money_text(seg_sum),
+                        _money_text(round(authoritative - seg_sum, 2))))
+    # 缺项点名：单价措施六类里没出现的、组织措施三类里没出现的，一律说出来。
+    # 不能只在「该段有其它项」时才报——整段缺失（多专业结果只有总价措施费）
+    # 更要说明，否则读者会以为单价措施为零。
+    missing_unit = [k for k in UNIT_MEASURE_KINDS
+                    if not [m for k2, m in segs["单价措施"] if k2 == k]]
+    missing_org = [k for k in ORG_MEASURE_KINDS
+                   if not [m for k2, m in segs["组织措施"] if k2 == k]]
+    # 一个措施项都没有时已在首行说明「两段均无从汇总」，再逐类点名 9 项只是噪声
+    if any(segs[k] for k in segs) and (missing_unit or missing_org):
+        parts = []
+        if missing_unit:
+            parts.append("单价措施：%s" % "、".join(missing_unit))
+        if missing_org:
+            parts.append("组织措施：%s" % "、".join(missing_org))
+        notes.append("未列出的类别＝本工程无此项（不是金额为零，故不占金额行）——%s。"
+                     "如需补列，请核表-11 明细或措施项目合计是否漏项。" % "；".join(parts))
+
+    return rows, notes, {"金额": NO_AMOUNT if total_amount is None else round(total_amount, 2)}
+
+
+# ---- 表-02：出数项的来源清单（「哪些是抄的」写在最前面） ---------------------
+
+def _std_source_items(result: dict, bills: list[dict],
+                      measures: list[dict]) -> list[dict]:
+    """逐个出数项：``项 / 位置（哪张表）/ 金额 / source / 原因 / 组``。
+
+    表-02 的两条口径都从这里取，保证「重要提示」列出的项与占比拆分是同一批行：
+
+    - ``组`` ∈ {分部分项, 措施费, 其他项目, 规费, 汇总层级}；
+      前四组是互斥项（相加 = 税前工程造价），``汇总层级`` 是同一笔钱的高层表述，
+      **不进占比**（与 ``provenance.summary`` 排除汇总层级同一纪律）。
+    """
+    out: list[dict] = []
+    for r in bills:
+        label = ("清单项 %s %s" % (r.get("清单编码") or "", r.get("清单名称") or "")).strip()
+        out.append({"项": label, "位置": "表-04", "金额": float(r.get("合价") or 0),
+                    "source": r.get("source") or COMPUTED,
+                    "原因": r.get("note") or "", "组": "分部分项"})
+    for r in measures:
+        out.append({"项": "措施项目－%s" % (r.get("项目名称") or ""), "位置": "表-11",
+                    "金额": float(r.get("合价") or 0),
+                    "source": r.get("source") or COMPUTED,
+                    "原因": r.get("note") or r.get("依据") or "", "组": "措施费"})
+    detail = result.get("规费明细")
+    if isinstance(detail, list) and detail:
+        for x in detail:
+            x = x if isinstance(x, dict) else {"金额": x}
+            out.append({"项": "规费－%s" % (x.get("费用项目") or x.get("项目") or ""),
+                        "位置": "表-12",
+                        "金额": round(float(_std_amount(x, "金额")["金额"]), 2),
+                        "source": x.get("source") or COMPUTED,
+                        "原因": x.get("说明") or "", "组": "规费"})
+    elif result.get("规费") is not None:
+        blk = _std_amount(result.get("规费"))
+        out.append({"项": "规费（合计）", "位置": "表-12",
+                    "金额": round(blk["金额"], 2), "source": blk["source"],
+                    "原因": blk["note"], "组": "规费"})
+    rows_detail, meta = _std_other_detail(result)
+    if rows_detail:
+        for x in rows_detail:
+            x = x if isinstance(x, dict) else {"金额": x}
+            out.append({"项": "其他项目－%s" % (x.get("名称") or x.get("类别") or ""),
+                        "位置": "表-06",
+                        "金额": round(float(_std_amount(x, "金额")["金额"]), 2),
+                        "source": x.get("source") or (_std_other_block_source(meta)),
+                        "原因": x.get("备注") or "", "组": "其他项目"})
+    elif result.get("其他项目") is not None:
+        blk = _std_amount(result.get("其他项目"))
+        out.append({"项": "其他项目（合计）", "位置": "表-06",
+                    "金额": round(blk["金额"], 2), "source": blk["source"],
+                    "原因": blk["note"], "组": "其他项目"})
+    for label, key in (("税前工程造价", "税前造价"), ("税前工程造价", "税前工程造价"),
+                       ("税金", "税金"), ("工程总造价", "工程总造价"),
+                       ("费用合计", "费用合计")):
+        block = result.get(key)
+        if block is None:
+            continue
+        blk = _std_amount(block, "税金") if key == "税金" else _std_amount(block, "合计")
+        amount = round(blk["金额"], 2)
+        if any(x["组"] == "汇总层级" and x["项"] == label and
+               abs(x["金额"] - amount) < 0.005 for x in out):
+            continue                                  # 同一笔钱不重复列（两个键同义）
+        out.append({"项": label, "位置": "表-08" if label == "税前工程造价" else "表-13",
+                    "金额": amount, "source": blk["source"], "原因": blk["note"],
+                    "组": "汇总层级"})
+    return out
+
+
+def _std_other_block_source(meta) -> str:
+    """其他项目明细块自身的 source（明细行没标记时继承它，不默认洗成 computed）。"""
+    if isinstance(meta, dict) and meta.get("source"):
+        return str(meta["source"])
+    return COMPUTED
+
+
+def _std_provenance_split(items: list[dict]) -> dict:
+    """按 source 拆分四项互斥费（分部分项/措施费/其他项目/规费）。
+
+    逐行分桶，不按组整体分：措施费里 1,200.00 是引擎算得、3,000.00 是抄源表时，
+    整组按 ``copied`` 计会把 1,200.00 也算成「抄的」——那是另一种失真。
+    """
+    computed = 0.0
+    copied = 0.0
+    n_copied = 0
+    groups: dict[str, list] = {}
+    for x in items:
+        if x["组"] == "汇总层级":
+            continue
+        if x["source"] == COMPUTED:
+            computed += x["金额"]
+        else:
+            copied += x["金额"]
+            n_copied += 1
+        groups.setdefault(x["组"], [0.0, 0.0])
+        groups[x["组"]][0 if x["source"] == COMPUTED else 1] += x["金额"]
+    computed = round(computed, 2)
+    copied = round(copied, 2)
+    total = round(computed + copied, 2)
+    return {"computed": computed, "copied": copied, "total": total,
+            "引用源表项数": n_copied,
+            "占比%": round(computed / total * 100.0, 2) if total else 0.0,
+            "分组": {k: (round(v[0], 2), round(v[1], 2)) for k, v in groups.items()}}
+
+
+def _std_table02_rows(result: dict, bills: list[dict], measures: list[dict],
+                      got: dict | None = None):
+    """表-02 总说明：编制依据 / 计价方式 / 材料价格来源 / 重要提示 / 未包含内容。
+
+    **第 4 条（重要提示）是这张表存在的意义**：成果书里「钱对上了」必须能一眼看出
+    哪几笔是抄源表的。所以凡 ``source=copied_from_source`` 的项，逐条列出
+    「哪一项、多少金额、为什么引用源表、在哪张表」，一条也不许并进汇总数里。
+
+    每行的 ``source`` 只标**该行携带的那一笔金额**的来源：只有「重要提示」段的明细行
+    是 ``copied_from_source``（它们各自就是一笔抄来的钱）；编制依据/计价方式/未包含
+    内容不带金额，「材料价格来源」是与来源有关的**汇总性叙述**、本身不是一笔钱，
+    三者都记 ``computed``，并在表脚说明这条规则。好处是机检得了：
+    「本表 copied_from_source 的行数 == 成果书里抄源表的项数」。
+
+    返回 ``(rows, notes)``。
+    """
+    items = _std_source_items(result, bills, measures)
+    split = _std_provenance_split(items)
+    copied_items = [x for x in items if x["source"] != COMPUTED]
+    rows: list[dict] = []
+
+    # 1) 编制依据 ---------------------------------------------------------
+    standard = str(result.get("口径") or result.get("standard")
+                   or result.get("标准") or "").strip()
+    if not standard:
+        basis_body = ("未提供：结果里没有「口径」/「标准」字段，"
+                      "本次出件的定额与费率体系无法判定。")
+        basis_ref = "未提供"
+    else:
+        basis_ref = standard
+        if "2024" in standard:
+            basis_body = ("按「%s」口径编制：依据 GB/T 50500-2024《建设工程工程量"
+                          "清单计价规范》与赣建城镇〔2025〕50号配套取费文件。" % standard)
+        elif "2017" in standard:
+            basis_body = ("按「%s」口径编制：依据 2017 版《江西省建设工程定额》"
+                          "（房屋建筑与装饰、通用安装、市政、园林绿化消耗量定额及"
+                          "统一基价表）与配套费用定额。" % standard)
+        else:
+            basis_body = ("按「%s」口径编制：该体系未在本地登记，定额与费率来源"
+                          "未核实，金额仅供内部核对。" % standard)
+    rows.append({"序号": "1", "说明项目": "编制依据", "内容": basis_body,
+                 "依据": basis_ref, "source": COMPUTED})
+
+    # 2) 计价方式 ---------------------------------------------------------
+    mode = str(result.get("计税") or result.get("计税方式") or "").strip()
+    rate = result.get("税率")
+    if rate is None:
+        rate = result.get("税率%")
+    if rate is None and isinstance(result.get("税金"), dict):
+        rate = result["税金"].get("税率%")
+    tax_block = result.get("税金")
+    tax_amount = _std_project_tax(result)
+    if not mode:
+        mode_body = "未提供：结果里没有「计税」/「计税方式」字段。"
+    else:
+        mode_body = "%s" % mode
+        mode_body += ("，税率 %s%%" % format(float(rate), "g")
+                      if rate is not None
+                      else "，税率未提供（结果无「税率」字段）")
+        if tax_amount is not None:
+            base = None
+            if isinstance(tax_block, dict):
+                base = tax_block.get("计税基数")
+            mode_body += "。计税基数 %s 元，税金 %s 元" % (
+                _money_text(base if base is not None else _std_project_pre(result)),
+                _money_text(tax_amount))
+        mode_body += "。"
+    rows.append({"序号": "2", "说明项目": "计价方式", "内容": mode_body,
+                 "依据": "result.计税 / result.税率", "source": COMPUTED})
+
+    # 3) 材料价格来源（按 provenance 拆分四项互斥费） ----------------------
+    if split["total"]:
+        body = ("四项互斥费合计 %s 元：引擎复算 %s 元（%s%%）、引用源表 %s 元（%d 项）。"
+                % (_money_text(split["total"]), _money_text(split["computed"]),
+                   _money_text(split["占比%"]).replace(",", ""),
+                   _money_text(split["copied"]), split["引用源表项数"]))
+        if split["copied"] < 0:
+            # 负数引用源表只有一种来路：表-11 的减法残差（源表措施费低于明细合计）。
+            # 不解释一句，读者会把「占比 105.61%」当成算错。
+            body += ("引用源表为负值：表-11 存在负数残差（源表措施费低于明细合计），"
+                     "引擎复算占比因此可能超过 100%%，这是减法残差算式的直接结果，"
+                     "不是分摊错误。")
+    else:
+        body = "四项互斥费合计取不到值：结果既无清单明细也无费用块。"
+    material_notes = []
+    stats = (got or {}).get("stats") or {}
+    has_items = bool((got or {}).get("items"))
+    for name in stats.get("补价行") or []:
+        material_notes.append(name)
+    if material_notes:
+        body += ("材料单价：定额价取消耗量库；%s 按人工补价表替换（见表-07 备注）。"
+                 % "、".join(material_notes))
+    elif has_items:
+        body += ("材料单价：取消耗量库定额价（表-07 逐条人材机已展开），"
+                 "本工程材料未发生人工补价替换（补价表对这些材料名无命中）。")
+    else:
+        body += ("材料单价来源无法逐项判定：本结果无逐条人材机（清单明细缺定额编号），"
+                 "表-07 与表-10 均未展开。")
+    rows.append({"序号": "3", "说明项目": "材料价格来源", "内容": body,
+                 "依据": "表-01～表-13 的 source 列汇总", "source": COMPUTED})
+
+    # 4) 重要提示：逐条列出 copied_from_source ---------------------------
+    rows.append({"序号": "4", "说明项目": "重要提示",
+                 "内容": ("以下金额**直接引用源表**（source=copied_from_source），"
+                          "不是引擎复算的结果；引用源表与独立复算不是同一件事，"
+                          "请在使用前核对源表。"),
+                 "依据": "source 列", "source": COMPUTED})
+    if copied_items:
+        n = len(copied_items)
+        for i, x in enumerate(copied_items, 1):
+            reason = x["原因"] or "结果未给出引用原因（源值覆盖，未留说明）"
+            rows.append({
+                "序号": "4.%d" % i,
+                "说明项目": "引用源表 %d/%d：%s" % (i, n, x["项"]),
+                "内容": "金额 %s 元；原因：%s" % (_money_text(x["金额"]), reason),
+                "依据": x["位置"],
+                "source": COPIED,
+            })
+    else:
+        rows.append({"序号": "4.1", "说明项目": "引用源表项",
+                     "内容": ("无引用源表项：全表金额均由引擎复算"
+                              "（source 全为 computed），本成果书没有抄源表的金额。"),
+                     "依据": "source 列", "source": COMPUTED})
+
+    # 5) 未包含内容 -------------------------------------------------------
+    rows.append({"序号": "5", "说明项目": "未包含内容",
+                 "内容": "以下内容不在本成果书的金额范围或口径内，使用时请注意。",
+                 "依据": "—", "source": COMPUTED})
+    excl = [
+        ("措施项目的人材机未纳入表-07：结果只给措施项金额，未给措施定额量与"
+         "定额编号，措施费的人材机无从展开。"),
+        ("清单规则未参与本次取价（bill_rules 由清单层消费，本次取价只按体系选"
+         "定额库与费用文件）；本表不对清单规则符合性作结论。"),
+    ]
+    if not (isinstance(result.get("规费明细"), list) and result.get("规费明细")):
+        excl.append("规费只到合计：结果未返回社会保险费/住房公积金/工程排污费等"
+                    "分项，明细见表-12 说明。")
+    detail_rows, _meta = _std_other_detail(result)
+    if not detail_rows:
+        excl.append("其他项目只有合计金额：结果未返回暂列金额/材料暂估价/"
+                    "专业工程暂估价/计日工/总承包服务费的分类明细，见表-06 备注。")
+    if stats.get("未计价行数"):
+        excl.append("%d 行未计价主材/设备（消耗量库类别 4/5，单价为占位值）"
+                    "未计入表-07 与表-10：它们是甲供/待定价主材。"
+                    % int(stats["未计价行数"]))
+    for i, text in enumerate(excl, 1):
+        rows.append({"序号": "5.%d" % i, "说明项目": "未包含 %d" % i,
+                     "内容": text, "依据": "", "source": COMPUTED})
+
+    # 合计行：说明条目数 + 引用源表条数 -----------------------------------
+    rows.append({
+        "序号": TOTAL_ROW, "说明项目": "说明条目合计",
+        "内容": "共 %d 条，其中引用源表 %d 条（逐条列于「重要提示」段）。"
+                % (len(rows), len(copied_items)),
+        "依据": "", "source": TOTAL_ROW,
+    })
+
+    notes = ["本表的 source 列只标该行携带的那笔钱的来源：「重要提示」段的明细行"
+             "逐条标 copied_from_source，就是成果书里抄源表的那些钱（本表这部分的"
+             "行数 = 引用源表项数）；编制依据/计价方式/未包含内容不带金额，"
+             "「材料价格来源」是汇总性叙述而非一笔钱，均记 computed。"]
+    return rows, notes
+
+
+# ---- 表-06 其他项目 --------------------------------------------------------
+
+#: 表-06 的五类（顺序即成果书顺序，与 other_items.KINDS 的前五项一致）
+OTHER_KINDS = ("暂列金额", "材料暂估价", "专业工程暂估价", "计日工", "总承包服务费")
+
+
+def _std_other_detail(result: dict):
+    """其他项目分类明细 → ``(明细列表 | None, 明细块)``。
+
+    支持三种既有形态：``其他项目明细`` 是 ``{"明细": [...]}``（``other_items.build``
+    的产出）、是一个裸列表、或 ``其他项目`` 自己带 ``明细``。都没有则返回 ``(None, None)``
+    —— 那时只有合计金额，五类金额只能写占位符。
+    """
+    for key in ("其他项目明细", "其他项目"):
+        block = result.get(key)
+        if isinstance(block, dict) and isinstance(block.get("明细"), list):
+            return block["明细"], block
+        if key == "其他项目明细" and isinstance(block, list):
+            return block, {}
+    return None, None
+
+
+def _std_other_rows_normalized(detail: list[dict]) -> list[dict]:
+    """明细按五类归一（不认识的类别归「其他」，与 other_items.KINDS 同口径）。"""
+    out = []
+    for x in detail or []:
+        x = x if isinstance(x, dict) else {"金额": x}
+        kind = str(x.get("类别") or "其他").strip()
+        if kind not in OTHER_KINDS and kind != "其他":
+            kind = "其他"
+        out.append({"类别": kind, "名称": x.get("名称") or kind,
+                    "金额": round(float(_std_amount(x, "金额")["金额"]), 2),
+                    "计税": x.get("计税", x.get("是否计税")),
+                    "计税扣除": x.get("计税扣除", x.get("计税时扣除")),
+                    "计算式": x.get("计算式") or "", "备注": x.get("备注") or "",
+                    "source": x.get("source") or ""})
+    return out
+
+
+def _std_table06_rows(result: dict):
+    """表-06 其他项目：五类分别列 + 合计 + 计税/计税时扣除。
+
+    口径（GB 50500 / other_items 注释同源）：
+
+    - 暂列金额：发包人掌握，计入合同价、**不参与取费**（只计税），结算按实调整；
+    - 材料暂估价：已计入综合单价的材料费，本表**不再单列金额**（仅分类台账）；
+    - 专业工程暂估价：单独列项，**计税基数中扣除**（`计税时扣除` 列标「是」）；
+    - 计日工 / 总承包服务费：参与计税。
+
+    没有分类明细时：五类照样列出来（说明是这五类），金额写 ``NO_AMOUNT``，
+    备注写「明细未提供」，合计仍取 ``其他项目`` 的金额——「没有分类」不等于「没有钱」。
+
+    返回 ``(rows, notes, total)``。
+    """
+    detail, meta = _std_other_detail(result)
+    normalized = _std_other_rows_normalized(detail) if detail else []
+    block_source = _std_other_block_source(meta)
+
+    rows: list[dict] = []
+    if normalized:
+        for kind in OTHER_KINDS + ("其他",):
+            members = [x for x in normalized if x["类别"] == kind]
+            if not members:
+                continue
+            amount = round(sum(x["金额"] for x in members), 2)
+            taxable = [bool(x["计税"]) for x in members if x["计税"] is not None]
+            deduct = [bool(x["计税扣除"]) for x in members if x["计税扣除"] is not None]
+            if kind == "专业工程暂估价" and not deduct:
+                deduct = [True]                              # 结构口径：这一类必扣
+            parts = []
+            for x in members:
+                text = x["名称"] if x["名称"] != kind else ""
+                if x["计算式"]:
+                    text = ("%s %s" % (text, x["计算式"])).strip()
+                if x["备注"]:
+                    text = ("%s（%s）" % (text, x["备注"])).strip()
+                if text:
+                    parts.append(text)
+            rows.append({
+                "序号": len(rows) + 1, "项目": kind, "金额": amount,
+                "计税": "是" if all(taxable) else ("否" if taxable else ""),
+                "计税时扣除": "是" if all(deduct) else ("否" if deduct else ""),
+                "备注": "；".join(parts),
+                "source": _std_merge([x["source"] for x in members]) or block_source,
+            })
+        missing = [k for k in OTHER_KINDS if not [x for x in normalized if x["类别"] == k]]
+    else:
+        total_text = _money_text(_std_other_amount(result)[0])
+        for i, kind in enumerate(OTHER_KINDS, 1):
+            rows.append({
+                "序号": i, "项目": kind, "金额": NO_AMOUNT, "计税": "", "计税时扣除": "",
+                "备注": ("明细未提供：结果只给出其他项目合计 %s 元（未分类到五类），"
+                         "本行金额无从拆分。" % total_text),
+                "source": block_source,
+            })
+        missing = []
+
+    amount, amount_source = _std_other_amount(result)
+    total = {"金额": NO_AMOUNT if amount is None else round(amount, 2)}
+
+    # ---- 表脚 ------------------------------------------------------------
+    notes = ["暂列金额不参与取费（只计入合同价并计税），结算按实调整；"
+             "本表合计与表-08「其他项目」列同源。"]
+    notes.append("材料暂估价已计入综合单价的材料费，本表不再单列金额（此处仅作"
+                 "分类台账，避免与综合单价重复计取）。")
+    deduct_total = _std_other_deduct(result, normalized, meta)
+    if deduct_total is not None and abs(deduct_total) > 0.005:
+        notes.append("专业工程暂估价单独列项，**计税基数中扣除 %s 元**"
+                     "（见表-12「计税扣除」行与表-13 计税基数的推导）。"
+                     % _money_text(deduct_total))
+    else:
+        notes.append("专业工程暂估价：本工程未提供该项，计税基数未扣除"
+                     "（若确有专业暂估，请补明细后重出）。")
+    if missing:
+        notes.append("未列出的类别＝本工程无此项（不是金额为零）：%s。" % "、".join(missing))
+    return rows, notes, total
+
+
+def _std_other_amount(result: dict):
+    """``(其他项目合计 | None, source)``：``其他项目`` 金额块 → 明细块合计。"""
+    detail, meta = _std_other_detail(result)
+    if isinstance(meta, dict) and meta.get("合计") is not None:
+        return round(float(meta["合计"]), 2), _std_other_block_source(meta)
+    if result.get("其他项目") is not None:
+        blk = _std_amount(result.get("其他项目"))
+        return round(blk["金额"], 2), blk["source"]
+    return None, COMPUTED
+
+
+def _std_other_deduct(result: dict, normalized: list[dict], meta):
+    """计税时扣除的金额：明细块自带的 ``计税时扣除`` → 专业工程暂估价之和。"""
+    if isinstance(meta, dict) and meta.get("计税时扣除") is not None:
+        return round(float(meta["计税时扣除"]), 2)
+    if result.get("计税扣除") is not None:
+        return round(float(result["计税扣除"]), 2)
+    if normalized:
+        return round(sum(x["金额"] for x in normalized
+                         if x["类别"] == "专业工程暂估价"), 2)
+    return None
+
+
+# ---- 表-10 主要材料 --------------------------------------------------------
+
+#: 表-10 列头（``source`` 仍是最后一列；``规格型号`` 留空并在表脚说明）
+T10_COLS = ("序号", "材料名称", "规格型号", "单位", "数量", "单价", "合价",
+            "占材料费%", "source")
+
+
+def _std_table10_rows(got: dict | None, *, top_n: int = 30):
+    """表-10 主要材料：表-07 材料段按合价降序取前 ``top_n`` 条。
+
+    数据源是 `_std_resource_summary` 的**同一份**聚合结果（不重新查库）：表-10 的
+    每一行都必须能在表-07 材料段里逐字找到，否则两张表就是两本账。
+
+    占比分母是**材料小计**（表-07 材料段合计），不是全表合计、更不是本表前 N 条之和
+    —— 后者会让「占比合计」恒等于 100%，把「只列了前 30 条」这件事掩盖掉。
+
+    返回 ``(rows, notes, total)``；无材料时一行说明 + 占位符（不写 0.00、不编材料）。
+    """
+    items = [x for x in ((got or {}).get("items") or []) if x.get("类别") == "材料"]
+    groups = (got or {}).get("groups") or {}
+    material_total = round(float((groups.get("材料") or {}).get("合价") or 0), 2)
+
+    if not items:
+        stats = (got or {}).get("stats") or {}
+        if not stats.get("库存在", True):
+            reason = "无法汇总：消耗量库不存在（%s），材料费无从展开。" % stats.get("库")
+        elif not (got or {}).get("stats"):
+            reason = ("无法汇总：本结果无逐条人材机（清单明细缺定额编号），"
+                      "材料费无法展开（材料费金额见表-07 说明）。")
+        else:
+            reason = ("无法汇总：清单明细缺定额编号与定额量，人材机无法展开，"
+                      "材料费无从排序取前 %d 条。" % int(top_n))
+        note = {c: "" for c in T10_COLS}
+        note["序号"] = "注"
+        note["材料名称"] = reason
+        return [note], [], {"合价": NO_AMOUNT, "source": TOTAL_ROW}
+
+    ordered = sorted(items, key=lambda x: (-float(x["合价"] or 0), str(x["名称"])))
+    limit = int(top_n) if top_n and int(top_n) > 0 else len(ordered)
+    top = ordered[:limit]
+
+    rows = []
+    for i, x in enumerate(top, 1):
+        amount = round(float(x["合价"] or 0), 2)
+        share = round(amount / material_total * 100.0, 2) if material_total else 0.0
+        rows.append({
+            "序号": i, "材料名称": x["名称"], "规格型号": "",
+            "单位": x["单位"], "数量": x["数量"], "单价": x["单价"],
+            "合价": amount, "占材料费%": share,
+            "source": x.get("source") or COMPUTED,
+        })
+
+    covered = round(sum(r["合价"] for r in rows), 2)
+    cover = round(covered / material_total * 100.0, 2) if material_total else 0.0
+    notes = ["本表为表-07 材料段前 %d 条（本工程材料共 %d 条，按合价降序，"
+             "上限 %d 条），**非全部材料**；表-07 材料费合计 %s 元，本表覆盖 %s 元"
+             "（%s%%）。" % (len(rows), len(ordered), limit,
+                            _money_text(material_total), _money_text(covered),
+                            _money_text(cover).replace(",", ""))]
+    notes.append("占比 = 该材料合价 ÷ 材料费合计（%s 元）× 100%%。"
+                 % _money_text(material_total))
+    notes.append("「规格型号」列留空：消耗量库无此字段（只有人材机编号），"
+                 "规格信息含在名称内，本表不编造。")
+    stats = (got or {}).get("stats") or {}
+    if stats.get("未计价行数"):
+        notes.append("另有 %d 行未计价主材/设备（类别 4/5，单价为占位值）未列入："
+                     "它们是甲供/待定价主材。" % int(stats["未计价行数"]))
+    if stats.get("补价行"):
+        notes.append("其中 %s 的单价按人工补价表替换（source 标 copied_from_source）："
+                     "该行金额来自补价，不是库内定额价。"
+                     % "、".join(stats["补价行"]))
+    return rows, notes, {"合价": covered}
+
+
+# ---- 表-01 封面 ------------------------------------------------------------
+
+#: 封面的五个必填项（顺序即版面顺序）
+COVER_LABELS = ("项目名称", "建设单位", "编制单位", "编制日期", "工程造价")
+
+
+def _std_cover(wb, result: dict):
+    """表-01 封面：单页，无表头、无 source 列（它不是数据表）。
+
+    五项必填：项目名称 / 建设单位 / 编制单位 / 编制日期 / 工程造价（含大写）。
+    取不到就写「未提供」，金额写 ``NO_AMOUNT`` —— 封面是客户最后逐字核对的地方，
+    在这里编一个名字或一个零，比缺一行更坏。
+
+    大写金额**真转**（`cn_amount.to_upper`），不写「待填」：数字都算出来了，
+    大写却让人自己抄，等于把最后一笔校验推给读者。
+    """
+    from datetime import date
+
+    from openpyxl.styles import Alignment, Font
+    ws = wb.create_sheet(SHEET_01)
+    for i, width in enumerate((18, 22, 22, 22, 22, 18), start=1):
+        ws.column_dimensions[chr(ord("A") + i - 1)].width = width
+
+    name = str(result.get("工程名称") or result.get("项目名称") or "").strip() or "未提供"
+    builder = str(result.get("建设单位") or result.get("发包人") or "").strip() or "未提供"
+    compiler = str(result.get("编制单位") or result.get("咨询单位") or "").strip() or "未提供"
+    day = str(result.get("编制日期") or "").strip() or date.today().strftime("%Y年%m月%d日")
+    grand = _std_project_grand(result)
+    money = _money_text(grand) if grand is not None else NO_AMOUNT
+    upper = _CN.to_upper(grand) if grand is not None else ""
+    upper_text = upper or "未提供"
+
+    # 大标题：工程名称。原名已含「工程」时不再追加，免得出现「…工程 工程」
+    title = name if "工程" in name or name == "未提供" else "%s 工程" % name
+    ws["A1"] = title
+    ws["A2"] = "工程造价成果书"
+    ws["A4"] = "项目名称：%s" % name
+    ws["A5"] = "建设单位：%s" % builder
+    ws["A6"] = "编制单位：%s" % compiler
+    ws["A7"] = "编制日期：%s" % day
+    ws["A8"] = "工程造价：%s 元（大写：%s）" % (money, upper_text)
+
+    for cell in ("A1", "A2"):
+        ws[cell].font = Font(name="宋体", size=20 if cell == "A1" else 16, bold=True)
+        ws[cell].alignment = Alignment(horizontal="center", vertical="center")
+    for row in range(4, 9):
+        ws["A%d" % row].font = Font(name="宋体", size=11)
+        ws["A%d" % row].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 34
+    ws.row_dimensions[2].height = 28
+    for row in range(3, 9):
+        ws.row_dimensions[row].height = 24
+    return ws
+
+
 _STD_WIDTHS = {"序号": 6, "清单编码": 16, "清单名称": 30, "项目特征": 40,
                "单位": 8, "工程量": 11, "综合单价": 13, "合价": 15, "source": 20,
                DEPENDS_COL: 12,
                "单位工程": 32, "清单项数": 10, "分部分项": 15, "材料价差": 14,
                "管理费与利润": 16, "措施项目": 15, "未归属差额": 14,
                "其他项目": 13, "规费": 13, "税前工程造价": 16, "税金": 14,
-               "合计": 16, "分摊税率%": 11, "项目名称": 24, "计算基础": 20, "费率%": 9,
+               "合计": 16, "分摊税率%": 11, "项目名称": 26, "计算基础": 20, "费率%": 9,
                "费用项目": 32, "计算基数": 16, "金额": 14, "说明": 52,
-               "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34}
+               "依据": 30, "计税依据": 16, "计税基数": 15, "备注": 34,
+               # 表-01/02/05/06/10 新列
+               "说明项目": 30, "内容": 78, "措施类别": 12, "计算依据": 22,
+               "项目": 22, "计税": 8, "计税时扣除": 12,
+               "材料名称": 30, "规格型号": 22, "数量": 12, "单价": 11,
+               "占材料费%": 11}
 
 
 def _std_no_detail_note(title: str) -> str:
@@ -1398,22 +2198,41 @@ def _std_sheet(wb, title: str, cols, rows: list[dict], amounts=(), total=None,
 
 
 def export_standard(result: dict, path: str, *, allocate_tax: bool = True,
-                    resource_db: str | None = None) -> str:
-    """把结果写成**江西标准造价成果书**（表-03/04/07/08/09/11/12/13，每表带 source 列）。
+                    resource_db: str | None = None,
+                    top_materials: int = 30) -> str:
+    """把结果写成**江西标准造价成果书**（完整 13 表，数据表每表带 source 列）。
 
-    表顺序即江西标准顺序：``表-03 → 表-04 → 表-07 → 表-08 → 表-09 → 表-11 → 表-12
-    → 表-13``。表-01/02/05/06/10 尚未实现（封面/总说明/措施汇总/其他项目/主要材料）。
+    表顺序即江西标准顺序::
+
+        表-01封面 → 表-02总说明 → 表-03单项工程汇总 → 表-04分部分项
+        → 表-05措施项目汇总 → 表-06其他项目 → 表-07人工材料机械汇总
+        → 表-08清单汇总 → 表-09综合单价 → 表-10主要材料 → 表-11措施
+        → 表-12规费税金 → 表-13税金
+
+    五张表的分工（其余八表见各自 ``_std_tableXX_rows`` 的文档）::
+
+        表-01  封面：工程名/建设与编制单位/编制日期/工程造价（含**真转**的大写）
+        表-02  总说明：编制依据/计价方式/材料价格来源/**逐条列引用源表项**/未包含内容
+        表-05  措施项目汇总：单价措施段 + 组织措施段，各段小计，合计=两段之和
+        表-06  其他项目：五类分别列，专业工程暂估价标「计税时扣除」
+        表-10  主要材料：表-07 材料段前 N 条（占比分母=材料小计，非全部材料）
 
     输入 ``result`` 口径（与 ``full_cost.build()`` / ``reconcile()`` 产出兼容）::
 
         result = {
-          "工程名称": str,
+          "工程名称": str, "建设单位": str（可选）, "编制单位": str（可选）,
+          "口径": "2017" | "2024" | "2017-多专业" | ...,
+          "计税": "一般计税" | "简易计税", "税率": 9.0,
           "清单明细":   [{"清单编码","清单名称","项目特征","单位","工程量",
                           "综合单价","合价","source","note"}],
           "措施项目":   [{"名称","单位","工程量","计算基础","费率%","合价",
                           "依据","source","note"}],
+          "措施项目合计": 数值（可选，权威值；缺省时取明细之和）,
           "其他项目":   {"金额","source"} | 数值,
+          "其他项目明细": {"明细": [{"类别","名称","金额","计税","计税扣除","备注"}],
+                          "合计","计税时扣除"}（可选；``other_items.build`` 的产出）,
           "规费":       {"金额","source"} | 数值,
+          "规费明细":   [{"费用项目","计算基数","费率%","金额","source"}],
           "税前造价":   {"金额","source","depends_on_source"} | 数值,
           "税金":       {"计税依据","计税基数","税率%","税金","合计","source","note"},
           "工程总造价": {"金额","source"} | 数值,
@@ -1422,16 +2241,21 @@ def export_standard(result: dict, path: str, *, allocate_tax: bool = True,
 
     缺项不抛错：未给金额按 0.0 出、未给 ``source`` 按 ``computed`` 记（本函数不替调用方
     猜「这是抄来的」——凭空造一笔污染指控和凭空洗白一样坏）。真正的来源必须由
-    ``provenance.mark()`` 在算的时候打上。
+    ``provenance.mark()`` 在算的时候打上。**取不到的金额写 ``NO_AMOUNT``**，
+    不写 0.00：0.00 是「引擎算出来就是零」，「没有明细/没有取到」是另一件事。
 
     ``allocate_tax=True``（默认）：表-08 的分专业行补上 税金/合计，口径是**按各专业
     税前工程造价占比分摊项目级税金**，不是各专业独立计税；表脚写明这一点，并给出
     「分摊税率＝分摊税金÷该专业税前」。``False`` 时与旧行为一字不差（分专业行留空、
     不多列、不加表脚），供需要「原始未分摊」对照的场合使用。
 
-    ``resource_db``：表-07 查消耗量用的库（默认 ``resource_summary.DB``，即
+    ``resource_db``：表-07/表-10 查消耗量用的库（默认 ``resource_summary.DB``，即
     ``out/sjms_quota.sqlite``，只读打开）。测试用夹具库时传这个参数，
-    出件逻辑不用改。
+    出件逻辑不用改。两张表**共用同一次查询**（表-10 自称表-07 材料段的前 N 条，
+    各查一次就可能给出两套数）。
+
+    ``top_materials``：表-10 取前几条（默认 30）。只影响表-10 的展示条数与表脚里的
+    覆盖率，**不影响任何金额的取数口径**。
 
     返回写出的路径（与原路径一致，便于链式调用）。
     """
@@ -1465,6 +2289,12 @@ def export_standard(result: dict, path: str, *, allocate_tax: bool = True,
                     "规费", "未归属差额", "税金", "合计", "source"]
     table12_cols = ["序号", "费用项目", "计算基数", "税率%", "金额", "税金",
                     "合计", "说明", "source"]
+    # 项目名称放在第 2 列（表脚注行的文字落在 cols[1]）：项目名是这一行的身份，
+    # 措施类别是它的分类标签。
+    table05_cols = ["序号", "项目名称", "措施类别", "金额", "计算依据", "备注",
+                    "source"]
+    table06_cols = ["序号", "项目", "金额", "计税", "计税时扣除", "备注", "source"]
+    table02_cols = ["序号", "说明项目", "内容", "依据", "source"]
 
     # 表-03 单项工程汇总 / 表-12 规费税金（金额与口径全部从 result 取）
     (table03_rows, table03_notes,
@@ -1473,30 +2303,48 @@ def export_standard(result: dict, path: str, *, allocate_tax: bool = True,
     (table12_rows, table12_notes,
      table12_amounts, table12_total) = _std_table12_rows(result)
 
-    # 表-07 人工材料机械汇总：逐条查消耗量库（只读）。没有定额编号时本函数自己给出
+    # 表-07/表-10 共用的**一次**消耗量库查询（只读）。没有定额编号时表-07 自己给出
     # 「无清单明细，无法汇总」+ 占位符，故不参与 no_detail（那是表-04/09 的口径）。
-    table07_rows, table07_notes, table07_total = _std_table07_rows(result, db=resource_db)
+    got = _std_resource_summary(result, db=resource_db)
+    table07_rows, table07_notes, table07_total = _std_table07_rows(result, got=got)
+    table10_rows, table10_notes, table10_total = _std_table10_rows(
+        got, top_n=top_materials)
+
+    # 表-05/06/02 的金额全部从 bills/measures/result 取，不重算
+    (table05_rows, table05_notes, table05_total) = _std_table05_rows(result, measures)
+    (table06_rows, table06_notes, table06_total) = _std_table06_rows(result)
+    table02_rows, table02_notes = _std_table02_rows(result, bills, measures, got=got)
 
     # 表-04/09 没有逐条清单明细时：不写「合计 0.00」，改插说明行 + 金额占位符。
     # 这两张表与表-08 是同一本成果书，写 0.00 等于对客户说「分部分项为零」。
     no_detail = not bills
     wb = Workbook()
     wb.remove(wb.active)
-    # 顺序即江西标准成果书顺序：03 → 04 → 07 → 08 → 09 → 11 → 12 → 13
-    _std_sheet(wb, STANDARD_SHEETS[0], table03_cols, table03_rows,
+    # 顺序即江西标准成果书顺序：01 → 02 → 03 → 04 → 05 → 06 → 07 → 08 → 09
+    #                              → 10 → 11 → 12 → 13
+    _std_cover(wb, result)
+    _std_sheet(wb, SHEET_02, table02_cols, table02_rows,
+               notes=table02_notes, own_total=True)
+    _std_sheet(wb, SHEET_03, table03_cols, table03_rows,
                amounts=table03_amounts, total=table03_total, notes=table03_notes)
-    _std_sheet(wb, STANDARD_SHEETS[1], bill_cols, bills, amounts=("合价",),
+    _std_sheet(wb, SHEET_04, bill_cols, bills, amounts=("合价",),
                no_detail=no_detail)
+    _std_sheet(wb, SHEET_05, table05_cols, table05_rows, total=table05_total,
+               notes=table05_notes, own_total=True)
+    _std_sheet(wb, SHEET_06, table06_cols, table06_rows, amounts=("金额",),
+               total=table06_total, notes=table06_notes)
     _std_sheet(wb, SHEET_07, RS07_COLS, table07_rows,
                total=table07_total, notes=table07_notes, own_total=True)
-    _std_sheet(wb, STANDARD_SHEETS[3], summary_cols, summary, amounts=("合计",),
+    _std_sheet(wb, SHEET_08, summary_cols, summary, amounts=("合计",),
                total=summary_total, notes=summary_notes)
-    _std_sheet(wb, STANDARD_SHEETS[4], unit_cols, bills, amounts=("合价",),
+    _std_sheet(wb, SHEET_09, unit_cols, bills, amounts=("合价",),
                no_detail=no_detail)
-    _std_sheet(wb, STANDARD_SHEETS[5], measure_cols, measures, amounts=("合价",))
-    _std_sheet(wb, STANDARD_SHEETS[6], table12_cols, table12_rows,
+    _std_sheet(wb, SHEET_10, T10_COLS, table10_rows, amounts=("合价",),
+               total=table10_total, notes=table10_notes)
+    _std_sheet(wb, SHEET_11, measure_cols, measures, amounts=("合价",))
+    _std_sheet(wb, SHEET_12, table12_cols, table12_rows,
                amounts=table12_amounts, total=table12_total, notes=table12_notes)
-    _std_sheet(wb, STANDARD_SHEETS[7], tax_cols, tax_rows,
+    _std_sheet(wb, SHEET_13, tax_cols, tax_rows,
                amounts=("计税基数", "税金", "合计"))
 
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

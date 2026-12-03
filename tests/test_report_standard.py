@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Task 5：造价成果书导出（先红后绿；2026-12-03 补表-03/表-12，再补表-07，共八表）。
+"""Task 5：造价成果书导出（先红后绿；2026-12-03 补表-03/表-12，再补表-07，
+再补表-01/02/05/06/10，共十三表）。
 
 钉死的口径（brief 与 lead 裁定）：
-1. 八张表 sheet 名一字不改（顺序即江西标准顺序）：``表-03单项工程汇总`` /
-   ``表-04分部分项`` / ``表-07人工材料机械汇总`` / ``表-08清单汇总`` /
-   ``表-09综合单价`` / ``表-11措施`` / ``表-12规费税金`` / ``表-13税金``。
+1. 十三张表 sheet 名一字不改（顺序即江西标准顺序）：``表-01封面`` / ``表-02总说明`` /
+   ``表-03单项工程汇总`` / ``表-04分部分项`` / ``表-05措施项目汇总`` /
+   ``表-06其他项目`` / ``表-07人工材料机械汇总`` / ``表-08清单汇总`` /
+   ``表-09综合单价`` / ``表-10主要材料`` / ``表-11措施`` / ``表-12规费税金`` /
+   ``表-13税金``。
 2. 每表**最后一列**名为 ``source``，取值只有 ``computed`` / ``copied_from_source``。
 3. 每表**最后一行**是合计，其 ``source`` 写 ``合计``——下游按 ``source`` 过滤数据行时
    不会把合计当成某一项再加一遍。
@@ -14,8 +17,14 @@ import pytest
 
 from tests.fixtures_report import DEMO_RESULT
 
-SHEETS = ("表-03单项工程汇总", "表-04分部分项", "表-07人工材料机械汇总",
-          "表-08清单汇总", "表-09综合单价", "表-11措施", "表-12规费税金", "表-13税金")
+SHEETS = ("表-01封面", "表-02总说明",
+          "表-03单项工程汇总", "表-04分部分项", "表-05措施项目汇总", "表-06其他项目",
+          "表-07人工材料机械汇总", "表-08清单汇总", "表-09综合单价", "表-10主要材料",
+          "表-11措施", "表-12规费税金", "表-13税金")
+#: 「有表头、最后一列 source、末行合计」的数据表 = 13 表去掉封面。
+#: 表-01 是封面页（无表头、无 source 列），拿数据表的纪律套它只会逼出假列头；
+#: 它的内容由 tests/test_report_tables_rest.py 单独断言。
+SOURCE_SHEETS = tuple(n for n in SHEETS if n != "表-01封面")
 ENUM = ("computed", "copied_from_source")
 
 
@@ -55,7 +64,7 @@ def test_export_standard_has_all_standard_sheets(tmp_path):
 
 def test_source_is_last_column(tmp_path):
     wb = _wb(tmp_path=tmp_path)
-    for name in SHEETS:
+    for name in SOURCE_SHEETS:
         header, rows = _rows(wb[name])
         assert header[-1] == "source", name
         assert header.count("source") == 1, name
@@ -70,7 +79,7 @@ def _is_note_row(r, header):
 
 def test_data_rows_source_enum_and_heji_row(tmp_path):
     wb = _wb(tmp_path=tmp_path)
-    for name in SHEETS:
+    for name in SOURCE_SHEETS:
         header, rows = _rows(wb[name])
         total = [r for r in rows
                  if r.get("source") == "合计"
@@ -600,7 +609,7 @@ def test_no_footnote_when_all_sources_are_enum(tmp_path):
     「非 computed/copied_from_source 的取值」；来源核验表脚则必须点名第三个取值。
     """
     wb = _wb(tmp_path=tmp_path)
-    for name in SHEETS:
+    for name in SOURCE_SHEETS:
         header, rows = _rows(wb[name])
         assert [r for r in rows if r.get("source") == "合计"], name
         for r in rows:
